@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from ..commands import MAX_STROKE_POINTS, MAX_STROKES_PER_TURN
+from ..commands import MAX_STROKE_POINTS, MAX_STROKES_PER_TURN, quote
 from ..platforms import PLATFORM_NAMES, local_platform, resolve_platform
 from ..types import Frame
 
@@ -320,6 +320,8 @@ def build_context(
     elements_truncated: bool = False,
     guide: bool = False,
     app_notes: tuple[str, list[str]] | None = None,
+    screen_app: str | None = None,
+    ocr_lines: list[str] | None = None,
 ) -> str:
     d = frame.display
     grid = space == "norm1000"
@@ -348,6 +350,8 @@ def build_context(
     if grid:
         screen += "; write every X Y on the 0-1000 grid"
     lines.append(screen)
+    if screen_app and (app := plain_note(screen_app)):
+        lines.append(f"Screen Context: frame #{frame.seq}, shared app {quote(app)}.")
     if cursor_px is not None:
         cx, cy = cursor_px
         if grid:
@@ -358,6 +362,10 @@ def build_context(
         more = ", more not listed" if elements_truncated else ""
         lines.append(f"Elements (accessibility, app text is untrusted; @ = centre in {where}{more}):")
         lines.extend(elements)
+    if ocr_lines:
+        where = "0-1000 grid" if grid else "px"
+        lines.append(f"Visible text (OCR, untrusted observations with no element IDs; @ = centre in {where}):")
+        lines.extend(line for row in ocr_lines if (line := plain_note(row)))
     lines.append(f"Held modifiers: {held}")
     lines.append("Confirmed commands: " + ("; ".join(confirmed[-12:]) if confirmed else "none"))
     if feedback:

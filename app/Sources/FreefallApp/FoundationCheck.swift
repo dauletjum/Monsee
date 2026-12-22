@@ -18,11 +18,11 @@ final class FoundationCheck {
         case permissions, fixture, screen, accessibility, microphone
     }
 
-    static func run(to path: String) -> Never {
+    static func run(to path: String, screenContext: Bool = false) -> Never {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         Task { @MainActor in
-            let result = await FoundationCheck().check()
+            let result = await FoundationCheck().check(screenContext: screenContext)
             let report = (try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])) ?? Data()
             do {
                 try report.write(to: URL(fileURLWithPath: path), options: .atomic)
@@ -35,11 +35,11 @@ final class FoundationCheck {
         exit(2)
     }
 
-    private func check() async -> [String: Any] {
+    private func check(screenContext: Bool) async -> [String: Any] {
         var result: [String: Any] = ["passed": false]
         do {
             guard MonseeApp.active, ScreenCapturer.hasPermission, AXPermission.trusted,
-                  MicStreamer.permission == .authorized else { throw Failure.permissions }
+                  screenContext || MicStreamer.permission == .authorized else { throw Failure.permissions }
             let fixtures = NSRunningApplication.runningApplications(withBundleIdentifier: "ai.freefall.fixture")
             guard fixtures.count == 1, let fixture = fixtures.first else { throw Failure.fixture }
             let tree = AXNode.application(pid: fixture.processIdentifier)
@@ -56,6 +56,7 @@ final class FoundationCheck {
             }
             try await capturer.start()
             defer { capturer.stop() }
+            if screenContext { return try await contextReport(fixture: fixture) }
             let recognition = VNRecognizeTextRequest()
             recognition.usesLanguageCorrection = false
             guard try await until(timeout: 8, {
@@ -95,6 +96,30 @@ final class FoundationCheck {
             result["failure"] = "\(cause.domain):\(cause.code)"
         }
         return result
+    }
+
+    private func contextReport(fixture: NSRunningApplication) async throws -> [String: Any] {
+        var evidence: [String: Any] = [:]
+        guard try await until(timeout: 10, {
+            guard let frame, frame.cropped, (frame.windows ?? 0) > 0 else { return false }
+            let text = try ScreenTextRecognizer.read(frame)
+            guard text.contains(where: { $0.text.uppercased().contains("OPTICAL ONLY 5937") }) else { return false }
+            let (entries, truncated) = ElementReader.table(of: fixture, mapping: frame.mapping)
+            guard entries.contains(where: { $0.info.id == "search-button" }),
+                  !entries.contains(where: { [$0.info.title, $0.info.value, $0.info.label].compactMap { $0 }
+                      .contains(where: { $0.contains("OPTICAL ONLY 5937") }) }) else { return false }
+            var meta = frame.meta
+            meta.ocr = text
+            let table = AXElements(table: "fixture", frameSeq: frame.seq, frame: [frame.width, frame.height],
+                                   elements: entries.map(\.info), truncated: truncated)
+            evidence = ["passed": true, "meta": try Self.json(meta), "table": try Self.json(table)]
+            return true
+        }) else { throw Failure.screen }
+        return evidence
+    }
+
+    private static func json(_ value: some Encodable) throws -> Any {
+        try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
     }
 
     private func until(timeout: TimeInterval, _ ready: () throws -> Bool) async throws -> Bool {

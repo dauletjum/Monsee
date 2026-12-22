@@ -83,6 +83,11 @@ struct FixtureView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Fixture").font(.system(size: 20, weight: .semibold))
+            if CommandLine.arguments.contains("--screen-context-fixture") {
+                Text("OPTICAL ONLY 5937")
+                    .font(.system(size: 22, weight: .semibold))
+                    .accessibilityHidden(true)
+            }
             HStack(spacing: 8) {
                 TextField("Search", text: $model.query)
                     .textFieldStyle(.roundedBorder)

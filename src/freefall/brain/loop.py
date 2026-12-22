@@ -41,6 +41,7 @@ from ..commands import (
     quote,
 )
 from ..decide import base as dq
+from ..screen_context import ScreenContext
 from ..decide.base import Decider
 from ..open_links import SCHEME
 from ..providers.base import Message, Provider, ProviderError, blip_delay, next_step, unreadable_reply
@@ -1735,6 +1736,18 @@ class Brain:
         self._client_stale = False
         self._planned_held = set(self.gate.held)
         self._plan_app = await self.front_bundle()
+        screen = None
+        if frame.meta.get("screen_app"):
+            # A heartbeat can advance the reusable AX table while OCR is in
+            # flight. Keep the snapshot we already saw for this exact frame.
+            snapshot = replace(self.table) if self.table is not None and self.table.frame_seq == frame.seq else None
+            if frame.meta.get("ocr_pending"):
+                await self.ring.wait_for(lambda f: f is frame and not f.meta.get("ocr_pending"), timeout=0.2)
+            if self._frames_held_now() or (self.frame_ready and not self.frame_ready(frame)):
+                return 0, True
+            current = self.elements.for_frame(frame.width, frame.height) if self.elements else None
+            screen = ScreenContext.for_frame(frame, current if current is not None and current.frame_seq == frame.seq else snapshot)
+            self.table = screen.accessibility
         table = self.table
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
@@ -1776,11 +1789,20 @@ class Brain:
             elements_truncated=bool(table and table.truncated),
             guide=self.cfg.guide,
             app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
+            screen_app=screen.app if screen else None,
+            ocr_lines=screen.ocr_lines(self.space) if screen else None,
         )
         context = build_context(**parts)
-        # Private hints (the user's memory) and per-app notes reach the model but never the run log.
+        # Private hints, per-app notes and the text of the hybrid context stay out of the run log.
         logged = build_context(
-            **{**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None}
+            **{
+                **parts,
+                "hints": [h for h in self.hints if h not in self.private_hints],
+                "app_notes": None,
+                "screen_app": None,
+                "ocr_lines": None,
+                "elements": parts["elements"] if screen is None else None,
+            }
         )
         self.feedback = []
         images = list(frames) + self.extra_images

@@ -540,6 +540,9 @@ let argv = CommandLine.arguments
 if let i = argv.firstIndex(of: "--check-foundation"), i + 1 < argv.count {
     MainActor.assumeIsolated { FoundationCheck.run(to: argv[i + 1]) }
 }
+if let i = argv.firstIndex(of: "--check-screen-context"), i + 1 < argv.count {
+    MainActor.assumeIsolated { FoundationCheck.run(to: argv[i + 1], screenContext: true) }
+}
 #endif
 let app = NSApplication.shared
 if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {

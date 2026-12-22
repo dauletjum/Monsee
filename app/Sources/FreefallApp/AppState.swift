@@ -949,6 +949,7 @@ final class AppState: ObservableObject {
         if quietSessions || firstLook {
             cfg = Self.withoutCapture(cfg, drawOnScreen: !quietSessions)
         }
+        cfg.screenContext = localOnly && cfg.isPrivate && cfg.captureEnabled
         let s = ClientSession(config: cfg, overlay: overlay)
         wire(s)
         status = .connecting

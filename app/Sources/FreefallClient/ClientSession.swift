@@ -28,6 +28,7 @@ public struct SessionConfig {
     /// the reported frontmost app stay limited to that app.
     public var isPrivate: Bool { captureMode.guardsFrames(targetApp: targetApp) }
     public var captureEnabled = true
+    public var screenContext = false
     /// Without an overlay (freefall-client), confirmations are answered by this policy.
     public var autoConfirm: Bool? = nil
     public var staleMs: Double = 1500
@@ -169,6 +170,10 @@ public final class ClientSession {
     public var inputUnfinished: Bool { inFlight != nil || !queue.isEmpty || !executor.held.isEmpty }
     let work = DispatchQueue(label: "freefall.exec")
     let axWork = DispatchQueue(label: "freefall.ax")
+    private lazy var screenOCR: ScreenOCR? = config.screenContext ? ScreenOCR { [weak self] meta in
+        guard let self, self.connection.isOpen, !self.stopped, self.framesHeld == nil, self.frames[meta.seq] != nil else { return }
+        self.send(EventType.mediaFrameMeta, meta)
+    } : nil
     public private(set) var live: LiveState?
     /// Whether the app's microphone is capturing right now (push to talk
     /// held, or Live on). The app owns the microphone, so it answers; nil
@@ -320,6 +325,7 @@ public final class ClientSession {
 
     public func close() {
         stopped = true
+        screenOCR?.reset()
         connection.onEvent = nil
         connection.onOpen = nil
         connection.onClose = nil
@@ -710,7 +716,8 @@ public final class ClientSession {
         // was restarted while holding) is over.
         if framesHeld != nil { heldFrames(nil, since: 0) }
         connection.send(media: MediaFrame(kind: .jpeg, ts: f.ts, seq: f.seq, payload: f.jpeg))
-        send(EventType.mediaFrameMeta, f.meta)
+        let meta = f.cropped && (f.windows ?? 0) > 0 && !stopped ? (screenOCR?.metadata(for: f) ?? f.meta) : f.meta
+        send(EventType.mediaFrameMeta, meta)
         history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect)
         frames[f.seq] = f.mapping
         if frames.count > 64, let oldest = frames.keys.min() { frames[oldest] = nil }
@@ -828,6 +835,7 @@ public final class ClientSession {
     func heldFrames(_ why: SecureFieldMask.Hold?, since: Double) {
         framesHeld = why.map { ($0, since) }
         if let why {
+            screenOCR?.reset()
             events.log("frames held for \(Int(clock.now() - since)) s: \(why.rawValue)")
             overlay?.model.showError(why.overlayText)
         } else {
