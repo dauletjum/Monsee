@@ -9,6 +9,7 @@ public enum ScreenTextRecognizer {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .fast
         request.usesLanguageCorrection = false
+        request.recognitionLanguages = ["en-US", "ru-RU"]
         try VNImageRequestHandler(data: frame.jpeg).perform([request])
         let width = CGFloat(frame.width), height = CGFloat(frame.height)
         let imageBounds = CGRect(x: 0, y: 0, width: width, height: height)

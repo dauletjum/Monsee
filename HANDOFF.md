@@ -1,22 +1,24 @@
 # Передача Monsee
 
-- Foundation закрыт. Контрольная точка — `checkpoint-01-foundation`, ветка `main`. Следующий этап — Screen Understanding.
-- Последний отправленный SHA перед этой контрольной точкой — `305bb0bd3ae6c2b3367eac72fc18b5a2632cf517`. SHA текущей контрольной точки сверяй через `git rev-parse 'checkpoint-01-foundation^{commit}'` и `git ls-remote origin 'refs/tags/checkpoint-01-foundation^{}'`.
-- `origin` — [приватный Monsee](https://github.com/dauletjum/Monsee). `upstream` — Freefall с сохранённой историей и лицензией MIT, исходный SHA `c26bf1704a3a969326e42ae3b0af01fd5c56168a`.
-- OpenCode 2.5.1 с `ollama/qwen3.5:4b` проверен на задаче `.gitignore` и подготовил plist для F-06 в отдельной рабочей копии. Облачный агент не запускался.
-- `make app` создаёт `app/build/Monsee.app` с ID `io.github.dauletjum.monsee`. После перехода с ad-hoc на `Monsee Local Signing` macOS приняла три разрешения для текущей сборки. Устаревшая запись Accessibility была сброшена только для ID Monsee и подтверждена заново пользователем. Стабильная подпись сохранилась после пересборок.
-- Встроенный `--self-test-ollama` ранее проверил путь от приложения до локального Ollama. Приложение получило `gray` от `qwen3-vl:8b` на синтетическом кадре. Сценарий Demo тоже прошёл.
-- Реальная проверка `--check-foundation` прошла на подписанном Monsee. ScreenCaptureKit доставил кадр Private mode с тестовым маркером FixtureApp, кнопка Search отреагировала на AXPress, а микрофон передал ненулевые PCM-буферы и остановился. Диагностика не сохраняет кадры и звук. Команда повторения в `DEVELOPMENT.md`.
-- Прошли 702 Swift-теста. На предыдущей контрольной точке прошли 24 целевых Python-теста. Полный Python-прогон был остановлен после 1 888 успешных тестов и одного пропуска. DMG и распознавание речи в реальной пробе микрофона не проверялись.
+- Текущий этап — Screen Understanding. Стабильная контрольная точка — `checkpoint-01-foundation` на `main` (`f0a54a5cfde77266293da3b6282d00985886450a`). Не переключайся на `main` для продолжения: работа идёт на `handoff/screen-context-wip`.
+- База незавершённой реализации Codex — `b7ca85d397559e0358fbc92736074c4b98ab5183`. Сверяй текущий SHA через `git rev-parse HEAD` и `git ls-remote origin refs/heads/handoff/screen-context-wip`.
+- `origin` — [приватный Monsee](https://github.com/dauletjum/Monsee). `upstream` — Freefall, исходный SHA `c26bf1704a3a969326e42ae3b0af01fd5c56168a`. Лицензия MIT и история сохранены.
+- `self.local` в Python-сессии истинно только когда нет WebSocket (`ws is None`): это локальный MCP/CLI-захват мозга, не приложение Monsee. Приложение подключается по WebSocket, поэтому `not self.local` для OCR совпадает с правилом таблиц AX. Не меняй это условие.
+- Codex добавил Apple Vision OCR, асинхронную выдачу `ocr_pending`/`ocr`, объединение AX+OCR и исключение текста экрана из журнала. Проверка показала: интеграционный тест не подтверждал команды клиента и не ставил macOS-хозяина мозга; ожидание OCR 0,2 с слишком короткое; Screen Context включался только в Private mode, а Monsee по умолчанию снимает весь экран.
+- Исправлено: тест подтверждает команды; OCR ждёт до 1 с; Monsee без явного Private mode читает активное приложение; в контекст входят фокус и запрет выдумывать элементы; OCR знает `en-US` и `ru-RU`. OCR по-прежнему только для обрезанного кадра целевого приложения.
+- Целевые Python-тесты `test_screen_context.py`, `test_protocol_spec.py`, `test_guide.py`, `test_elements.py` прошли. Сборка приложения, `--check-screen-context`, описание FixtureApp через `qwen3-vl:8b` и проверка Finder/Safari ещё впереди. Тег `checkpoint-02-screen-understanding` не создавать до этих проверок.
+- OpenCode: локальная `qwen3.5:4b`. Не запускай одновременно `qwen3-coder:30b` и `qwen3-vl:8b`. Модель приложения — только `qwen3-vl:8b`.
 
-## Следующая задача — Screen Understanding
+## Следующая задача
 
-Начни с общего `Screen Context` для активного окна. Используй уже имеющиеся захват Freefall и таблицу AX-элементов. Добавь Apple Vision OCR для участков, где AX не даёт текста. Проверь с FixtureApp, что контекст относится к текущему кадру, объединяет AX и OCR без дублей и остаётся в границах выбранного приложения. Требования к модели и описанию экрана в разделе 7 `docs/monsee/SPEC.md`.
+Собери подписанный `Monsee.app`, проверь FixtureApp (`--screen-context-fixture` и `--check-screen-context`), затем реальное описание через локальную Qwen3-VL. После успешных проверок Mac интегрируй в `main` и создай `checkpoint-02-screen-understanding`.
 
 ```sh
 git status --short --branch
 git log -5 --oneline
-git ls-remote --exit-code origin refs/heads/main
-ollama list
-opencode models --standalone
+git rev-parse HEAD
+.venv/bin/python -m pytest -p no:cacheprovider tests/test_screen_context.py tests/test_protocol_spec.py
+FREEFALL_CONFIG=debug make app
+open -n app/build/FixtureApp.app --args --screen-context-fixture
+open -n -W app/build/Monsee.app --args --check-screen-context "$PWD/.scratch/screen-context.json"
 ```

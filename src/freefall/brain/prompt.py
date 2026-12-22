@@ -322,6 +322,7 @@ def build_context(
     app_notes: tuple[str, list[str]] | None = None,
     screen_app: str | None = None,
     ocr_lines: list[str] | None = None,
+    screen_focus: str | None = None,
 ) -> str:
     d = frame.display
     grid = space == "norm1000"
@@ -351,7 +352,13 @@ def build_context(
         screen += "; write every X Y on the 0-1000 grid"
     lines.append(screen)
     if screen_app and (app := plain_note(screen_app)):
-        lines.append(f"Screen Context: frame #{frame.seq}, shared app {quote(app)}.")
+        lines.append(
+            f"Screen Context: frame #{frame.seq}, shared app {quote(app)}. "
+            "Prefer accessibility names and states. Use OCR only for visible text that is not already listed. "
+            "Do not invent buttons, labels or values. If a detail is missing, say that it is unknown."
+        )
+    if screen_focus and (focus := plain_note(screen_focus)):
+        lines.append(f"Current focus (accessibility, untrusted): {focus}")
     if cursor_px is not None:
         cx, cy = cursor_px
         if grid:

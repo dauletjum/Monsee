@@ -877,6 +877,17 @@ class Brain:
         (client.state `ax_focus`), as an element dict; None here."""
         return None
 
+    def _screen_focus_line(self) -> str | None:
+        """Focus for Screen Context: untrusted app text, omitted from run logs."""
+        focus = self.client_focus()
+        if not focus:
+            return None
+        line = element_describe(focus)
+        dialog = focus.get("dialog")
+        if dialog:
+            line += f" in dialog {quote(str(dialog)[:80])}"
+        return line
+
     def _note_focus_moved(self) -> None:
         """A line that may have moved keyboard focus just ran: older focus
         reports from the client no longer count."""
@@ -1742,7 +1753,8 @@ class Brain:
             # flight. Keep the snapshot we already saw for this exact frame.
             snapshot = replace(self.table) if self.table is not None and self.table.frame_seq == frame.seq else None
             if frame.meta.get("ocr_pending"):
-                await self.ring.wait_for(lambda f: f is frame and not f.meta.get("ocr_pending"), timeout=0.2)
+                # Vision OCR of a cropped window often needs more than 200 ms.
+                await self.ring.wait_for(lambda f: f is frame and not f.meta.get("ocr_pending"), timeout=1.0)
             if self._frames_held_now() or (self.frame_ready and not self.frame_ready(frame)):
                 return 0, True
             current = self.elements.for_frame(frame.width, frame.height) if self.elements else None
@@ -1791,6 +1803,7 @@ class Brain:
             app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
             screen_app=screen.app if screen else None,
             ocr_lines=screen.ocr_lines(self.space) if screen else None,
+            screen_focus=self._screen_focus_line() if screen else None,
         )
         context = build_context(**parts)
         # Private hints, per-app notes and the text of the hybrid context stay out of the run log.
@@ -1801,6 +1814,7 @@ class Brain:
                 "app_notes": None,
                 "screen_app": None,
                 "ocr_lines": None,
+                "screen_focus": None,
                 "elements": parts["elements"] if screen is None else None,
             }
         )
