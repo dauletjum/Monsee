@@ -41,8 +41,8 @@ app-adhoc:
 # Removes only what app/scripts/local-identity.sh made. macOS then asks for
 # the permissions again after the next build.
 forget-signing:
-	-security delete-keychain "$(HOME)/Library/Keychains/freefall-signing.keychain-db"
-	rm -f "$(HOME)/Library/Application Support/Freefall/signing-keychain.pass"
+	-security delete-keychain "$(HOME)/Library/Keychains/monsee-signing.keychain-db"
+	rm -f "$(HOME)/Library/Application Support/Monsee/signing-keychain.pass"
 	@echo "Removed the local signing identity. The next make app creates a new one, or use make app-adhoc."
 
 brain-only:

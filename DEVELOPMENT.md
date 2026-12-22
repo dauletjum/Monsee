@@ -18,7 +18,7 @@ Monsee использует Freefall (MIT) с коммита `c26bf1704a3a969326
 Установи Swift 6 через Xcode или Command Line Tools, Python 3.11+ или `uv`, и Ollama. Сборка создаёт `Monsee.app` с идентификатором `io.github.dauletjum.monsee`. В приложение включена лицензия Freefall.
 
 ```sh
-FREEFALL_CONFIG=debug make app-adhoc
+FREEFALL_CONFIG=debug make app
 codesign --verify --deep --strict app/build/Monsee.app
 make open
 make test-swift
@@ -26,6 +26,8 @@ make test-python
 ```
 
 Monsee запускает свой процесс Python на loopback. Модель приложения зафиксирована на `ollama:qwen3-vl:8b`, Ollama на `127.0.0.1:11434`. Профиль Monsee и его разрешения macOS отдельны от Freefall. Обновление с сервера Freefall отключено в Monsee. Сборка DMG сохраняет имя файла `Freefall.dmg` для действующего сценария релиза и помещает в образ `Monsee.app`.
+
+Для проверки системных разрешений используй `make app` с постоянной подписью. На Mac без Apple Development identity он создаёт отдельную локальную подпись Monsee. `make app-adhoc` подходит для проверок без разрешений. Если запись относится к старой ad-hoc сборке, удали только строку Monsee в нужном разделе системных настроек и через «+» добавь `app/build/Monsee.app`. Раздел записи экрана также позволяет добавить текущую копию через «+», если её пока нет в списке.
 
 Onboarding и Settings → Models показывают, доступна ли модель. Если её нет, запусти Ollama и выполни `ollama pull qwen3-vl:8b`. Для проверки полного пути из бинарника приложения используй встроенный сухой прогон.
 
@@ -35,6 +37,19 @@ app/build/Monsee.app/Contents/MacOS/Monsee --self-test-ollama "$out"
 ```
 
 Самопроверка запускает собственный процесс Python, отправляет синтетические серые кадры через обычную сессию приложения и ждёт верного ответа модели. `result.json` содержит фактический провайдер, ответ и статус проверки согласия. Кадры рабочего стола, звук, данные Accessibility и реальные действия в этом режиме исключены. `--self-test` отдельно проверяет прежний сухой прогон Demo без Ollama.
+
+### Проверка разрешений на FixtureApp
+
+После выдачи всех трёх разрешений подписанной debug-сборке закрой предыдущий экземпляр FixtureApp и открой новый. Запусти диагностику из корня репозитория.
+
+```sh
+mkdir -p .scratch
+open app/build/FixtureApp.app
+open -n -W app/build/Monsee.app --args --check-foundation "$PWD/.scratch/foundation-permissions.json"
+cat .scratch/foundation-permissions.json
+```
+
+Прогон ограничивается окном FixtureApp. Он проверяет наличие тестового маркера в кадре ScreenCaptureKit, нажимает тестовую кнопку через AX и проверяет, что микрофон передаёт ненулевые PCM-буферы и останавливается. Результат `passed` записывается в JSON. Кадры и PCM используются в памяти.
 
 ## OpenCode и Ollama
 

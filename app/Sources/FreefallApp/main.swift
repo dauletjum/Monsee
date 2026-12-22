@@ -536,6 +536,11 @@ final class Hotkey {
 // MARK: - Entry
 
 let argv = CommandLine.arguments
+#if DEBUG
+if let i = argv.firstIndex(of: "--check-foundation"), i + 1 < argv.count {
+    MainActor.assumeIsolated { FoundationCheck.run(to: argv[i + 1]) }
+}
+#endif
 let app = NSApplication.shared
 if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
     exit(MainActor.assumeIsolated { OnboardingRender.run(to: argv[i + 1]) } ? 0 : 1)

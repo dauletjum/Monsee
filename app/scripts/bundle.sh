@@ -64,7 +64,7 @@ case "$SIGNING" in
   adhoc|stable) ;;
   *) echo "error: FREEFALL_SIGNING must be adhoc or stable, not $SIGNING" >&2; exit 2 ;;
 esac
-LOCAL_KC="$HOME/Library/Keychains/freefall-signing.keychain-db"
+LOCAL_KC="$HOME/Library/Keychains/monsee-signing.keychain-db"
 SIGNED_WITH=""
 if [ -n "$SIGN_ID" ]; then
   SIGNED_WITH="the identity in FREEFALL_SIGN_ID"
@@ -84,7 +84,7 @@ elif [ "$SIGNING" = stable ]; then
       trap 'printf "%s\n" "$OLD_KCS" | set_keychains' EXIT
       SIGN_ID="$(scripts/local-identity.sh)"
       SIGN_KC="$LOCAL_KC"
-      SIGNED_WITH="the local identity \"Freefall Local Signing\" (its own keychain, $LOCAL_KC)"
+      SIGNED_WITH="the local identity \"Monsee Local Signing\" (its own keychain, $LOCAL_KC)"
       # codesign only finds identities on the user's keychain search list, so add
       # the signing keychain while this script runs; the trap puts the list back.
       printf '%s\n%s\n' "$OLD_KCS" "$SIGN_KC" | set_keychains
