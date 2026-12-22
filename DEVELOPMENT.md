@@ -79,6 +79,13 @@ open -n -W app/build/Monsee.app --args --check-voice "$PWD/.scratch/voice-check.
 
 Проверка синтезирует английскую и русскую фразы, распознаёт их через Apple on-device speech и останавливает системный голос. Аудио в файл не пишется.
 
+```sh
+open -n app/build/FixtureApp.app
+open -n -W app/build/Monsee.app --args --check-live-action "$PWD/.scratch/live-action.json"
+```
+
+Живая сессия печатает `nebula47`, нажимает Search, на Quit ждёт подтверждение и останавливается.
+
 ## OpenCode и Ollama
 
 `opencode.json` использует схему OpenCode 2.x, разрешает только провайдер Ollama и указывает на loopback. По умолчанию используется установленная `qwen3.5:4b` для небольших задач. Для сложных задач можно явно выбрать установленную `ollama/qwen3-coder:30b`, если хватает памяти. Запускай одну тяжёлую модель за раз. `qwen3-vl:8b` зарезервирована для приложения. [Настройка провайдеров OpenCode](https://opencode.ai/docs/providers/#ollama)

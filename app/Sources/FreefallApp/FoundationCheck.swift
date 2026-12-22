@@ -19,10 +19,20 @@ final class FoundationCheck {
     }
 
     static func run(to path: String, screenContext: Bool = false, appBundle: String? = nil, live: Bool = false) -> Never {
+        write(path) {
+            live ? await LiveDescribeCheck.run() : await FoundationCheck().check(screenContext: screenContext, appBundle: appBundle)
+        }
+    }
+
+    static func runAction(to path: String) -> Never {
+        write(path) { await LiveDescribeCheck.runAction() }
+    }
+
+    private static func write(_ path: String, _ body: @escaping () async -> [String: Any]) -> Never {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         Task { @MainActor in
-            let result = live ? await LiveDescribeCheck.run() : await FoundationCheck().check(screenContext: screenContext, appBundle: appBundle)
+            let result = await body()
             let report = (try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])) ?? Data()
             do {
                 try report.write(to: URL(fileURLWithPath: path), options: .atomic)
@@ -328,6 +338,56 @@ enum LiveDescribeCheck {
             && lower.contains("search") && (lower.contains("optical only") || lower.contains("5937"))
         result["passed"] = result["described"] as? Bool == true
         if !answered { result["failure"] = "timeout" }
+        state.session?.close()
+        return result
+    }
+
+    static func runAction() async -> [String: Any] {
+        var result: [String: Any] = ["passed": false]
+        HistoryStore.enabled = false
+        guard MonseeApp.active, ScreenCapturer.hasPermission, AXPermission.trusted else {
+            result["failure"] = "permissions"
+            return result
+        }
+        let fixtures = NSRunningApplication.runningApplications(withBundleIdentifier: "ai.freefall.fixture")
+        guard fixtures.count == 1, let fixture = fixtures.first else {
+            result["failure"] = "fixture"
+            return result
+        }
+        let tree = AXNode.application(pid: fixture.processIdentifier)
+        guard tree.first(where: { $0.identifier == "search-field" }) != nil,
+              tree.first(where: { $0.identifier == "search-button" }) != nil else {
+            result["failure"] = "fixture"
+            return result
+        }
+        let state = AppState()
+        state.forcedMode = .background
+        state.pickFirstModel { state.connect() }
+        guard await until(timeout: 40, { state.status == .connected }) else {
+            result["failure"] = "connect"
+            return result
+        }
+        guard await until(timeout: 15, { state.session?.lastScreenFrameAt != nil }) else {
+            result["failure"] = "screen"
+            return result
+        }
+        state.session?.sendText("Type nebula47 into the Search field, then press the Search button.")
+        let pressed = await until(timeout: 120) {
+            let label = tree.first(where: { $0.identifier == "result-label" })?.value ?? ""
+            return label.contains("Results for nebula47") || label.contains("nebula47")
+        }
+        result["pressed"] = pressed
+        result["result"] = tree.first(where: { $0.identifier == "result-label" })?.value ?? ""
+        let idle = await until(timeout: 90) { state.label == .idle || state.label == .listening || state.label == .done }
+        result["idle_after_press"] = idle
+        result["label_before_quit"] = state.label.rawValue
+        state.session?.sendText("Quit this application.")
+        let asked = await until(timeout: 60) { state.label == .waiting }
+        result["confirm_asked"] = asked
+        result["label_after_quit"] = state.label.rawValue
+        state.stop()
+        result["stopped"] = state.session?.stopped == true
+        result["passed"] = pressed && asked && (state.session?.stopped == true)
         state.session?.close()
         return result
     }
