@@ -1,21 +1,19 @@
 # Передача Monsee
 
-- Текущий этап — Voice Control. Стабильная контрольная точка — `checkpoint-02-screen-understanding` на `main` (`615e0def5e448eaf53bd3a0df4973b4dd2921086`). Работа идёт на `handoff/voice-control-wip`.
-- Предыдущий этап: Screen Understanding. Живая сессия `--check-live-describe` описала FixtureApp: Search и `OPTICAL ONLY 5937`. Calculator описан отдельно. Кадры в Git не пишутся.
-- `origin` — [приватный Monsee](https://github.com/dauletjum/Monsee). `upstream` — Freefall. Лицензия MIT и история сохранены.
-- `self.local` истинно только без WebSocket. Не меняй это условие.
-- Модель приложения — только `qwen3-vl:8b`. Ollama 0.40: native `/api/chat`, `think: false`, пустой think-блок. Не запускай одновременно `qwen3-coder:30b` и `qwen3-vl:8b`.
-- OpenCode: `qwen3.5:4b` для мелких задач; `qwen3-coder:30b` только когда VL выгружена.
-- Voice: Freefall уже даёт whisper-local, Parakeet/Whisper on-device, Apple fallback, системный синтез, kill switch и подтверждения. `whisper-server` не установлен. Установлен `parakeet:v3`. Monsee без выбранной speech model стартует мозг с `--stt parakeet:v3`. `--check-voice` синтезирует фразы, распознаёт EN/RU через Apple on-device и останавливает голос. Parakeet тоже распознал обе фразы. Аудио в Git не пишется.
-- `checkpoint-03-voice-control` не создавать до проверки голоса, действий, подтверждений и экстренной остановки на Mac.
+- Текущий этап — Performance. Стабильная контрольная точка — `checkpoint-03-voice-control` на `main` (`a8c94391a714d0d8539ddb0d314a76f6c6e48bd7`). Работа идёт на `handoff/performance-wip`.
+- Voice Control проверен: Parakeet и Apple STT, круг BlackHole, живое действие FixtureApp, подтверждение Quit и Stop.
+- Performance: на запрос описания Monsee сразу строит Accessibility-сводку. `--check-describe-latency` на FixtureApp: 165 мс, в тексте есть Search. Цель SPEC для AX — до 300 мс.
+- Модель приложения — только `qwen3-vl:8b`. Не запускай одновременно `qwen3-coder:30b` и VL.
+- `self.local` не менять.
+- `checkpoint-04-performance` не создавать, пока нет измерений OCR/VLM и отмены устаревшего описания.
 
 ## Следующая задача
 
-Voice Control на Mac: `--check-voice` распознал синтез EN/RU и круг BlackHole → микрофон → Apple STT («What is on the screen»). Устройства после проверки возвращены. `--check-live-action` набрал текст, нажал Search, запросил подтверждение Quit и остановился.
+Добавь простой кэш последнего Screen Context, отмену устаревшего описания и замер OCR/VLM. Не запускай Qwen непрерывно.
 
 ```sh
 git status --short --branch
 git rev-parse HEAD
-curl -sS -m 2 http://127.0.0.1:8178/v1/models
-FREEFALL_CONFIG=debug make app-debug
+open -n app/build/FixtureApp.app
+open -n -W app/build/Monsee.app --args --check-describe-latency "$PWD/.scratch/describe-latency.json"
 ```

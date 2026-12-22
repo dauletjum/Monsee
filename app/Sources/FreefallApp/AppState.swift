@@ -318,6 +318,8 @@ final class AppState: ObservableObject {
     @Published var talkMovedNote: String?
     /// The latest answer Freefall gave in words (Copy / Insert).
     @Published var answer: String?
+    /// Last native describe summary latency, milliseconds.
+    var lastNativeSummaryMs: Double = 0
     @Published var answerNote: String?
     /// The card holds what went wrong (an error, a lost connection), not an
     /// answer: it says so and offers no Insert.
@@ -1119,6 +1121,13 @@ final class AppState: ObservableObject {
         if let problem = checkReadiness(for: .typed) {
             notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
             return  // the draft stays, so the request can be sent again once it is fixed
+        }
+        if NativeScreenSummary.isDescribeRequest(t), let app = NativeScreenSummary.frontApp() {
+            NSSound.beep()
+            let summary = NativeScreenSummary.line(for: app)
+            lastNativeSummaryMs = summary.ms
+            showAnswer(summary.text)
+            if voiceOn { session?.stopSpeaking(); SystemSpeech().speak(summary.text) }
         }
         if let session, status == .connected, disclosureAccepted {
             session.sendText(t, replay: replay)  // also resumes input after a stop
