@@ -1,0 +1,38 @@
+# Разработка Monsee
+
+## Основа
+
+Monsee использует Freefall (MIT) с коммита `c26bf1704a3a969326e42ae3b0af01fd5c56168a`. В `app/` находится Swift Package для macOS 14+ на Apple Silicon. В `src/freefall/` находится Python-координатор. Они взаимодействуют по протоколу в `protocol/`. Полные требования в [ТЗ](docs/monsee/SPEC.md).
+
+| Компонент Freefall | Где искать |
+| --- | --- |
+| Захват экрана, ввод, голос и разрешения | `app/Sources/FreefallClient/` |
+| Парсер, события и остановка | `app/Sources/FreefallCore/` |
+| SwiftUI, настройки и onboarding | `app/Sources/FreefallApp/` |
+| Диалог, сессия, действия и локальный Ollama | `src/freefall/brain/`, `src/freefall/server/`, `src/freefall/providers/` |
+
+## Сборка и проверки на Mac
+
+Установи Swift 6 через Xcode или Command Line Tools, Python 3.11+ или `uv`, и Ollama. Исходная сборка пока создаёт `Freefall.app`.
+
+```sh
+FREEFALL_CONFIG=debug make app-adhoc
+codesign --verify --deep --strict app/build/Freefall.app
+make test-swift
+make test-python
+```
+
+Запуск проверяется командой `open app/build/Freefall.app`. Исходное приложение содержит облачные провайдеры. Для проверки запуска оставь его на экране приветствия. Продуктовый локальный маршрут и ручные проверки с разрешениями выполняются на Mac в последующих задачах.
+
+## OpenCode и Ollama
+
+`opencode.json` использует схему OpenCode 2.x, разрешает только провайдер Ollama и указывает на loopback. По умолчанию используется установленная `qwen3.5:4b` для небольших задач. Для сложных задач можно явно выбрать установленную `ollama/qwen3-coder:30b`, если хватает памяти. Запускай одну тяжёлую модель за раз. `qwen3-vl:8b` зарезервирована для приложения. [Настройка провайдеров OpenCode](https://opencode.ai/docs/providers/#ollama)
+
+```sh
+ollama list
+opencode models --standalone
+opencode run --standalone --model ollama/qwen3.5:4b --format json \
+  'Прочитай AGENTS.md, HANDOFF.md и TASKS.md. Продолжи указанную задачу.'
+```
+
+Для новой передачи начни на чистой ветке от проверенного SHA. Описать задачу можно в `HANDOFF.md`: идентификатор, разрешённые файлы и точная проверка. OpenCode запускай из корня этой рабочей копии. Для обычного чата или API используй стартовый запрос и способ передачи Git diff из раздела 3.5 ТЗ. Передавай только согласованные файлы.
