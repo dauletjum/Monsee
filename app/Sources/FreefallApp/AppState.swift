@@ -520,8 +520,9 @@ final class AppState: ObservableObject {
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
         voiceLocal = localOnly || d.bool(forKey: "voiceLocal")
         voiceLanguage = d.string(forKey: "voiceLanguage") ?? ""
-        // Answers are written on screen; speaking them is opt-in (off until turned on).
-        voiceOn = d.object(forKey: "voiceOn") as? Bool ?? false
+        // Freefall keeps spoken replies opt-in. Monsee speaks by default:
+        // the user may not see the answer card.
+        voiceOn = d.object(forKey: "voiceOn") as? Bool ?? localOnly
         voiceEngine = localOnly ? .system : (SpeechSettings.Engine(rawValue: d.string(forKey: "voiceEngine") ?? "") ?? .system)
         voiceName = d.string(forKey: "voiceName") ?? ""
         voiceRate = d.object(forKey: "voiceRate") as? Double ?? 0.5
@@ -1481,6 +1482,19 @@ final class AppState: ObservableObject {
     func showAnswer(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, forcedMode == nil else { return }  // the first-run dry run shows its own result
+        if let current = answer, !answerIsProblem, !current.isEmpty {
+            if current == t || current.contains(t) { return }
+            if t.contains(current) {
+                answer = t
+                answerNote = nil
+                answerIsProblem = false
+                return
+            }
+            answer = current + " " + t
+            answerNote = nil
+            answerIsProblem = false
+            return
+        }
         answer = t
         answerNote = nil
         answerIsProblem = false

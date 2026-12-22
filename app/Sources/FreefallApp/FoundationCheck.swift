@@ -229,19 +229,24 @@ final class FoundationCheck {
         Accessibility: \(elements.joined(separator: "; "))
         OCR: \(ocr.joined(separator: "; "))
         """
+        var messages: [[String: Any]] = [
+            [
+                "role": "user",
+                "content": prompt,
+                "images": [frame.jpeg.base64EncodedString()],
+            ],
+        ]
+        // Thinking Qwen3-VL tags need an empty think block. Instruct models
+        // return an empty reply if that prefill is present.
+        if !MonseeApp.model.localizedCaseInsensitiveContains("instruct") {
+            messages.append(["role": "assistant", "content": "<think>\n\n</think>\n"])
+        }
         let body: [String: Any] = [
             "model": MonseeApp.model,
             "stream": true,
             "think": false,
             "keep_alive": "10m",
-            "messages": [
-                [
-                    "role": "user",
-                    "content": prompt,
-                    "images": [frame.jpeg.base64EncodedString()],
-                ],
-                ["role": "assistant", "content": "<think>\n\n</think>\n"],
-            ],
+            "messages": messages,
         ]
         var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/chat")!)
         request.httpMethod = "POST"
@@ -335,11 +340,17 @@ enum LiveDescribeCheck {
             state.session?.close()
             return result
         }
-        let answered = await until(timeout: 90) {
+        let firstHeard = await until(timeout: 90) {
+            state.answerIsProblem || !(Self.liveAnswer(state) ?? "").isEmpty
+        }
+        result["first_answer_ms"] = (ProcessInfo.processInfo.systemUptime - describeStart) * 1000
+        result["first_answer"] = Self.liveAnswer(state) ?? ""
+        let finished = await until(timeout: 90) {
             if state.answerIsProblem { return true }
             guard let answer = Self.liveAnswer(state), !answer.isEmpty else { return false }
             return state.label == .idle || state.label == .listening || state.label == .done
         }
+        let answered = firstHeard && finished
         let answer = Self.liveAnswer(state) ?? ""
         result["answer"] = answer
         result["describe_ms"] = (ProcessInfo.processInfo.systemUptime - describeStart) * 1000
@@ -446,9 +457,13 @@ enum LiveDescribeCheck {
     }
 
     /// Guide mode writes the description on the answer card; `say` fills `state.answer`.
+    /// Prefer the longer of the two so a first spoken sentence does not hide the rest.
     private static func liveAnswer(_ state: AppState) -> String? {
-        if let spoken = state.answer, !spoken.isEmpty { return spoken }
-        return state.overlay.drawing.store.items.last(where: { $0.spec.shape == .answer })?.spec.text
+        let spoken = state.answer ?? ""
+        let card = state.overlay.drawing.store.items.last(where: { $0.spec.shape == .answer })?.spec.text ?? ""
+        if spoken.isEmpty { return card.isEmpty ? nil : card }
+        if card.isEmpty { return spoken }
+        return card.count >= spoken.count ? card : spoken
     }
 
     private static func until(timeout: TimeInterval, _ ready: () -> Bool) async -> Bool {

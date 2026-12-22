@@ -6,9 +6,9 @@ struct MonseeModelStatus: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Qwen3-VL 8B · Ollama").font(.headline)
+            Text("Qwen3-VL 4B Instruct · Ollama").font(.headline)
             if let ready {
-                Text(ready ? "Available on this Mac" : "Start Ollama and run `ollama pull qwen3-vl:8b`.")
+                Text(ready ? "Available on this Mac" : "Start Ollama and run `ollama pull qwen3-vl:4b-instruct`.")
                     .font(.callout)
                 Button("Check again", action: refresh)
             } else {

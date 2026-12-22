@@ -94,16 +94,25 @@ class OpenAICompatibleProvider:
                 out.append({"role": "user", "content": ""})
             out[-1]["images"] = [frame.b64() for frame in images]
         # Ollama 0.40's qwen3-vl-thinking renderer ignores think=false unless
-        # the assistant turn starts with an empty think block.
-        if self.think_off and (not out or out[-1]["role"] != "assistant"):
+        # the assistant turn starts with an empty think block. Instruct
+        # models return an empty reply if that prefill is present.
+        if (
+            self.think_off
+            and _needs_think_prefill(self.model)
+            and (not out or out[-1]["role"] != "assistant")
+        ):
             out.append({"role": "assistant", "content": "<think>\n\n</think>\n"})
         payload: dict = {
             "model": self.model,
             "messages": out,
             "stream": True,
-            # Qwen3-VL on Ollama 0.40 may still think, and thinking counts
-            # toward num_predict. Leave room so the command lines can follow.
-            "options": {"temperature": 0.2, "num_predict": max(max_tokens, 2048) if self.think_off else max_tokens},
+            "keep_alive": "30m",
+            # Thinking Qwen3-VL on Ollama 0.40 may still think, and thinking
+            # counts toward num_predict. Instruct models keep the configured limit.
+            "options": {
+                "temperature": 0.2,
+                "num_predict": max(max_tokens, 2048) if self.think_off and _needs_think_prefill(self.model) else max_tokens,
+            },
         }
         if self.think_off:
             payload["think"] = False
@@ -209,6 +218,14 @@ class OpenAICompatibleProvider:
                     self.timing.mark_token()
                     yield recovered
         self.timing.mark_done()
+
+
+def _needs_think_prefill(model: str) -> bool:
+    """True when Ollama's thinking renderer needs an empty think block."""
+    name = model.lower()
+    if "instruct" in name:
+        return False
+    return "thinking" in name or name.startswith("qwen3-vl")
 
 
 def _answer_from_thinking(thinking: str) -> str:

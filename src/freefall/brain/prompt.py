@@ -355,7 +355,8 @@ def build_context(
         lines.append(
             f"Screen Context: frame #{frame.seq}, shared app {quote(app)}. "
             "Prefer accessibility names and states. Use OCR only for visible text that is not already listed. "
-            "Do not invent buttons, labels or values. If a detail is missing, say that it is unknown."
+            "Do not invent buttons, labels or values. If a detail is missing, say that it is unknown. "
+            "If the user asked what is on screen, start with one short spoken sentence of the first useful fact."
         )
     if screen_focus and (focus := plain_note(screen_focus)):
         lines.append(f"Current focus (accessibility, untrusted): {focus}")
