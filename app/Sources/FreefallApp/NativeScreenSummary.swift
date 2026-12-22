@@ -5,6 +5,8 @@ import FreefallClient
 
 /// A short Accessibility summary that can be spoken before the vision model answers.
 enum NativeScreenSummary {
+    private static var cache: (pid: pid_t, text: String, at: TimeInterval)?
+
     static func isDescribeRequest(_ text: String) -> Bool {
         let t = text.lowercased()
         return ["screen", "describe", "what is on", "what's on", "экран", "опиши", "что сейчас", "прочитай"].contains { t.contains($0) }
@@ -12,6 +14,9 @@ enum NativeScreenSummary {
 
     static func line(for app: NSRunningApplication) -> (text: String, ms: Double) {
         let t0 = ProcessInfo.processInfo.systemUptime
+        if let cache, cache.pid == app.processIdentifier, t0 - cache.at < 2 {
+            return (cache.text, (ProcessInfo.processInfo.systemUptime - t0) * 1000)
+        }
         let tree = AXNode.application(pid: app.processIdentifier)
         let name = app.localizedName ?? "the app"
         var buttons: [String] = []
@@ -35,7 +40,9 @@ enum NativeScreenSummary {
         if !fields.isEmpty { parts.append("Fields: \(fields.joined(separator: ", ")).") }
         if !buttons.isEmpty { parts.append("Buttons: \(buttons.joined(separator: ", ")).") }
         let ms = (ProcessInfo.processInfo.systemUptime - t0) * 1000
-        return (parts.joined(separator: " "), ms)
+        let text = parts.joined(separator: " ")
+        cache = (app.processIdentifier, text, ProcessInfo.processInfo.systemUptime)
+        return (text, ms)
     }
 
     static func frontApp() -> NSRunningApplication? {
@@ -56,9 +63,11 @@ enum DescribeLatencyCheck {
         if fixtures.count == 1, let fixture = fixtures.first {
             fixture.activate()
             let summary = NativeScreenSummary.line(for: fixture)
+            let cached = NativeScreenSummary.line(for: fixture)
             result["summary"] = summary.text
             result["ax_ms"] = summary.ms
-            result["passed"] = summary.ms <= 300 && summary.text.lowercased().contains("search")
+            result["cache_ms"] = cached.ms
+            result["passed"] = summary.ms <= 300 && cached.ms <= 50 && summary.text.lowercased().contains("search") && cached.text == summary.text
         } else {
             result["failure"] = "fixture"
         }
