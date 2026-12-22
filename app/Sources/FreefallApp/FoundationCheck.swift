@@ -113,7 +113,9 @@ final class FoundationCheck {
         var evidence: [String: Any] = [:]
         guard try await until(timeout: 10, {
             guard let frame, frame.cropped, (frame.windows ?? 0) > 0 else { return false }
+            let ocrStart = ProcessInfo.processInfo.systemUptime
             let text = try ScreenTextRecognizer.read(frame)
+            evidence["ocr_ms"] = (ProcessInfo.processInfo.systemUptime - ocrStart) * 1000
             guard text.contains(where: { $0.text.uppercased().contains("OPTICAL ONLY 5937") }) else { return false }
             let (entries, truncated) = ElementReader.table(of: fixture, mapping: frame.mapping)
             guard entries.contains(where: { $0.info.id == "search-button" }),
@@ -123,14 +125,17 @@ final class FoundationCheck {
             meta.ocr = text
             let table = AXElements(table: "fixture", frameSeq: frame.seq, frame: [frame.width, frame.height],
                                    elements: entries.map(\.info), truncated: truncated)
-            evidence = ["meta": try Self.json(meta), "table": try Self.json(table)]
+            let ocrMs = evidence["ocr_ms"]
+            evidence = ["meta": try Self.json(meta), "table": try Self.json(table), "ocr_ms": ocrMs as Any]
             return true
         }) else { throw Failure.screen }
         guard let frame else { throw Failure.screen }
         evidence["ocr_ax"] = true
         evidence["app"] = "FixtureApp"
         do {
+            let vlmStart = ProcessInfo.processInfo.systemUptime
             let answer = try await describe(frame: frame, evidence: evidence)
+            evidence["vlm_ms"] = (ProcessInfo.processInfo.systemUptime - vlmStart) * 1000
             evidence["answer"] = answer
             let lower = answer.lowercased()
             evidence["described"] = lower.contains("search") && (lower.contains("optical only") || lower.contains("5937"))
@@ -225,11 +230,14 @@ final class FoundationCheck {
             "stream": true,
             "think": false,
             "keep_alive": "10m",
-            "messages": [[
-                "role": "user",
-                "content": prompt,
-                "images": [frame.jpeg.base64EncodedString()],
-            ]],
+            "messages": [
+                [
+                    "role": "user",
+                    "content": prompt,
+                    "images": [frame.jpeg.base64EncodedString()],
+                ],
+                ["role": "assistant", "content": "<think>\n\n</think>\n"],
+            ],
         ]
         var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/chat")!)
         request.httpMethod = "POST"
@@ -301,6 +309,7 @@ enum LiveDescribeCheck {
             result["failure"] = problem.full
             return result
         }
+        let describeStart = ProcessInfo.processInfo.systemUptime
         let question = "Describe this window for a blind user. Name the Search button and any visible text that accessibility does not list."
         let sentBefore = state.session?.connection.sentEvents ?? -1
         if let session = state.session {
@@ -329,6 +338,7 @@ enum LiveDescribeCheck {
         }
         let answer = Self.liveAnswer(state) ?? ""
         result["answer"] = answer
+        result["describe_ms"] = (ProcessInfo.processInfo.systemUptime - describeStart) * 1000
         result["problem"] = state.answerIsProblem
         result["status"] = String(describing: state.status)
         result["label"] = state.label.rawValue
