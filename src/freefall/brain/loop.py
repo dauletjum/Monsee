@@ -45,6 +45,47 @@ from ..screen_context import ScreenContext
 from ..decide.base import Decider
 from ..open_links import SCHEME
 from ..providers.base import Message, Provider, ProviderError, blip_delay, next_step, unreadable_reply
+
+_SPOKEN_LINE = re.compile(r'^(say|answer)\s+"(.*)$', re.S)
+_SENTENCE_END = re.compile(r"^(.+?[.!?])(?:\s+|$)")
+
+
+def partial_quoted(text: str) -> str:
+    """Unescape a streamed quoted argument that may still be open."""
+    out: list[str] = []
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch == "\\" and i + 1 < len(text):
+            nxt = text[i + 1]
+            out.append({"n": "\n", "t": "\t", '"': '"', "'": "'", "\\": "\\"}.get(nxt, nxt))
+            i += 2
+            continue
+        if ch == '"':
+            break
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def first_spoken_sentence(buffer: str) -> str:
+    """First complete sentence of an unfinished say/answer line, else empty."""
+    match = _SPOKEN_LINE.match(buffer.lstrip())
+    if not match:
+        return ""
+    text = partial_quoted(match.group(2)).strip()
+    sentence = _SENTENCE_END.match(text)
+    return sentence.group(1).strip() if sentence else ""
+
+
+def unspoken_tail(full: str, spoken: str) -> str:
+    """The part of a finished reply that was not already spoken."""
+    full, spoken = full.strip(), spoken.strip()
+    if not spoken:
+        return full
+    if full.startswith(spoken):
+        return full[len(spoken) :].strip()
+    return full
 from ..redact import error_text
 from ..safety.gate import (
     AX_FOCUS_FAILED,
@@ -510,6 +551,7 @@ class Brain:
         self._stroke_capped = False
         self._opened: str | None = None  # name of the last `open "..."` that ran
         self.said: list[str] = []  # say lines, in order (guide answers, follow-up context)
+        self._early_spoken = ""  # first sentence already queued from a streamed say/answer
         # Verbs this turn ran (refused and denied lines included): a turn of
         # only say (and note/task) lines is a question to the user.
         self._turn_verbs: set[str] = set()
@@ -1880,6 +1922,8 @@ class Brain:
         line_start: float | None = None
         stopped = False
         text_parts: list[str] = []
+        self._early_spoken = ""
+        screen_speech = bool(frame.meta.get("screen_app"))
 
         done_queued = False
         cut = ""
@@ -1911,6 +1955,15 @@ class Brain:
                     self._log("rejected", raw=p.raw, reason=p.reason)
                     rejected = True
                     continue
+                if screen_speech and isinstance(p, Command) and p.verb == "say" and self._early_spoken:
+                    spoken = p.args.get("text", "").strip()
+                    if spoken != self._early_spoken:
+                        rest = unspoken_tail(spoken, self._early_spoken)
+                        if not rest:
+                            self.said.append(spoken)
+                            continue
+                        p.args["text"] = rest
+                        p.raw = f"say {quote(rest)}"
                 n_cmds += 1
                 self._turn_commands = n_cmds  # a line went to the dispatcher: this turn is never planned again
                 t = ActionTiming(
@@ -1931,6 +1984,23 @@ class Brain:
                 queue.put_nowait((p, t, assessment, plan))
                 if p.verb == "done":
                     done_queued = True
+                if screen_speech and p.verb in ("answer", "el_answer"):
+                    spoken = unspoken_tail(p.args.get("text", ""), self._early_spoken)
+                    if spoken:
+                        say = parse_line(f"say {quote(spoken)}")
+                        if isinstance(say, Command):
+                            handle([say], now, ls)
+
+        def queue_early_sentence() -> None:
+            if not screen_speech or done_queued or rejected or self._early_spoken:
+                return
+            sentence = first_spoken_sentence(parser.buffer)
+            if not sentence:
+                return
+            say = parse_line(f"say {quote(sentence)}")
+            if isinstance(say, Command):
+                handle([say], self.clock.now(), line_start)
+                self._early_spoken = sentence
 
         guard = StreamGuard()
         try:
@@ -1956,12 +2026,11 @@ class Brain:
                 text_parts.append(chunk)
                 if line_start is None and chunk.strip():
                     line_start = now
-                if "\n" in chunk:
-                    parsed = parser.feed(chunk)
+                parsed = parser.feed(chunk)
+                if parsed:
                     handle(parsed, now, line_start)
                     line_start = now if parser.buffer.strip() else None
-                else:
-                    parser.feed(chunk)
+                queue_early_sentence()
             else:
                 if guard.missing:
                     # A gap that was never filled: the lines after it never run.

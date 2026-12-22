@@ -28,6 +28,10 @@ final class FoundationCheck {
         write(path) { await LiveDescribeCheck.runAction() }
     }
 
+    static func runCancel(to path: String) -> Never {
+        write(path) { await LiveDescribeCheck.runCancel() }
+    }
+
     private static func write(_ path: String, _ body: @escaping () async -> [String: Any]) -> Never {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -113,7 +117,9 @@ final class FoundationCheck {
         var evidence: [String: Any] = [:]
         guard try await until(timeout: 10, {
             guard let frame, frame.cropped, (frame.windows ?? 0) > 0 else { return false }
+            let ocrStart = ProcessInfo.processInfo.systemUptime
             let text = try ScreenTextRecognizer.read(frame)
+            evidence["ocr_ms"] = (ProcessInfo.processInfo.systemUptime - ocrStart) * 1000
             guard text.contains(where: { $0.text.uppercased().contains("OPTICAL ONLY 5937") }) else { return false }
             let (entries, truncated) = ElementReader.table(of: fixture, mapping: frame.mapping)
             guard entries.contains(where: { $0.info.id == "search-button" }),
@@ -123,14 +129,17 @@ final class FoundationCheck {
             meta.ocr = text
             let table = AXElements(table: "fixture", frameSeq: frame.seq, frame: [frame.width, frame.height],
                                    elements: entries.map(\.info), truncated: truncated)
-            evidence = ["meta": try Self.json(meta), "table": try Self.json(table)]
+            let ocrMs = evidence["ocr_ms"]
+            evidence = ["meta": try Self.json(meta), "table": try Self.json(table), "ocr_ms": ocrMs as Any]
             return true
         }) else { throw Failure.screen }
         guard let frame else { throw Failure.screen }
         evidence["ocr_ax"] = true
         evidence["app"] = "FixtureApp"
         do {
+            let vlmStart = ProcessInfo.processInfo.systemUptime
             let answer = try await describe(frame: frame, evidence: evidence)
+            evidence["vlm_ms"] = (ProcessInfo.processInfo.systemUptime - vlmStart) * 1000
             evidence["answer"] = answer
             let lower = answer.lowercased()
             evidence["described"] = lower.contains("search") && (lower.contains("optical only") || lower.contains("5937"))
@@ -220,16 +229,24 @@ final class FoundationCheck {
         Accessibility: \(elements.joined(separator: "; "))
         OCR: \(ocr.joined(separator: "; "))
         """
+        var messages: [[String: Any]] = [
+            [
+                "role": "user",
+                "content": prompt,
+                "images": [frame.jpeg.base64EncodedString()],
+            ],
+        ]
+        // Thinking Qwen3-VL tags need an empty think block. Instruct models
+        // return an empty reply if that prefill is present.
+        if !MonseeApp.model.localizedCaseInsensitiveContains("instruct") {
+            messages.append(["role": "assistant", "content": "<think>\n\n</think>\n"])
+        }
         let body: [String: Any] = [
             "model": MonseeApp.model,
             "stream": true,
             "think": false,
             "keep_alive": "10m",
-            "messages": [[
-                "role": "user",
-                "content": prompt,
-                "images": [frame.jpeg.base64EncodedString()],
-            ]],
+            "messages": messages,
         ]
         var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/chat")!)
         request.httpMethod = "POST"
@@ -301,6 +318,7 @@ enum LiveDescribeCheck {
             result["failure"] = problem.full
             return result
         }
+        let describeStart = ProcessInfo.processInfo.systemUptime
         let question = "Describe this window for a blind user. Name the Search button and any visible text that accessibility does not list."
         let sentBefore = state.session?.connection.sentEvents ?? -1
         if let session = state.session {
@@ -322,13 +340,20 @@ enum LiveDescribeCheck {
             state.session?.close()
             return result
         }
-        let answered = await until(timeout: 90) {
+        let firstHeard = await until(timeout: 90) {
+            state.answerIsProblem || !(Self.liveAnswer(state) ?? "").isEmpty
+        }
+        result["first_answer_ms"] = (ProcessInfo.processInfo.systemUptime - describeStart) * 1000
+        result["first_answer"] = Self.liveAnswer(state) ?? ""
+        let finished = await until(timeout: 90) {
             if state.answerIsProblem { return true }
             guard let answer = Self.liveAnswer(state), !answer.isEmpty else { return false }
             return state.label == .idle || state.label == .listening || state.label == .done
         }
+        let answered = firstHeard && finished
         let answer = Self.liveAnswer(state) ?? ""
         result["answer"] = answer
+        result["describe_ms"] = (ProcessInfo.processInfo.systemUptime - describeStart) * 1000
         result["problem"] = state.answerIsProblem
         result["status"] = String(describing: state.status)
         result["label"] = state.label.rawValue
@@ -338,6 +363,45 @@ enum LiveDescribeCheck {
             && lower.contains("search") && (lower.contains("optical only") || lower.contains("5937"))
         result["passed"] = result["described"] as? Bool == true
         if !answered { result["failure"] = "timeout" }
+        state.session?.close()
+        return result
+    }
+
+    static func runCancel() async -> [String: Any] {
+        var result: [String: Any] = ["passed": false]
+        HistoryStore.enabled = false
+        guard MonseeApp.active, ScreenCapturer.hasPermission, AXPermission.trusted else {
+            result["failure"] = "permissions"
+            return result
+        }
+        let fixtures = NSRunningApplication.runningApplications(withBundleIdentifier: "ai.freefall.fixture")
+        guard fixtures.count == 1, let fixture = fixtures.first else {
+            result["failure"] = "fixture"
+            return result
+        }
+        fixture.activate()
+        let state = AppState()
+        state.pickFirstModel { state.connect() }
+        guard await until(timeout: 40, { state.status == .connected }),
+              await until(timeout: 15, { state.session?.lastScreenFrameAt != nil }) else {
+            result["failure"] = "connect"
+            return result
+        }
+        state.ask("Describe this window for a blind user.")
+        let first = await until(timeout: 12) { state.label == .thinking || state.label == .working }
+        result["first_started"] = first
+        result["native_ms"] = state.lastNativeSummaryMs
+        state.ask("Describe the screen again and name the Search button.")
+        let second = await until(timeout: 12) { state.label == .thinking || state.label == .working }
+        result["second_started"] = second
+        let answered = await until(timeout: 90) {
+            let card = state.overlay.drawing.store.items.last(where: { $0.spec.shape == .answer })?.spec.text ?? ""
+            guard card.lowercased().contains("search") else { return false }
+            return state.label == .idle || state.label == .listening || state.label == .done
+        }
+        let answer = state.overlay.drawing.store.items.last(where: { $0.spec.shape == .answer })?.spec.text ?? ""
+        result["answer"] = answer
+        result["passed"] = first && second && answered && answer.lowercased().contains("search")
         state.session?.close()
         return result
     }
@@ -393,9 +457,13 @@ enum LiveDescribeCheck {
     }
 
     /// Guide mode writes the description on the answer card; `say` fills `state.answer`.
+    /// Prefer the longer of the two so a first spoken sentence does not hide the rest.
     private static func liveAnswer(_ state: AppState) -> String? {
-        if let spoken = state.answer, !spoken.isEmpty { return spoken }
-        return state.overlay.drawing.store.items.last(where: { $0.spec.shape == .answer })?.spec.text
+        let spoken = state.answer ?? ""
+        let card = state.overlay.drawing.store.items.last(where: { $0.spec.shape == .answer })?.spec.text ?? ""
+        if spoken.isEmpty { return card.isEmpty ? nil : card }
+        if card.isEmpty { return spoken }
+        return card.count >= spoken.count ? card : spoken
     }
 
     private static func until(timeout: TimeInterval, _ ready: () -> Bool) async -> Bool {

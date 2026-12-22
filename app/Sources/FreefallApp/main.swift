@@ -552,8 +552,14 @@ if let i = argv.firstIndex(of: "--check-live-describe"), i + 1 < argv.count {
 if let i = argv.firstIndex(of: "--check-live-action"), i + 1 < argv.count {
     MainActor.assumeIsolated { FoundationCheck.runAction(to: argv[i + 1]) }
 }
+if let i = argv.firstIndex(of: "--check-live-cancel"), i + 1 < argv.count {
+    MainActor.assumeIsolated { FoundationCheck.runCancel(to: argv[i + 1]) }
+}
 if let i = argv.firstIndex(of: "--check-voice"), i + 1 < argv.count {
     MainActor.assumeIsolated { VoiceCheck.run(to: argv[i + 1]) }
+}
+if let i = argv.firstIndex(of: "--check-describe-latency"), i + 1 < argv.count {
+    MainActor.assumeIsolated { DescribeLatencyCheck.run(to: argv[i + 1]) }
 }
 #endif
 let app = NSApplication.shared

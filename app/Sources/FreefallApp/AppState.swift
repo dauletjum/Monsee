@@ -318,6 +318,8 @@ final class AppState: ObservableObject {
     @Published var talkMovedNote: String?
     /// The latest answer Freefall gave in words (Copy / Insert).
     @Published var answer: String?
+    /// Last native describe summary latency, milliseconds.
+    var lastNativeSummaryMs: Double = 0
     @Published var answerNote: String?
     /// The card holds what went wrong (an error, a lost connection), not an
     /// answer: it says so and offers no Insert.
@@ -518,8 +520,9 @@ final class AppState: ObservableObject {
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
         voiceLocal = localOnly || d.bool(forKey: "voiceLocal")
         voiceLanguage = d.string(forKey: "voiceLanguage") ?? ""
-        // Answers are written on screen; speaking them is opt-in (off until turned on).
-        voiceOn = d.object(forKey: "voiceOn") as? Bool ?? false
+        // Freefall keeps spoken replies opt-in. Monsee speaks by default:
+        // the user may not see the answer card.
+        voiceOn = d.object(forKey: "voiceOn") as? Bool ?? localOnly
         voiceEngine = localOnly ? .system : (SpeechSettings.Engine(rawValue: d.string(forKey: "voiceEngine") ?? "") ?? .system)
         voiceName = d.string(forKey: "voiceName") ?? ""
         voiceRate = d.object(forKey: "voiceRate") as? Double ?? 0.5
@@ -1120,6 +1123,15 @@ final class AppState: ObservableObject {
             notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
             return  // the draft stays, so the request can be sent again once it is fixed
         }
+        if NativeScreenSummary.isDescribeRequest(t), let app = NativeScreenSummary.frontApp() {
+            NSSound.beep()
+            let summary = NativeScreenSummary.line(for: app)
+            lastNativeSummaryMs = summary.ms
+            showAnswer(summary.text)
+            if voiceOn { session?.stopSpeaking(); SystemSpeech().speak(summary.text) }
+            // A new describe replaces the one still running.
+            if label == .thinking || label == .working { session?.userStop() }
+        }
         if let session, status == .connected, disclosureAccepted {
             session.sendText(t, replay: replay)  // also resumes input after a stop
         } else {
@@ -1470,6 +1482,19 @@ final class AppState: ObservableObject {
     func showAnswer(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, forcedMode == nil else { return }  // the first-run dry run shows its own result
+        if let current = answer, !answerIsProblem, !current.isEmpty {
+            if current == t || current.contains(t) { return }
+            if t.contains(current) {
+                answer = t
+                answerNote = nil
+                answerIsProblem = false
+                return
+            }
+            answer = current + " " + t
+            answerNote = nil
+            answerIsProblem = false
+            return
+        }
         answer = t
         answerNote = nil
         answerIsProblem = false

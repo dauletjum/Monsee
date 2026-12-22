@@ -415,6 +415,17 @@ def test_ollama_turns_thinking_off_by_default(offline, server, tmp_path):
     assert "authorization" not in {k.lower() for k in server.requests[0]["headers"]}
 
 
+def test_ollama_instruct_skips_the_empty_think_prefill(offline, server, tmp_path):
+    p = get_provider("ollama:qwen3-vl:4b-instruct", ollama_cfg(server, tmp_path))
+    assert collect(p, images=[FRAME]) == "click 1 2\n"
+    body = server.requests[0]["body"]
+    assert body["think"] is False
+    assert body["keep_alive"] == "30m"
+    assert body["messages"][-1]["role"] == "user"
+    assert body["messages"][-1]["images"]
+    assert all(m.get("content") != "<think>\n\n</think>\n" for m in body["messages"])
+
+
 def test_ollama_native_stream_ignores_thinking_text(offline, server, tmp_path):
     cfg = ollama_cfg(server, tmp_path)
     server.routes[("POST", "/api/chat")] = lambda body: (

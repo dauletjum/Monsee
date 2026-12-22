@@ -25,11 +25,11 @@ make test-swift
 make test-python
 ```
 
-Monsee запускает свой процесс Python на loopback. Модель приложения зафиксирована на `ollama:qwen3-vl:8b`, Ollama на `127.0.0.1:11434`. Профиль Monsee и его разрешения macOS отдельны от Freefall. Обновление с сервера Freefall отключено в Monsee. Сборка DMG сохраняет имя файла `Freefall.dmg` для действующего сценария релиза и помещает в образ `Monsee.app`.
+Monsee запускает свой процесс Python на loopback. Модель приложения зафиксирована на `ollama:qwen3-vl:4b-instruct`, Ollama на `127.0.0.1:11434`. Профиль Monsee и его разрешения macOS отдельны от Freefall. Обновление с сервера Freefall отключено в Monsee. Сборка DMG сохраняет имя файла `Freefall.dmg` для действующего сценария релиза и помещает в образ `Monsee.app`.
 
 Для проверки системных разрешений используй `make app` с постоянной подписью. На Mac без Apple Development identity он создаёт отдельную локальную подпись Monsee. `make app-adhoc` подходит для проверок без разрешений. Если запись относится к старой ad-hoc сборке, удали только строку Monsee в нужном разделе системных настроек и через «+» добавь `app/build/Monsee.app`. Раздел записи экрана также позволяет добавить текущую копию через «+», если её пока нет в списке.
 
-Onboarding и Settings → Models показывают, доступна ли модель. Если её нет, запусти Ollama и выполни `ollama pull qwen3-vl:8b`. Для проверки полного пути из бинарника приложения используй встроенный сухой прогон.
+Onboarding и Settings → Models показывают, доступна ли модель. Если её нет, запусти Ollama и выполни `ollama pull qwen3-vl:4b-instruct`. Для проверки полного пути из бинарника приложения используй встроенный сухой прогон.
 
 ```sh
 out=$(mktemp -d)
@@ -60,14 +60,14 @@ open -n app/build/FixtureApp.app --args --screen-context-fixture
 open -n -W app/build/Monsee.app --args --check-screen-context "$PWD/.scratch/screen-context.json"
 ```
 
-Диагностика проверяет, что OCR видит `OPTICAL ONLY 5937`, а таблица AX содержит кнопку Search и не содержит этот маркер. Затем локальная `qwen3-vl:8b` описывает тот же кадр. Кадр в файл не пишется.
+Диагностика проверяет, что OCR видит `OPTICAL ONLY 5937`, а таблица AX содержит кнопку Search и не содержит этот маркер. Затем локальная `qwen3-vl:4b-instruct` описывает тот же кадр. Кадр в файл не пишется.
 
 ```sh
 open -n -W app/build/Monsee.app --args --check-screen-app com.apple.calculator "$PWD/.scratch/screen-calculator.json"
 open -n -W app/build/Monsee.app --args --check-live-describe "$PWD/.scratch/live-describe.json"
 ```
 
-`--check-live-describe` поднимает обычную сессию Monsee, ждёт кадр FixtureApp и читает карточку ответа Guide. Для `qwen3-vl:8b` мозг вызывает native `/api/chat` с `think: false` и пустым think-блоком: иначе Ollama 0.40 оставляет ответ в thinking.
+`--check-live-describe` поднимает обычную сессию Monsee, ждёт кадр FixtureApp и читает карточку ответа Guide. В JSON есть `first_answer_ms`: время до первого законченного предложения. Для `qwen3-vl:4b-instruct` мозг вызывает native `/api/chat` с `think: false`. Пустой think-блок нужен только thinking-сборкам Qwen3-VL: на Instruct он даёт пустой ответ.
 
 ### Voice
 
@@ -88,7 +88,7 @@ open -n -W app/build/Monsee.app --args --check-live-action "$PWD/.scratch/live-a
 
 ## OpenCode и Ollama
 
-`opencode.json` использует схему OpenCode 2.x, разрешает только провайдер Ollama и указывает на loopback. По умолчанию используется установленная `qwen3.5:4b` для небольших задач. Для сложных задач можно явно выбрать установленную `ollama/qwen3-coder:30b`, если хватает памяти. Запускай одну тяжёлую модель за раз. `qwen3-vl:8b` зарезервирована для приложения. [Настройка провайдеров OpenCode](https://opencode.ai/docs/providers/#ollama)
+`opencode.json` использует схему OpenCode 2.x, разрешает только провайдер Ollama и указывает на loopback. По умолчанию используется установленная `qwen3.5:4b` для небольших задач. Для сложных задач можно явно выбрать установленную `ollama/qwen3-coder:30b`, если хватает памяти. Запускай одну тяжёлую модель за раз. `qwen3-vl:4b-instruct` зарезервирована для приложения. [Настройка провайдеров OpenCode](https://opencode.ai/docs/providers/#ollama)
 
 ```sh
 ollama list

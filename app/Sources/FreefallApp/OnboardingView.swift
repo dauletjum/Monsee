@@ -298,7 +298,7 @@ struct OnboardingView: View {
         switch flow.step {
         case .agent:
             return state.localOnly
-                ? Copy(title: "Check your local model", subtitle: "Monsee uses Qwen3-VL 8B through Ollama on this Mac.")
+                ? Copy(title: "Check your local model", subtitle: "Monsee uses Qwen3-VL 4B Instruct through Ollama on this Mac.")
                 : Copy(title: "Pick your agent", subtitle: "It plans every step. Use an account already on this Mac, or set one up.")
         case .share:
             return state.localOnly
