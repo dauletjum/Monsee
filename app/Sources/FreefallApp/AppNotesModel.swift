@@ -33,8 +33,9 @@ final class AppNotesModel: ObservableObject {
 
     private func run(_ arguments: [String], done: @escaping (Bool) -> Void = { _ in }) {
         guard !working else { return }
+        let cli = MonseeApp.active ? arguments + ["--config", MonseeApp.configFile.path] : arguments
         guard let cmd = try? BrainLaunch.pythonCommand(
-            arguments, install: BrainProcess.readInstall(), bundlePath: appPath,
+            cli, install: BrainProcess.readInstall(), bundlePath: appPath,
             uvCandidates: BrainProcess.uvCandidates, exists: { FileManager.default.fileExists(atPath: $0) })
         else {
             error = BrainLaunch.notInstalledMessage
@@ -42,9 +43,9 @@ final class AppNotesModel: ObservableObject {
             return
         }
         working = true
-        let runner = UpdateCheck.Runner(command: cmd)
+        let runner = UpdateCheck.Runner(command: cmd, environment: MonseeApp.active ? MonseeApp.brainEnvironment : ProcessInfo.processInfo.environment)
         work.async { [weak self] in
-            let got = runner.run(arguments, timeout: 30).flatMap(AppNotes.parse)
+            let got = runner.run(cli, timeout: 30).flatMap(AppNotes.parse)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.working = false

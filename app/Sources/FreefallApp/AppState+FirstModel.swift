@@ -19,7 +19,7 @@ extension AppState {
     /// `done` on the main queue. Does nothing to a provider the user chose,
     /// or to one no check could beat.
     func pickFirstModel(then done: @escaping () -> Void) {
-        guard providerPickedForMe else { done(); return }
+        guard !localOnly, providerPickedForMe else { done(); return }
         let fromKeys = ModelChoice.firstWorking(keySaved: keyIsSaved, chatgpt: .unchecked, ollamaModels: [])
         applyFirstModel(fromKeys)
         guard ModelChoice.mayImprove(provider: provider) else { done(); return }

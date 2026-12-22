@@ -15,16 +15,26 @@ Monsee использует Freefall (MIT) с коммита `c26bf1704a3a969326
 
 ## Сборка и проверки на Mac
 
-Установи Swift 6 через Xcode или Command Line Tools, Python 3.11+ или `uv`, и Ollama. Исходная сборка пока создаёт `Freefall.app`.
+Установи Swift 6 через Xcode или Command Line Tools, Python 3.11+ или `uv`, и Ollama. Сборка создаёт `Monsee.app` с идентификатором `io.github.dauletjum.monsee`. В приложение включена лицензия Freefall.
 
 ```sh
 FREEFALL_CONFIG=debug make app-adhoc
-codesign --verify --deep --strict app/build/Freefall.app
+codesign --verify --deep --strict app/build/Monsee.app
+make open
 make test-swift
 make test-python
 ```
 
-Запуск проверяется командой `open app/build/Freefall.app`. Исходное приложение содержит облачные провайдеры. Для проверки запуска оставь его на экране приветствия. Продуктовый локальный маршрут и ручные проверки с разрешениями выполняются на Mac в последующих задачах.
+Monsee запускает свой процесс Python на loopback. Модель приложения зафиксирована на `ollama:qwen3-vl:8b`, Ollama на `127.0.0.1:11434`. Профиль Monsee и его разрешения macOS отдельны от Freefall. Обновление с сервера Freefall отключено в Monsee. Сборка DMG сохраняет имя файла `Freefall.dmg` для действующего сценария релиза и помещает в образ `Monsee.app`.
+
+Onboarding и Settings → Models показывают, доступна ли модель. Если её нет, запусти Ollama и выполни `ollama pull qwen3-vl:8b`. Для проверки полного пути из бинарника приложения используй встроенный сухой прогон.
+
+```sh
+out=$(mktemp -d)
+app/build/Monsee.app/Contents/MacOS/Monsee --self-test-ollama "$out"
+```
+
+Самопроверка запускает собственный процесс Python, отправляет синтетические серые кадры через обычную сессию приложения и ждёт верного ответа модели. `result.json` содержит фактический провайдер, ответ и статус проверки согласия. Кадры рабочего стола, звук, данные Accessibility и реальные действия в этом режиме исключены. `--self-test` отдельно проверяет прежний сухой прогон Demo без Ollama.
 
 ## OpenCode и Ollama
 

@@ -54,7 +54,7 @@ extension OnboardingView {
     /// speech to text and the safety check still go to that company.
     static let demoLine = "Demo runs on this Mac and never acts. It shows a plan and where it would act. Pick a real model to get work done."
 
-    static let firstLookHint = "A dry run with no model, no key and no permission: Freefall turns the words into a "
+    static let firstLookHint = "A dry run with no model, no key and no permission: \(MonseeApp.name) turns the words into a "
         + "scroll and shows it. Nothing moves, nothing is captured and nothing leaves this Mac."
 
     /// What the first look did, in one line; nil before it ran.
@@ -91,21 +91,25 @@ extension OnboardingView {
     @ViewBuilder var agentStep: some View {
         VStack(alignment: .leading, spacing: 16) {
             firstLookSection
-            signedInSection
-            manualSection
-            if state.provider == "Demo" {
+            if state.localOnly {
+                MonseeModelStatus()
+            } else {
+                signedInSection
+                manualSection
+            }
+            if !state.localOnly && state.provider == "Demo" {
                 HStack(spacing: 10) {
                     OBStatusTag(on: true, onText: "Demo model")
                     Text(Self.demoLine).font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
                 }
-            } else {
+            } else if !state.localOnly {
                 Button("Just looking? Use the Demo model") { pick("Demo") }
                     .buttonStyle(OBTextButton(accent: true))
                     .obControl("Just looking? Use the Demo model", hint: "A scripted model with no key and no network, for a first look")
             }
         }
         // Ask each agent CLI whether it is signed in, once, when this page shows.
-        .onAppear { if state.agentAccounts.isEmpty && !isStatic { state.checkAgentAccounts() } }
+        .onAppear { if !state.localOnly && state.agentAccounts.isEmpty && !isStatic { state.checkAgentAccounts() } }
     }
 
     // MARK: Signed in on this Mac

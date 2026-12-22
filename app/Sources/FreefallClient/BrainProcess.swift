@@ -42,19 +42,19 @@ public final class BrainProcess {
     public var bundlePath = Bundle.main.bundlePath
     public var logURL = BrainProcess.defaultLogURL
     public var baseEnvironment = ProcessInfo.processInfo.environment
+    public var allowExistingBrain = true
     let queue = DispatchQueue(label: "ai.freefall.brain")
 
     public static var defaultLogURL: URL {
         let dir = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Logs/Freefall")
+            .appendingPathComponent("Logs/\(MonseeApp.name)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("brain.log")
     }
 
     /// ~/Library/Application Support/Freefall/brain.json, written by `make app`.
     public static var installURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Freefall/brain.json")
+        MonseeApp.support.appendingPathComponent("brain.json")
     }
 
     public static func readInstall() -> BrainLaunch.Install? {
@@ -168,7 +168,7 @@ public final class BrainProcess {
             }
             var port = ep.port
             if Self.listening(host: ep.host, port: ep.port) {
-                if isFreefallBrain(ep.host, ep.port) {
+                if allowExistingBrain, isFreefallBrain(ep.host, ep.port) {
                     // A Freefall brain someone else runs: never given our keys.
                     DispatchQueue.main.async { done(.alreadyRunning) }
                     return

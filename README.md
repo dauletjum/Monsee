@@ -2,8 +2,8 @@
 
 Monsee is a macOS accessibility assistant in development for Create:On.
 The project adapts [Freefall](https://github.com/walidboulanouar/freefall) for
-local screen descriptions and voice control. The baseline app still builds as
-Freefall while the Monsee app and local-only flow are being developed.
+local screen descriptions and voice control. `make app-adhoc` builds
+`app/build/Monsee.app`. Its planner uses Qwen3-VL 8B through Ollama on this Mac.
 
 [Continue development](HANDOFF.md) · [Build and test](DEVELOPMENT.md) · [Specification](docs/monsee/SPEC.md)
 

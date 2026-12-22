@@ -136,6 +136,7 @@ final class AppState: ObservableObject {
     /// Where task memory lives; `--self-test` points it at its own folder.
     static var memoryDirectory = MemoryStore.defaultDirectory
     static let shared = AppState(memory: MemoryStore(directory: memoryDirectory))
+    let localOnly: Bool
 
     @Published var mode: InputMode {
         didSet {
@@ -267,7 +268,8 @@ final class AppState: ObservableObject {
     var liveVoice: Bool { voiceOn && !quietSessions }
 
     var speechSettings: SpeechSettings {
-        SpeechSettings(enabled: voiceOn, engine: voiceEngine, voice: voiceName.isEmpty ? nil : voiceName, rate: voiceRate)
+        SpeechSettings(enabled: voiceOn, engine: localOnly ? .system : voiceEngine,
+                       voice: voiceName.isEmpty ? nil : voiceName, rate: voiceRate)
     }
 
     /// The running session keeps its engine; swap it for the new settings.
@@ -441,11 +443,12 @@ final class AppState: ObservableObject {
     var brainSession: String?
 
     /// `store`: where settings persist (default: `AppState.store`, read once here).
-    init(store: UserDefaults = AppState.store, memory: MemoryStore = MemoryStore(),
+    init(store: UserDefaults = AppState.store, memory: MemoryStore = MemoryStore(), localOnly: Bool = MonseeApp.active,
          loginItem: LaunchAtLogin = LaunchAtLogin(), microphones: AudioInputListing = CoreAudioInputs(),
          mic: any MicrophoneStreaming = MicStreamer()) {
         self.defaults = store
         self.memory = memory
+        self.localOnly = localOnly
         self.loginItem = loginItem
         self.microphones = microphones
         self.mic = mic
@@ -463,8 +466,11 @@ final class AppState: ObservableObject {
             companion = CompanionSettings.load(from: d)
         }
         mode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .background
-        brainURL = d.string(forKey: "brainURL") ?? Freefall.defaultBrainURL
-        if let saved = d.string(forKey: "provider") {
+        brainURL = localOnly ? MonseeApp.brainURL : (d.string(forKey: "brainURL") ?? Freefall.defaultBrainURL)
+        if localOnly {
+            provider = "Local"
+            model = MonseeApp.model
+        } else if let saved = d.string(forKey: "provider") {
             provider = saved
             model = d.string(forKey: "model") ?? BrainLaunch.provider(named: saved).defaultModel
         } else if Self.existingInstall(d) {
@@ -508,17 +514,21 @@ final class AppState: ObservableObject {
         consent = Disclosure.Consent()
         speechModel = LocalSpeechModel.named(d.string(forKey: "speechModel"))?.id ?? ""
         liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider"))
-        autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
+        autoStartBrain = localOnly || (d.object(forKey: "autoStartBrain") as? Bool ?? true)
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
-        voiceLocal = d.bool(forKey: "voiceLocal")
+        voiceLocal = localOnly || d.bool(forKey: "voiceLocal")
         voiceLanguage = d.string(forKey: "voiceLanguage") ?? ""
         // Answers are written on screen; speaking them is opt-in (off until turned on).
         voiceOn = d.object(forKey: "voiceOn") as? Bool ?? false
-        voiceEngine = SpeechSettings.Engine(rawValue: d.string(forKey: "voiceEngine") ?? "") ?? .system  // cloud is opt-in
+        voiceEngine = localOnly ? .system : (SpeechSettings.Engine(rawValue: d.string(forKey: "voiceEngine") ?? "") ?? .system)
         voiceName = d.string(forKey: "voiceName") ?? ""
         voiceRate = d.object(forKey: "voiceRate") as? Double ?? 0.5
         pointerTolerance = PointerTolerance(rawValue: d.string(forKey: "pointerTolerance") ?? "") ?? .standard
         tasks = HistoryStore.load()
+        if localOnly {
+            brain.allowExistingBrain = false
+            brain.baseEnvironment = MonseeApp.brainEnvironment
+        }
         // Before the set existed a plain flag was stored. An old `true`
         // counts as accepted for the current recipients (Live off): turning
         // Live on, or a new company, asks again.
@@ -544,13 +554,17 @@ final class AppState: ObservableObject {
             UserDefaults(suiteName: "com.apple.HIToolbox")?.array(forKey: "AppleEnabledInputSources") as? [[String: Any]])
     }
 
-    var providerSpec: String { BrainLaunch.spec(provider: provider, model: model) }
+    var providerSpec: String { localOnly ? "ollama:\(MonseeApp.model)" : BrainLaunch.spec(provider: provider, model: model) }
 
     /// Voice flags for the brain we start (a brain someone else runs keeps its own).
     /// The voice is set to stay on this Mac: the Whisper server or a speech
     /// model downloaded in Settings > Voice. Live, which streams the mic, stays off.
-    var voiceKeptLocal: Bool { voiceLocal || !speechModel.isEmpty }
-    var brainArguments: [String] { BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments }
+    var voiceKeptLocal: Bool { localOnly || voiceLocal || !speechModel.isEmpty }
+    var brainArguments: [String] {
+        let voice = BrainLaunch.Voice(local: localOnly || voiceLocal, language: voiceLanguage, model: speechModel).serveArguments
+        guard localOnly else { return voice }
+        return voice + ["--config", MonseeApp.configFile.path, "--provider", brainProviderSpec, "--decider", "local"]
+    }
 
     /// What the connected brain says about its speech-to-text
     /// (`session.created.voice_local`); nil before it says so or for an older brain.
@@ -580,7 +594,8 @@ final class AppState: ObservableObject {
     /// Live is on), OpenAI when its key is saved (speech-to-text and the
     /// safety check), and whoever the connected brain reported it uses.
     func recipients(includeLive: Bool) -> [String] {
-        Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
+        if localOnly { return [] }
+        return Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
                               openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
                               voiceLocal: voiceStaysLocal, decider: deciderSpec,
                               brainSpecs: brainReportsSpecs,
@@ -588,7 +603,7 @@ final class AppState: ObservableObject {
     }
 
     /// Where the Local (Ollama) model runs, as the brain will read it.
-    var localBaseURL: String? { brainBaseURL(vendor: "ollama") }
+    var localBaseURL: String? { localOnly ? MonseeApp.ollamaURL : brainBaseURL(vendor: "ollama") }
 
     /// What the connected brain says its safety checker is
     /// (`session.created.decider`); nil before it says so.
@@ -755,7 +770,8 @@ final class AppState: ObservableObject {
             showDisclosure()
             return
         }
-        guard let url = BrainLaunch.sessionURL(brainURL) else {
+        let address = localOnly && !quietSessions ? MonseeApp.brainURL : brainURL
+        guard let url = BrainLaunch.sessionURL(address) else {
             let why = "Enter a valid ws:// or wss:// address in Settings > Brain."
             status = .unreachable(why)
             brainNote = why
@@ -770,7 +786,7 @@ final class AppState: ObservableObject {
             return
         }
         status = .connecting
-        guard autoStartBrain, BrainLaunch.localEndpoint(url.absoluteString) != nil else {
+        guard (localOnly || autoStartBrain), BrainLaunch.localEndpoint(url.absoluteString) != nil else {
             brainNote = brain.running ? nil : externalBrainNote  // keys are never pushed to a brain we did not start
             openSession(at: url)
             return
@@ -897,7 +913,7 @@ final class AppState: ObservableObject {
             // Only the brain this app started, at the address it bound.
             cfg.brainURL = own.url
             cfg.ownerToken = own.token
-        } else if autoStartBrain, BrainLaunch.localEndpoint(url.absoluteString) != nil {
+        } else if localOnly || (autoStartBrain && BrainLaunch.localEndpoint(url.absoluteString) != nil) {
             // Auto-start on and a local address, but no brain of ours to prove
             // itself (it exited, or never started): never fall back to a
             // session without the proof.
@@ -1060,7 +1076,7 @@ final class AppState: ObservableObject {
 
     /// A safe first run: a dry-run session (nothing is posted to any app) with
     /// the picked model, or the scripted Demo model when no key is set.
-    func runDemo() {
+    func runDemo(text: String = "Find the most obvious button on screen and say what it does. Dry run: do not change anything.") {
         if let missing = missingKey {
             demo = .failed(missing + " Or go back and pick the Demo model.")
             return
@@ -1070,7 +1086,7 @@ final class AppState: ObservableObject {
         demoSaid = ""
         demoTaskID = nil
         forcedMode = .dryRun
-        pendingText = ["Find the most obvious button on screen and say what it does. Dry run: do not change anything."]
+        pendingText = [PendingText(text: text)]
         connect()
     }
 
@@ -1098,7 +1114,7 @@ final class AppState: ObservableObject {
     }
 
     /// Keychain accounts read for the brain we start: none during the first look.
-    var brainAccounts: [String] { firstLook ? [] : keyAccountsForBrain }
+    var brainAccounts: [String] { localOnly || firstLook ? [] : keyAccountsForBrain }
 
     /// The model spec the brain we start gets: the Demo model during the first look.
     var brainProviderSpec: String {
@@ -1112,6 +1128,7 @@ final class AppState: ObservableObject {
         var cfg = base
         cfg.captureEnabled = false
         cfg.blankFrames = true
+        cfg.targetApp = nil
         cfg.inputTap = false
         cfg.flyToTargets = drawOnScreen && base.flyToTargets
         cfg.speakLive = false
@@ -1553,7 +1570,7 @@ enum HistoryStore {
     /// Off for `--self-test`: its dry run never reads or joins the user's history.
     static var enabled = true
     static var url: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Freefall")
+        let dir = MonseeApp.support
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("history.json")
     }

@@ -1,0 +1,9 @@
+decider = "local"
+stt = "whisper-local"
+log_sessions = false
+# Some Ollama builds count Qwen's reasoning against the reply limit even when
+# thinking is disabled by the client. Leave enough room for the actual reply.
+max_tokens = 1600
+
+[base_urls]
+ollama = "http://127.0.0.1:11434/v1"

@@ -32,11 +32,13 @@ extension OnboardingView {
                      isOn: $state.voiceOn, hint: "Turns spoken replies on or off. Answers stay written on screen either way.")
             if state.voiceOn {
                 HStack(spacing: 12) {
-                    OBSegments(label: "Reply voice", options: [(SpeechSettings.Engine.system, "On this Mac"), (.openai, "OpenAI")],
-                               selection: Binding(get: { state.voiceEngine }, set: { e in
-                                   state.voiceEngine = e
-                                   state.voiceName = ""
-                               }))
+                    if !state.localOnly {
+                        OBSegments(label: "Reply voice", options: [(SpeechSettings.Engine.system, "On this Mac"), (.openai, "OpenAI")],
+                                   selection: Binding(get: { state.voiceEngine }, set: { e in
+                                       state.voiceEngine = e
+                                       state.voiceName = ""
+                                   }))
+                    }
                     Button { state.playTestReply() } label: {
                         Label("Play a test reply", systemImage: "speaker.wave.2.fill").labelStyle(.titleAndIcon)
                     }
@@ -62,10 +64,10 @@ extension OnboardingView {
             Text("Speech to text").font(.system(.headline)).foregroundStyle(OB.ink)
                 .obLabel("Speech to text").accessibilityAddTraits(.isHeader)
             if !speech.available {
-                Text("On-device speech needs Python 3.12 or 3.13 in this brain. You can still use the cloud, or set it up later in Settings > Voice.")
+                Text("On-device speech needs Python 3.12 or 3.13 in this brain. You can set it up later in Settings > Voice.")
                     .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
             } else if speech.needsRuntime {
-                Text("On-device speech is not part of this brain. Freefall.dmg includes it. You can still use the cloud.")
+                Text("On-device speech is not part of this brain. You can type commands or set up local speech later.")
                     .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
             }
             VStack(spacing: 0) {
@@ -73,8 +75,10 @@ extension OnboardingView {
                     if i > 0 { Rectangle().fill(OB.line).frame(height: 1).padding(.leading, 14) }
                     speechRow(m)
                 }
-                Rectangle().fill(OB.line).frame(height: 1).padding(.leading, 14)
-                cloudRow
+                if !state.localOnly {
+                    Rectangle().fill(OB.line).frame(height: 1).padding(.leading, 14)
+                    cloudRow
+                }
             }
             .background(RoundedRectangle(cornerRadius: 14).fill(OB.card))
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(OB.line, lineWidth: 1))

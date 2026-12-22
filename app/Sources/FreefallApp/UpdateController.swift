@@ -35,8 +35,7 @@ final class UpdateController: NSObject {
         if let p = ProcessInfo.processInfo.environment["FREEFALL_UPDATE_PROFILE"], p.hasPrefix("/") {
             return URL(fileURLWithPath: p)
         }
-        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Freefall")
+        return MonseeApp.support
     }
 
     init(state: AppState, appURL: URL = Bundle.main.bundleURL,

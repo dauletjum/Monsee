@@ -1,4 +1,5 @@
 import Foundation
+import FreefallCore
 import Security
 
 public enum KeychainWrite {
@@ -14,7 +15,8 @@ public enum KeychainWrite {
 /// into the UI, only "Saved in Keychain", and never written to files.
 /// `FREEFALL_KEYCHAIN_SERVICE` points tests at a throwaway service.
 public enum KeychainStore {
-    public static var service = ProcessInfo.processInfo.environment["FREEFALL_KEYCHAIN_SERVICE"] ?? "ai.freefall.app"
+    public static var service = ProcessInfo.processInfo.environment["FREEFALL_KEYCHAIN_SERVICE"]
+        ?? (MonseeApp.active ? MonseeApp.identifier : "ai.freefall.app")
 
     @discardableResult
     public static func save(_ value: String, account: String) -> Bool {

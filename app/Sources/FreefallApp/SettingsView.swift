@@ -154,39 +154,50 @@ struct SettingsView: View {
 
     var brainSection: some View {
         Section(header: FormHeader("Brain")) {
-            LabeledContent("Brain") {
-                HStack(spacing: 8) {
-                    statusDot
-                    TextField("", text: $state.brainURL).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 230)
-                    if case .unreachable = state.status { Button("Retry") { state.connect() } }
-                }
+            if state.localOnly {
+                MonseeModelStatus()
+                LabeledContent("Session") { statusDot }
+                if case .unreachable = state.status { Button("Retry session") { state.connect() } }
+                if let note = state.brainNote { Text(note).font(T.callout).textSelection(.enabled) }
+            } else {
+                upstreamBrainSettings
             }
-            if let note = state.brainNote {
-                Text(note).font(T.callout).foregroundStyle(P.ink2).textSelection(.enabled)
-            }
-            Toggle(isOn: $state.autoStartBrain) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Start the brain automatically")
-                    Text("When nothing answers at a local brain URL, Freefall starts one with your model and keys.")
-                        .font(T.callout).foregroundStyle(P.ink2)
-                }
-            }
-            LabeledContent("Provider and model") {
-                HStack {
-                    Picker("", selection: Binding(get: { state.provider }, set: { name in
-                        state.provider = name
-                        state.model = ModelChoice.preselectedModel(provider: name)
-                        state.brainSettingsChanged()
-                    })) {
-                        ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
-                    }.labelsHidden().frame(width: 110)
-                    TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 130)
-                        .onSubmit { state.brainSettingsChanged() }
-                }
-            }
-            ModelPicksNote(provider: state.provider, model: state.model)
-            ChatGPTPlanRow(state: state)
         }
+    }
+
+    @ViewBuilder private var upstreamBrainSettings: some View {
+        LabeledContent("Brain") {
+            HStack(spacing: 8) {
+                statusDot
+                TextField("", text: $state.brainURL).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 230)
+                if case .unreachable = state.status { Button("Retry") { state.connect() } }
+            }
+        }
+        if let note = state.brainNote {
+            Text(note).font(T.callout).foregroundStyle(P.ink2).textSelection(.enabled)
+        }
+        Toggle(isOn: $state.autoStartBrain) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Start the brain automatically")
+                Text("When nothing answers at a local brain URL, Freefall starts one with your model and keys.")
+                    .font(T.callout).foregroundStyle(P.ink2)
+            }
+        }
+        LabeledContent("Provider and model") {
+            HStack {
+                Picker("", selection: Binding(get: { state.provider }, set: { name in
+                    state.provider = name
+                    state.model = ModelChoice.preselectedModel(provider: name)
+                    state.brainSettingsChanged()
+                })) {
+                    ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
+                }.labelsHidden().frame(width: 110)
+                TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 130)
+                    .onSubmit { state.brainSettingsChanged() }
+            }
+        }
+        ModelPicksNote(provider: state.provider, model: state.model)
+        ChatGPTPlanRow(state: state)
     }
 
     var statusDot: some View {
@@ -210,31 +221,35 @@ struct SettingsView: View {
     var models: some View {
         Form {
             brainSection
-            Section(header: FormHeader("API keys")) {
-                Picker("Key", selection: $keyAccount) {
-                    ForEach(BrainLaunch.keyAccounts, id: \.self) { Text($0).font(T.mono) }
-                }
-                .onChange(of: keyAccount) { _, _ in
-                    keyDraft = KeychainDraft()
-                }
-                if KeychainStore.has(account: keyAccount) && !keyDraft.replacing {
-                    LabeledContent("Saved in Keychain") {
-                        Button("Replace") { keyDraft.beginReplacement() }
-                    }
-                } else {
-                    HStack {
-                        SecureField("Paste the key", text: $keyDraft.value)
-                        Button("Save") {
-                            if keyDraft.save(using: { KeychainStore.save($0, account: keyAccount) }) {
-                                state.keySaved(account: keyAccount)
-                            }
-                        }.disabled(!keyDraft.canSave)
-                    }
-                }
-                if keyDraft.saveFailed { Text("Could not save to Keychain. Try again.").foregroundStyle(.red) }
-                Text("Keys stay in your login Keychain. Freefall hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment.")
-                    .font(T.callout).foregroundStyle(P.ink2)
+            if !state.localOnly { apiKeysSection }
+        }
+    }
+
+    private var apiKeysSection: some View {
+        Section(header: FormHeader("API keys")) {
+            Picker("Key", selection: $keyAccount) {
+                ForEach(BrainLaunch.keyAccounts, id: \.self) { Text($0).font(T.mono) }
             }
+            .onChange(of: keyAccount) { _, _ in
+                keyDraft = KeychainDraft()
+            }
+            if KeychainStore.has(account: keyAccount) && !keyDraft.replacing {
+                LabeledContent("Saved in Keychain") {
+                    Button("Replace") { keyDraft.beginReplacement() }
+                }
+            } else {
+                HStack {
+                    SecureField("Paste the key", text: $keyDraft.value)
+                    Button("Save") {
+                        if keyDraft.save(using: { KeychainStore.save($0, account: keyAccount) }) {
+                            state.keySaved(account: keyAccount)
+                        }
+                    }.disabled(!keyDraft.canSave)
+                }
+            }
+            if keyDraft.saveFailed { Text("Could not save to Keychain. Try again.").foregroundStyle(.red) }
+            Text("Keys stay in your login Keychain. Freefall hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment.")
+                .font(T.callout).foregroundStyle(P.ink2)
         }
     }
 
@@ -380,6 +395,7 @@ struct SettingsView: View {
                         }
                     }
                 }
+                .disabled(state.localOnly)
                 Picker("Language", selection: Binding(get: { state.voiceLanguage }, set: { code in
                     state.voiceLanguage = code
                     state.brainSettingsChanged()
@@ -400,7 +416,7 @@ struct SettingsView: View {
                 }
                 Picker("Voice engine", selection: $state.voiceEngine) {
                     Text("On this Mac").tag(SpeechSettings.Engine.system)
-                    Text("OpenAI (cloud)").tag(SpeechSettings.Engine.openai)
+                    if !state.localOnly { Text("OpenAI (cloud)").tag(SpeechSettings.Engine.openai) }
                 }
                 .disabled(!state.voiceOn)
                 .onChange(of: state.voiceEngine) { _, _ in state.voiceName = "" }
@@ -443,17 +459,19 @@ struct SettingsView: View {
 
     var startupSection: some View {
         Section(header: FormHeader("Startup")) {
-            Toggle("Open Freefall at login", isOn: Binding(get: { launchAtLogin }, set: { on in
+            Toggle("Open \(MonseeApp.name) at login", isOn: Binding(get: { launchAtLogin }, set: { on in
                 state.loginItem.set(on)
                 launchAtLogin = state.loginItem.isOn
                 launchNote = state.loginItem.note
             }))
             if let launchNote { Text(launchNote).font(T.callout).foregroundStyle(P.ink2) }
-            Toggle(isOn: $state.updateDaily) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Check for updates once a day")
-                    Text("Asks GitHub for a newer signed release and only tells you; nothing downloads without your OK. Off: Freefall checks only when you pick Check for Updates in the menu-bar icon's right-click menu.")
-                        .font(T.callout).foregroundStyle(P.ink2)
+            if !state.localOnly {
+                Toggle(isOn: $state.updateDaily) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Check for updates once a day")
+                        Text("Asks GitHub for a newer signed release and only tells you; nothing downloads without your OK. Off: Freefall checks only when you pick Check for Updates in the menu-bar icon's right-click menu.")
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    }
                 }
             }
         }
@@ -555,8 +573,9 @@ struct SettingsView: View {
                 HStack(spacing: 12) {
                     DropMark(size: 36)
                     VStack(alignment: .leading) {
-                        Text("Freefall").font(T.title)
-                        Text("Version \(Freefall.version). Open source, model-agnostic.").font(T.callout).foregroundStyle(P.ink2)
+                        Text(MonseeApp.name).font(T.title)
+                        Text(state.localOnly ? "Version \(Freefall.version). Built on Freefall (MIT)." : "Version \(Freefall.version). Open source, model-agnostic.")
+                            .font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
             }

@@ -646,6 +646,10 @@ public final class ClientSession {
     }
 
     func answerAX(_ q: AXQuery) {
+        if config.blankFrames {
+            send(EventType.axResult, AXResult(queryID: q.query_id, app: nil, elements: [], windows: [], frame: nil))
+            return
+        }
         // A session with a target app answers about that target only (in
         // Private mode, the process the capture is bound to); the query's own
         // `app` is ignored.
@@ -834,7 +838,7 @@ public final class ClientSession {
     }
 
     func publishState(force: Bool = false) {
-        guard mayTalk else { return }
+        guard mayTalk, !config.blankFrames else { return }
         let front = Apps.frontmost
         let p = Displays.pointer
         guard !busy || force else { return }
