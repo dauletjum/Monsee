@@ -11,7 +11,7 @@
 
 ## Следующая задача
 
-Voice Control на Mac: `--check-voice` прошёл; `--check-live-action` набрал текст, нажал Search, запросил подтверждение Quit и остановился. Перед checkpoint-03 нужен полный круг: микрофон → STT → действие.
+Voice Control на Mac: `--check-voice` распознал синтез EN/RU; `--check-live-action` набрал текст, нажал Search, запросил подтверждение Quit и остановился. Круг через микрофон пока не подтверждён: системная громкость выхода 6, Apple STT ответил «No speech detected». Громкость пользователя не менять.
 
 ```sh
 git status --short --branch

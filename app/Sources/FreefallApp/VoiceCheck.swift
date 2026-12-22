@@ -58,6 +58,8 @@ enum VoiceCheck {
             result["russian"] = russian
             let enOK = heard(english, needles: ["screen", "what"])
             let ruOK = heard(russian, needles: ["экран", "сейчас", "что"])
+            let mic = await hearSpoken("What is on the screen?", apple: apple, authorized: authorized)
+            result["microphone"] = mic
             result["passed"] = speaking && !speech.isSpeaking && enOK && ruOK
         } catch {
             result["failure"] = String(describing: error)
@@ -77,6 +79,31 @@ enum VoiceCheck {
     private static func heard(_ row: [String: Any], needles: [String]) -> Bool {
         let text = ((row["apple"] as? String) ?? "").lowercased()
         return needles.contains { text.contains($0) }
+    }
+
+    /// Play a phrase and transcribe what the microphone hears.
+    private static func hearSpoken(_ text: String, apple: AppleOnDeviceSpeech, authorized: Bool) async -> [String: Any] {
+        var row: [String: Any] = ["prompt": text]
+        guard authorized else { return row }
+        let mic = MicStreamer()
+        var pcm = Data()
+        mic.onChunk = { chunk in pcm.append(chunk) }
+        do {
+            try mic.start()
+            let speech = SystemSpeech()
+            speech.speak(text)
+            try? await Task.sleep(for: .seconds(4))
+            speech.stop()
+            mic.stop()
+            row["bytes"] = pcm.count
+            if !pcm.isEmpty {
+                row["apple"] = try await apple.transcribe(pcm, locale: Locale(identifier: "en-US"))
+            }
+        } catch {
+            mic.stop()
+            row["failure"] = String(describing: error)
+        }
+        return row
     }
 
     private static func synthesize(_ text: String, locale: Locale) async throws -> Data {
