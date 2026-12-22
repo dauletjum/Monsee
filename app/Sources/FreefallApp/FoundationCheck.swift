@@ -18,11 +18,11 @@ final class FoundationCheck {
         case permissions, fixture, screen, accessibility, microphone
     }
 
-    static func run(to path: String, screenContext: Bool = false) -> Never {
+    static func run(to path: String, screenContext: Bool = false, appBundle: String? = nil, live: Bool = false) -> Never {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         Task { @MainActor in
-            let result = await FoundationCheck().check(screenContext: screenContext)
+            let result = live ? await LiveDescribeCheck.run() : await FoundationCheck().check(screenContext: screenContext, appBundle: appBundle)
             let report = (try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])) ?? Data()
             do {
                 try report.write(to: URL(fileURLWithPath: path), options: .atomic)
@@ -35,11 +35,12 @@ final class FoundationCheck {
         exit(2)
     }
 
-    private func check(screenContext: Bool) async -> [String: Any] {
+    private func check(screenContext: Bool, appBundle: String? = nil) async -> [String: Any] {
         var result: [String: Any] = ["passed": false]
         do {
             guard MonseeApp.active, ScreenCapturer.hasPermission, AXPermission.trusted,
-                  screenContext || MicStreamer.permission == .authorized else { throw Failure.permissions }
+                  screenContext || appBundle != nil || MicStreamer.permission == .authorized else { throw Failure.permissions }
+            if let appBundle { return try await realAppReport(bundle: appBundle) }
             let fixtures = NSRunningApplication.runningApplications(withBundleIdentifier: "ai.freefall.fixture")
             guard fixtures.count == 1, let fixture = fixtures.first else { throw Failure.fixture }
             let tree = AXNode.application(pid: fixture.processIdentifier)
@@ -112,10 +113,132 @@ final class FoundationCheck {
             meta.ocr = text
             let table = AXElements(table: "fixture", frameSeq: frame.seq, frame: [frame.width, frame.height],
                                    elements: entries.map(\.info), truncated: truncated)
-            evidence = ["passed": true, "meta": try Self.json(meta), "table": try Self.json(table)]
+            evidence = ["meta": try Self.json(meta), "table": try Self.json(table)]
             return true
         }) else { throw Failure.screen }
+        guard let frame else { throw Failure.screen }
+        evidence["ocr_ax"] = true
+        evidence["app"] = "FixtureApp"
+        do {
+            let answer = try await describe(frame: frame, evidence: evidence)
+            evidence["answer"] = answer
+            let lower = answer.lowercased()
+            evidence["described"] = lower.contains("search") && (lower.contains("optical only") || lower.contains("5937"))
+            evidence["passed"] = evidence["described"] as? Bool == true
+        } catch {
+            let cause = error as NSError
+            evidence["failure"] = "\(cause.domain):\(cause.code)"
+            evidence["passed"] = false
+        }
         return evidence
+    }
+
+    /// Capture a real macOS app, merge AX and OCR, and ask Qwen3-VL.
+    /// The JPEG stays in memory; only the text answer is written.
+    private func realAppReport(bundle: String) async throws -> [String: Any] {
+        var evidence: [String: Any] = ["bundle": bundle, "passed": false]
+        if NSRunningApplication.runningApplications(withBundleIdentifier: bundle).isEmpty {
+            let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
+                ?? URL(fileURLWithPath: "/System/Applications/Calculator.app")
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            _ = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
+        }
+        guard try await until(timeout: 8, {
+            !NSRunningApplication.runningApplications(withBundleIdentifier: bundle).isEmpty
+        }), let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first else { throw Failure.fixture }
+        app.activate()
+        var options = CaptureOptions()
+        options.mode = .app
+        options.targetApp = String(app.processIdentifier)
+        let capturer = ScreenCapturer(options: options, clock: SessionClock()) { [weak self] incoming in
+            DispatchQueue.main.async { self?.frame = incoming }
+        }
+        try await capturer.start()
+        defer { capturer.stop() }
+        guard try await until(timeout: 10, {
+            guard let frame, frame.cropped, (frame.windows ?? 0) > 0 else { return false }
+            let text = try ScreenTextRecognizer.read(frame)
+            let (entries, truncated) = ElementReader.table(of: app, mapping: frame.mapping)
+            guard !entries.isEmpty else { return false }
+            var meta = frame.meta
+            meta.ocr = text
+            let table = AXElements(table: "app", frameSeq: frame.seq, frame: [frame.width, frame.height],
+                                   elements: entries.map(\.info), truncated: truncated)
+            evidence["meta"] = try Self.json(meta)
+            evidence["table"] = try Self.json(table)
+            evidence["ocr_ax"] = true
+            return true
+        }) else { throw Failure.screen }
+        guard let frame else { throw Failure.screen }
+        do {
+            evidence["app"] = app.localizedName ?? bundle
+            let answer = try await describe(frame: frame, evidence: evidence)
+            evidence["answer"] = answer
+            let lower = answer.lowercased()
+            let ocr = ((evidence["meta"] as? [String: Any])?["ocr"] as? [[String: Any]] ?? [])
+                .compactMap { $0["text"] as? String }
+            let display = ocr.first { $0.contains(where: \.isNumber) } ?? ""
+            let digits = ["7", "8", "9", "0"].filter { lower.contains($0) }.count
+            let ops = ["equals", "равно", "add", "прибавить", "plus", "divide", "разделить"]
+                .contains { lower.contains($0) }
+            evidence["described"] = digits >= 3 && ops && (display.isEmpty || lower.contains(display.lowercased())
+                || display.split(separator: ",").contains { lower.contains($0) })
+            evidence["passed"] = evidence["described"] as? Bool == true
+        } catch {
+            let cause = error as NSError
+            evidence["failure"] = "\(cause.domain):\(cause.code)"
+        }
+        return evidence
+    }
+
+    /// Ask the local vision model to describe the same FixtureApp frame.
+    /// The JPEG stays in memory; only the text answer is written.
+    private func describe(frame: CapturedFrame, evidence: [String: Any]) async throws -> String {
+        let table = evidence["table"] as? [String: Any]
+        let elements = (table?["elements"] as? [[String: Any]] ?? []).prefix(20).map { el -> String in
+            let role = (el["role"] as? String ?? "element").replacingOccurrences(of: "AX", with: "").lowercased()
+            let name = (el["label"] as? String) ?? (el["title"] as? String) ?? (el["placeholder"] as? String) ?? (el["value"] as? String) ?? ""
+            return name.isEmpty ? role : "\(role) \(name)"
+        }
+        let ocr = ((evidence["meta"] as? [String: Any])?["ocr"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }
+        let appName = (evidence["app"] as? String) ?? "the front window"
+        let prompt = """
+        Describe this macOS window for a blind user. Name the app \(appName). \
+        Prefer the accessibility list. Use OCR only for text that is not already listed. \
+        Do not invent controls. If a detail is missing, say it is unknown.
+        Accessibility: \(elements.joined(separator: "; "))
+        OCR: \(ocr.joined(separator: "; "))
+        """
+        let body: [String: Any] = [
+            "model": MonseeApp.model,
+            "stream": true,
+            "think": false,
+            "keep_alive": "10m",
+            "messages": [[
+                "role": "user",
+                "content": prompt,
+                "images": [frame.jpeg.base64EncodedString()],
+            ]],
+        ]
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/chat")!)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.timeoutInterval = 300
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 300
+        config.timeoutIntervalForResource = 300
+        let (bytes, response) = try await URLSession(configuration: config).bytes(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.screen }
+        var text = ""
+        for try await line in bytes.lines {
+            guard let payload = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  let message = payload["message"] as? [String: Any] else { continue }
+            if let chunk = message["content"] as? String { text += chunk }
+        }
+        guard !text.isEmpty else { throw Failure.screen }
+        return text
     }
 
     private static func json(_ value: some Encodable) throws -> Any {
@@ -127,6 +250,99 @@ final class FoundationCheck {
         repeat {
             if try ready() { return true }
             try await Task.sleep(for: .milliseconds(200))
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        return false
+    }
+}
+
+/// Runs the real Monsee session: capture, AX, OCR, Python Screen Context, Qwen.
+/// Writes only the spoken answer. History stays off.
+@MainActor
+enum LiveDescribeCheck {
+    static func run() async -> [String: Any] {
+        var result: [String: Any] = ["passed": false]
+        HistoryStore.enabled = false
+        guard MonseeApp.active, ScreenCapturer.hasPermission, AXPermission.trusted else {
+            result["failure"] = "permissions"
+            return result
+        }
+        let fixtures = NSRunningApplication.runningApplications(withBundleIdentifier: "ai.freefall.fixture")
+        guard fixtures.count == 1 else {
+            result["failure"] = "fixture"
+            return result
+        }
+        let state = AppState()
+        state.pickFirstModel { state.connect() }
+        let connected = await until(timeout: 40) { state.status == .connected }
+        guard connected else {
+            result["failure"] = "connect"
+            result["status"] = String(describing: state.status)
+            return result
+        }
+        let framed = await until(timeout: 15) { state.session?.lastScreenFrameAt != nil }
+        result["framed"] = framed
+        guard framed else {
+            result["failure"] = "screen"
+            result["status"] = String(describing: state.status)
+            return result
+        }
+        result["session"] = state.session != nil
+        if let problem = state.checkReadiness(for: .typed) {
+            result["failure"] = problem.full
+            return result
+        }
+        let question = "Describe this window for a blind user. Name the Search button and any visible text that accessibility does not list."
+        let sentBefore = state.session?.connection.sentEvents ?? -1
+        if let session = state.session {
+            session.sendText(question)
+        } else {
+            state.ask(question)
+        }
+        result["sent_before"] = sentBefore
+        result["sent_after"] = state.session?.connection.sentEvents ?? -1
+        result["session_id"] = state.session?.sessionID != nil
+        let started = await until(timeout: 12) {
+            state.label == .thinking || state.label == .working || state.answer != nil || state.answerIsProblem
+        }
+        result["started"] = started
+        result["label_after_send"] = state.label.rawValue
+        guard started else {
+            result["failure"] = "no_task"
+            result["status"] = String(describing: state.status)
+            state.session?.close()
+            return result
+        }
+        let answered = await until(timeout: 90) {
+            if state.answerIsProblem { return true }
+            guard let answer = Self.liveAnswer(state), !answer.isEmpty else { return false }
+            return state.label == .idle || state.label == .listening || state.label == .done
+        }
+        let answer = Self.liveAnswer(state) ?? ""
+        result["answer"] = answer
+        result["problem"] = state.answerIsProblem
+        result["status"] = String(describing: state.status)
+        result["label"] = state.label.rawValue
+        result["note"] = state.answerNote ?? ""
+        let lower = answer.lowercased()
+        result["described"] = answered && !state.answerIsProblem
+            && lower.contains("search") && (lower.contains("optical only") || lower.contains("5937"))
+        result["passed"] = result["described"] as? Bool == true
+        if !answered { result["failure"] = "timeout" }
+        state.session?.close()
+        return result
+    }
+
+    /// Guide mode writes the description on the answer card; `say` fills `state.answer`.
+    private static func liveAnswer(_ state: AppState) -> String? {
+        if let spoken = state.answer, !spoken.isEmpty { return spoken }
+        return state.overlay.drawing.store.items.last(where: { $0.spec.shape == .answer })?.spec.text
+    }
+
+    private static func until(timeout: TimeInterval, _ ready: () -> Bool) async -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        repeat {
+            if ready() { return true }
+            try? await Task.sleep(for: .milliseconds(200))
         } while ProcessInfo.processInfo.systemUptime < deadline
         return false
     }

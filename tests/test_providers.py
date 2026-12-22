@@ -19,6 +19,12 @@ def sse(events):
     return httpx.Response(200, content=body.encode(), headers={"content-type": "text/event-stream"})
 
 
+def ollama_chat(*chunks, done_reason="stop"):
+    lines = [json.dumps({"message": {"role": "assistant", "content": chunk}, "done": False}) for chunk in chunks]
+    lines.append(json.dumps({"message": {"role": "assistant", "content": ""}, "done": True, "done_reason": done_reason}))
+    return httpx.Response(200, content=("\n".join(lines) + "\n").encode(), headers={"content-type": "application/x-ndjson"})
+
+
 @pytest.fixture
 def mock(monkeypatch):
     seen = []
@@ -110,14 +116,16 @@ def test_openrouter_and_compatible(mock, monkeypatch):
     assert body["messages"][-1]["content"][0]["image_url"]["url"].startswith("data:image/jpeg;base64,")
     assert body["reasoning"] == {"enabled": False}
     local = get_provider("ollama:llava", cfg)
+    mock(lambda r: ollama_chat("wait 1\n") if r.url.path.endswith("/api/chat") else sse([]))
     collect(local, images=())
     assert seen[1].url.host == "localhost" and seen[1].url.port == 11434
+    assert seen[1].url.path.endswith("/api/chat")
     assert "authorization" not in seen[1].headers
 
 
 def test_ollama_uses_ollama_api_key_when_set(mock, monkeypatch):
     # public #1276, #1283.
-    seen = mock(lambda r: sse([{"choices": [{"delta": {"content": "wait 1\n"}}]}]))
+    seen = mock(lambda r: ollama_chat("wait 1\n"))
     # Unrelated OPENAI_COMPATIBLE_API_KEY does not leak to ollama; keyless local Ollama stays keyless.
     cfg = cfg_with(monkeypatch, OLLAMA_API_KEY="", OPENAI_COMPATIBLE_API_KEY="other-gateway")
     collect(get_provider("ollama:llava", cfg), images=())
@@ -206,7 +214,9 @@ def test_registry_and_config(monkeypatch, tmp_path):
 def test_ollama_gateway_uses_a_separate_key_env(mock, monkeypatch, tmp_path):
     # public #1276, #1285: an Ollama gateway and an OpenAI-compatible server
     # each get their own key, at their own address.
-    seen = mock(lambda _: sse([{"choices": [{"delta": {"content": "ok"}}]}]))
+    seen = mock(
+        lambda r: ollama_chat("ok") if r.url.path.endswith("/api/chat") else sse([{"choices": [{"delta": {"content": "ok"}}]}])
+    )
     monkeypatch.setenv("OLLAMA_API_KEY", "fixture-ollama")
     monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "fixture-compatible")
     monkeypatch.delenv("FREEFALL_OLLAMA_BASE_URL", raising=False)

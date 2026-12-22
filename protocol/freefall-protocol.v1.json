@@ -314,7 +314,7 @@
         "ocr": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/ScreenText"}},
         "captured": {"type": "number", "description": "When the frame's pixels were captured, on the same client clock as the frame's ts and a command result's at (never later than ts). The brain counts a frame captured after an input's at as showing that input, even when it arrives before the acknowledgement, and never one captured before. Without it the brain counts frames that arrive after the acknowledgement."}
       },
-      "examples": [{"seq": 17, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": []}, {"seq": 18, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": [], "captured": 12.483}, {"seq": 19, "ocr": [{"text": "Visible text", "rect": [12, 24, 80, 18], "confidence": 0.9}]}]
+      "examples": [{"seq": 17, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": []}, {"seq": 18, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": [], "captured": 12.483}, {"seq": 19, "width": 1280, "height": 800, "display": 1, "scale": 2, "ocr": [{"text": "Visible text", "rect": [12, 24, 80, 18], "confidence": 0.9}]}]
     },
     "ScreenText": {
       "type": "object", "required": ["text", "rect", "confidence"], "additionalProperties": false,

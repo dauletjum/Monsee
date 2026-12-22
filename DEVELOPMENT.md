@@ -60,7 +60,14 @@ open -n app/build/FixtureApp.app --args --screen-context-fixture
 open -n -W app/build/Monsee.app --args --check-screen-context "$PWD/.scratch/screen-context.json"
 ```
 
-Диагностика проверяет, что OCR видит `OPTICAL ONLY 5937`, а таблица AX содержит кнопку Search и не содержит этот маркер. Кадр в файл не пишется.
+Диагностика проверяет, что OCR видит `OPTICAL ONLY 5937`, а таблица AX содержит кнопку Search и не содержит этот маркер. Затем локальная `qwen3-vl:8b` описывает тот же кадр. Кадр в файл не пишется.
+
+```sh
+open -n -W app/build/Monsee.app --args --check-screen-app com.apple.calculator "$PWD/.scratch/screen-calculator.json"
+open -n -W app/build/Monsee.app --args --check-live-describe "$PWD/.scratch/live-describe.json"
+```
+
+`--check-live-describe` поднимает обычную сессию Monsee, ждёт кадр FixtureApp и читает карточку ответа Guide. Для `qwen3-vl:8b` мозг вызывает native `/api/chat` с `think: false` и пустым think-блоком: иначе Ollama 0.40 оставляет ответ в thinking.
 
 ## OpenCode и Ollama
 

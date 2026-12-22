@@ -543,6 +543,12 @@ if let i = argv.firstIndex(of: "--check-foundation"), i + 1 < argv.count {
 if let i = argv.firstIndex(of: "--check-screen-context"), i + 1 < argv.count {
     MainActor.assumeIsolated { FoundationCheck.run(to: argv[i + 1], screenContext: true) }
 }
+if let i = argv.firstIndex(of: "--check-screen-app"), i + 2 < argv.count {
+    MainActor.assumeIsolated { FoundationCheck.run(to: argv[i + 2], appBundle: argv[i + 1]) }
+}
+if let i = argv.firstIndex(of: "--check-live-describe"), i + 1 < argv.count {
+    MainActor.assumeIsolated { FoundationCheck.run(to: argv[i + 1], live: true) }
+}
 #endif
 let app = NSApplication.shared
 if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
