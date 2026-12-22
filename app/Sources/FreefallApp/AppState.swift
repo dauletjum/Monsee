@@ -1128,6 +1128,8 @@ final class AppState: ObservableObject {
             lastNativeSummaryMs = summary.ms
             showAnswer(summary.text)
             if voiceOn { session?.stopSpeaking(); SystemSpeech().speak(summary.text) }
+            // A new describe replaces the one still running.
+            if label == .thinking || label == .working { session?.userStop() }
         }
         if let session, status == .connected, disclosureAccepted {
             session.sendText(t, replay: replay)  // also resumes input after a stop
