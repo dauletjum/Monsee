@@ -28,6 +28,10 @@ final class FoundationCheck {
         write(path) { await LiveDescribeCheck.runAction() }
     }
 
+    static func runCancel(to path: String) -> Never {
+        write(path) { await LiveDescribeCheck.runCancel() }
+    }
+
     private static func write(_ path: String, _ body: @escaping () async -> [String: Any]) -> Never {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -348,6 +352,45 @@ enum LiveDescribeCheck {
             && lower.contains("search") && (lower.contains("optical only") || lower.contains("5937"))
         result["passed"] = result["described"] as? Bool == true
         if !answered { result["failure"] = "timeout" }
+        state.session?.close()
+        return result
+    }
+
+    static func runCancel() async -> [String: Any] {
+        var result: [String: Any] = ["passed": false]
+        HistoryStore.enabled = false
+        guard MonseeApp.active, ScreenCapturer.hasPermission, AXPermission.trusted else {
+            result["failure"] = "permissions"
+            return result
+        }
+        let fixtures = NSRunningApplication.runningApplications(withBundleIdentifier: "ai.freefall.fixture")
+        guard fixtures.count == 1, let fixture = fixtures.first else {
+            result["failure"] = "fixture"
+            return result
+        }
+        fixture.activate()
+        let state = AppState()
+        state.pickFirstModel { state.connect() }
+        guard await until(timeout: 40, { state.status == .connected }),
+              await until(timeout: 15, { state.session?.lastScreenFrameAt != nil }) else {
+            result["failure"] = "connect"
+            return result
+        }
+        state.ask("Describe this window for a blind user.")
+        let first = await until(timeout: 12) { state.label == .thinking || state.label == .working }
+        result["first_started"] = first
+        result["native_ms"] = state.lastNativeSummaryMs
+        state.ask("Describe the screen again and name the Search button.")
+        let second = await until(timeout: 12) { state.label == .thinking || state.label == .working }
+        result["second_started"] = second
+        let answered = await until(timeout: 90) {
+            let card = state.overlay.drawing.store.items.last(where: { $0.spec.shape == .answer })?.spec.text ?? ""
+            guard card.lowercased().contains("search") else { return false }
+            return state.label == .idle || state.label == .listening || state.label == .done
+        }
+        let answer = state.overlay.drawing.store.items.last(where: { $0.spec.shape == .answer })?.spec.text ?? ""
+        result["answer"] = answer
+        result["passed"] = first && second && answered && answer.lowercased().contains("search")
         state.session?.close()
         return result
     }
