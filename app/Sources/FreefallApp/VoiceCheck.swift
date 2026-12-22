@@ -1,6 +1,7 @@
 #if DEBUG
 import AVFoundation
 import AppKit
+import CoreAudio
 import Foundation
 import FreefallClient
 import FreefallCore
@@ -60,7 +61,8 @@ enum VoiceCheck {
             let ruOK = heard(russian, needles: ["экран", "сейчас", "что"])
             let mic = await hearSpoken("What is on the screen?", apple: apple, authorized: authorized)
             result["microphone"] = mic
-            result["passed"] = speaking && !speech.isSpeaking && enOK && ruOK
+            let micOK = heard(mic, needles: ["screen", "what"])
+            result["passed"] = speaking && !speech.isSpeaking && enOK && ruOK && micOK
         } catch {
             result["failure"] = String(describing: error)
         }
@@ -88,6 +90,9 @@ enum VoiceCheck {
         let mic = MicStreamer()
         var pcm = Data()
         mic.onChunk = { chunk in pcm.append(chunk) }
+        let restore = AudioRoute.routeThroughBlackHole()
+        row["route"] = restore == nil ? "default" : "blackhole"
+        if let id = restore?.blackHole { mic.deviceID = id }
         do {
             try mic.start()
             let speech = SystemSpeech()
@@ -95,12 +100,14 @@ enum VoiceCheck {
             try? await Task.sleep(for: .seconds(4))
             speech.stop()
             mic.stop()
+            restore?.restore()
             row["bytes"] = pcm.count
             if !pcm.isEmpty {
                 row["apple"] = try await apple.transcribe(pcm, locale: Locale(identifier: "en-US"))
             }
         } catch {
             mic.stop()
+            restore?.restore()
             row["failure"] = String(describing: error)
         }
         return row
@@ -148,6 +155,58 @@ enum VoiceCheck {
             }
         }
         return samples.withUnsafeBytes { Data($0) }
+    }
+}
+
+/// Temporary loopback for the debug check. Restores the user's devices after.
+private struct AudioRoute {
+    var blackHole: UInt32
+    var previousOut: UInt32
+    var previousIn: UInt32
+
+    static func routeThroughBlackHole() -> AudioRoute? {
+        guard let blackHole = device(named: "BlackHole 2ch") else { return nil }
+        let previousOut = defaultDevice(kAudioHardwarePropertyDefaultOutputDevice)
+        let previousIn = defaultDevice(kAudioHardwarePropertyDefaultInputDevice)
+        setDefault(kAudioHardwarePropertyDefaultOutputDevice, blackHole)
+        setDefault(kAudioHardwarePropertyDefaultInputDevice, blackHole)
+        return AudioRoute(blackHole: blackHole, previousOut: previousOut, previousIn: previousIn)
+    }
+
+    func restore() {
+        Self.setDefault(kAudioHardwarePropertyDefaultOutputDevice, previousOut)
+        Self.setDefault(kAudioHardwarePropertyDefaultInputDevice, previousIn)
+    }
+
+    private static func device(named want: String) -> UInt32? {
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size)
+        var ids = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
+        AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &ids)
+        return ids.first { name($0) == want }
+    }
+
+    private static func name(_ id: AudioDeviceID) -> String {
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioObjectPropertyName, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var cf: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &cf)
+        return cf?.takeUnretainedValue() as String? ?? ""
+    }
+
+    private static func defaultDevice(_ selector: AudioObjectPropertySelector) -> UInt32 {
+        var addr = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var id = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &id)
+        return id
+    }
+
+    private static func setDefault(_ selector: AudioObjectPropertySelector, _ id: UInt32) {
+        var addr = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var value = id
+        AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, UInt32(MemoryLayout<AudioDeviceID>.size), &value)
     }
 }
 #endif

@@ -11,7 +11,7 @@
 
 ## Следующая задача
 
-Voice Control на Mac: `--check-voice` распознал синтез EN/RU; `--check-live-action` набрал текст, нажал Search, запросил подтверждение Quit и остановился. Круг через микрофон пока не подтверждён: системная громкость выхода 6, Apple STT ответил «No speech detected». Громкость пользователя не менять.
+Voice Control на Mac: `--check-voice` распознал синтез EN/RU и круг BlackHole → микрофон → Apple STT («What is on the screen»). Устройства после проверки возвращены. `--check-live-action` набрал текст, нажал Search, запросил подтверждение Quit и остановился.
 
 ```sh
 git status --short --branch
