@@ -41,6 +41,7 @@ from ..safety.gate import TypedLine
 from ..tasks import TaskStore
 from ..tasks.routines import Recording
 from ..elements import ElementStore
+from ..screen_context import read_ocr
 from ..types import Frame
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
 from . import routines
@@ -746,6 +747,20 @@ class Session:
                         f.meta.update(
                             {k: d[k] for k in ("display", "scale", "changed_rect", "region", "windows") if k in d}
                         )
+                        if (
+                            (d.get("ocr_pending") is True or "ocr" in d)
+                            and self.capture_mode == "app"
+                            and self.target_app
+                            and not self.local
+                            and self.frame_hold(f) is None
+                            and f.meta.get("region")
+                        ):
+                            f.meta["screen_app"] = self.target_app
+                            if "ocr" in d:
+                                f.meta["screen_ocr"] = read_ocr(d["ocr"], f.width, f.height)
+                                f.meta.pop("ocr_pending", None)
+                            elif "screen_ocr" not in f.meta:
+                                f.meta["ocr_pending"] = True
                         # When the pixels were captured (client clock). Only a
                         # real time at or before the frame's own `ts` counts:
                         # _settle trusts it to place the frame after an input.

@@ -202,6 +202,14 @@ pub struct SessionCreate {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenText {
+    pub text: String,
+    pub rect: [u32; 4],
+    pub confidence: f32,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct FrameMeta {
     pub seq: u32,
     pub width: u32,
@@ -219,6 +227,10 @@ pub struct FrameMeta {
     /// showing it, even when the frame arrives before the acknowledgement.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub captured: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ocr: Option<Vec<ScreenText>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ocr_pending: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

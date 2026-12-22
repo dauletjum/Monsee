@@ -639,6 +639,53 @@ final class AppState: ObservableObject {
 
     /// The app Private mode shares, nil when none is picked.
     var sharedApp: String? { privateApp.isEmpty ? nil : privateApp }
+    /// The app the current Monsee session is reading, if Screen Context follows it.
+    private var followedScreenApp: String?
+    private var activeAppObserver: NSObjectProtocol?
+    private var followActiveAppWhenIdle = false
+
+    /// Frontmost regular app that is not Monsee, else the topmost other app window.
+    static func activeScreenApp() -> String? {
+        let own = ProcessInfo.processInfo.processIdentifier
+        let ownBundle = Bundle.main.bundleIdentifier
+        func usable(_ app: NSRunningApplication) -> Bool {
+            app.processIdentifier != own && app.bundleIdentifier != ownBundle && !app.isTerminated
+                && app.activationPolicy == .regular
+        }
+        if let front = NSWorkspace.shared.frontmostApplication, usable(front) {
+            return front.localizedName ?? front.bundleIdentifier ?? String(front.processIdentifier)
+        }
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return nil
+        }
+        for window in windows {
+            guard let layer = window[kCGWindowLayer as String] as? Int, layer == 0,
+                  let pid = window[kCGWindowOwnerPID as String] as? pid_t, pid != own,
+                  let app = NSRunningApplication(processIdentifier: pid), usable(app) else { continue }
+            return app.localizedName ?? app.bundleIdentifier ?? String(pid)
+        }
+        return nil
+    }
+
+    private func watchActiveScreenApp() {
+        guard localOnly, activeAppObserver == nil else { return }
+        activeAppObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.activeScreenAppChanged()
+        }
+    }
+
+    private func activeScreenAppChanged() {
+        guard localOnly, captureMode != .app, session != nil else { return }
+        let next = Self.activeScreenApp()
+        guard next != followedScreenApp else { return }
+        if label == .idle || label == .listening {
+            connect()
+        } else {
+            followActiveAppWhenIdle = true
+        }
+    }
 
     var menuBarActivity: MenuBarActivity {
         MenuBarActivity(label: status == .connected ? label : .idle, microphoneOpen: listening || live)
@@ -929,8 +976,17 @@ final class AppState: ObservableObject {
         }
         cfg.mode = effectiveMode
         cfg.driveConsent = driveConsent
-        cfg.captureMode = captureMode
-        cfg.targetApp = captureMode == .app ? sharedApp : nil  // Private mode: input and capture stay in that app
+        // Monsee describes the active app: Accessibility tables and OCR need a
+        // target. An explicit Private-mode choice still wins.
+        if localOnly, captureMode != .app, let app = Self.activeScreenApp() {
+            cfg.captureMode = .app
+            cfg.targetApp = app
+            followedScreenApp = app
+        } else {
+            cfg.captureMode = captureMode
+            cfg.targetApp = captureMode == .app ? sharedApp : nil  // Private mode: input and capture stay in that app
+            followedScreenApp = cfg.targetApp
+        }
         cfg.confirmations = confirmRisky
         cfg.confirmCountdown = Double(countdown)
         cfg.captureEnabled = disclosureAccepted
@@ -949,6 +1005,8 @@ final class AppState: ObservableObject {
         if quietSessions || firstLook {
             cfg = Self.withoutCapture(cfg, drawOnScreen: !quietSessions)
         }
+        cfg.screenContext = localOnly && cfg.isPrivate && cfg.captureEnabled
+        watchActiveScreenApp()
         let s = ClientSession(config: cfg, overlay: overlay)
         wire(s)
         status = .connecting
@@ -1022,7 +1080,13 @@ final class AppState: ObservableObject {
             self?.demoSaid = text
             self?.showAnswer(text)
         }
-        s.events.label = { [weak self] l in self?.label = BuddyState(label: l.label) }
+        s.events.label = { [weak self] l in
+            self?.label = BuddyState(label: l.label)
+            if self?.followActiveAppWhenIdle == true, self?.label == .idle || self?.label == .listening {
+                self?.followActiveAppWhenIdle = false
+                self?.activeScreenAppChanged()
+            }
+        }
         // The companion shows the brain's resting Listening only while the
         // mic is open; the stall stop (`checkMicrophoneAudio`) closes it too.
         s.microphoneOpen = { [weak self] in self.map { $0.listening || $0.live } ?? false }

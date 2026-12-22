@@ -10,6 +10,15 @@
 - [x] F-06. Собрать и запустить `Monsee.app` с отдельным идентификатором. Проверить ответ Qwen3-VL 8B через Ollama в сессии приложения на синтетическом кадре.
 - [x] F-07. Проверить на Mac Screen Recording, Accessibility и микрофон. Подписанный Monsee прочитал кадр FixtureApp, выполнил AX-нажим и получил PCM. Сохранить `checkpoint-01-foundation`.
 
+## Screen Understanding
+
+- [x] S-01. Принять WIP Codex (`b7ca85d`): OCR, объединение AX+OCR, протокол кадра.
+- [x] S-02. Исправить интеграционный тест, ожидание OCR, фокус и правило `self.local`.
+- [x] S-03. Включить Screen Context в Monsee для активного приложения, не только для явного Private mode.
+- [x] S-04. Собрать приложение и проверить FixtureApp: маркер только для OCR, кнопка Search из AX, контекст текущего кадра.
+- [x] S-05. Получить достоверное описание FixtureApp и Calculator через `qwen3-vl:8b`. Живая сессия Monsee описала Search и `OPTICAL ONLY 5937`.
+- [ ] S-06. После проверок Mac сохранить `checkpoint-02-screen-understanding`.
+
 ## Следующие этапы
 
 | Этап | Критерий готовности |

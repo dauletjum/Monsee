@@ -115,6 +115,12 @@ def sse(*events) -> tuple[int, str, bytes]:
     return 200, "text/event-stream", text.encode()
 
 
+def ollama_chat(*chunks) -> tuple[int, str, bytes]:
+    lines = [json.dumps({"message": {"role": "assistant", "content": chunk}, "done": False}) for chunk in chunks]
+    lines.append(json.dumps({"message": {"role": "assistant", "content": ""}, "done": True, "done_reason": "stop"}))
+    return 200, "application/x-ndjson", ("\n".join(lines) + "\n").encode()
+
+
 def collect(provider, **kw) -> str:
     async def go():
         return "".join([t async for t in provider.stream([Message("user", "click Apply")], **kw)])
@@ -394,9 +400,7 @@ def test_committed_tested_list_is_valid():
 def ollama_cfg(server, tmp_path, think_toml: str = "") -> Config:
     conf = tmp_path / "c.toml"
     conf.write_text(f'[base_urls]\nollama = "{server.url}/v1"\n' + think_toml)
-    server.routes[("POST", "/v1/chat/completions")] = lambda body: sse(
-        {"choices": [{"delta": {"content": "click 1 2\n"}}]}
-    )
+    server.routes[("POST", "/api/chat")] = lambda body: ollama_chat("click 1 2\n")
     return load_config(conf)
 
 
@@ -404,15 +408,49 @@ def test_ollama_turns_thinking_off_by_default(offline, server, tmp_path):
     p = get_provider("ollama:qwen3-vl:8b", ollama_cfg(server, tmp_path))
     assert collect(p, images=[FRAME]) == "click 1 2\n"
     body = server.requests[0]["body"]
-    # /v1 shape (reasoning_effort) and native shape (think) both say off.
-    assert body["reasoning_effort"] == "none" and body["think"] is False
+    assert server.requests[0]["path"] == "/api/chat"
+    assert body["think"] is False
+    assert body["messages"][-2]["images"]
+    assert body["messages"][-1] == {"role": "assistant", "content": "<think>\n\n</think>\n"}
     assert "authorization" not in {k.lower() for k in server.requests[0]["headers"]}
+
+
+def test_ollama_native_stream_ignores_thinking_text(offline, server, tmp_path):
+    cfg = ollama_cfg(server, tmp_path)
+    server.routes[("POST", "/api/chat")] = lambda body: (
+        200,
+        "application/x-ndjson",
+        (
+            json.dumps({"message": {"thinking": "say hidden", "content": ""}, "done": False})
+            + "\n"
+            + json.dumps({"message": {"content": "say \"Search\"\n"}, "done": False})
+            + "\n"
+            + json.dumps({"message": {"content": ""}, "done": True})
+            + "\n"
+        ).encode(),
+    )
+    assert collect(get_provider("ollama:qwen3-vl:8b", cfg)) == 'say "Search"\n'
+
+
+def test_ollama_think_false_recovers_answer_filed_as_thinking(offline, server, tmp_path):
+    cfg = ollama_cfg(server, tmp_path)
+    server.routes[("POST", "/api/chat")] = lambda body: (
+        200,
+        "application/x-ndjson",
+        (
+            json.dumps({"message": {"thinking": "<think>plan</think>\nsay \"Search\"\n", "content": ""}, "done": False})
+            + "\n"
+            + json.dumps({"message": {"thinking": "done \"FixtureApp\"", "content": ""}, "done": True})
+            + "\n"
+        ).encode(),
+    )
+    assert collect(get_provider("ollama:qwen3-vl:8b", cfg)) == 'say "Search"\ndone "FixtureApp"'
 
 
 def test_ollama_think_override_all_models_and_per_model(offline, server, tmp_path):
     p = get_provider("ollama:qwen3-vl:8b", ollama_cfg(server, tmp_path, "[ollama]\nthink = true\n"))
     collect(p)
-    assert "think" not in server.requests[-1]["body"] and "reasoning_effort" not in server.requests[-1]["body"]
+    assert "think" not in server.requests[-1]["body"]
     cfg = ollama_cfg(server, tmp_path, '[ollama]\nthink = ["qwen3-vl:8b"]\n')
     collect(get_provider("ollama:qwen3-vl:8b", cfg))
     assert "think" not in server.requests[-1]["body"]

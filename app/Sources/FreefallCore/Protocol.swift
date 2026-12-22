@@ -444,6 +444,19 @@ public struct ClientState: Codable, Equatable, Sendable {
     }
 }
 
+/// Text observed in the image, with [x, y, width, height] in frame pixels.
+public struct ScreenText: Codable, Equatable, Sendable {
+    public var text: String
+    public var rect: [Int]
+    public var confidence: Double
+
+    public init(text: String, rect: [Int], confidence: Double) {
+        self.text = text
+        self.rect = rect
+        self.confidence = confidence
+    }
+}
+
 public struct FrameMeta: Codable, Equatable, Sendable {
     public var seq: UInt32
     public var width: Int
@@ -461,6 +474,8 @@ public struct FrameMeta: Codable, Equatable, Sendable {
     /// ts). The brain counts a frame captured after a command's `at` as
     /// showing it, even when the frame arrives before the acknowledgement.
     public var captured: Double?
+    public var ocr: [ScreenText]?
+    public var ocr_pending: Bool?
     public init(seq: UInt32, width: Int, height: Int, display: UInt32, scale: Double, changedRect: [Int]?, region: [Double]? = nil,
                 windows: Int? = nil, captured: Double? = nil) {
         self.seq = seq

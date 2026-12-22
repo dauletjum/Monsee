@@ -333,6 +333,8 @@ impl<T: Transport> Client<T> {
             region: private.then_some(plan.region),
             windows: plan.windows,
             captured: Some(captured),
+            ocr: None,
+            ocr_pending: None,
         };
         self.send(ev::FRAME_META, &meta)?;
         self.frames.push_back((
