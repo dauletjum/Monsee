@@ -1,0 +1,126 @@
+#if DEBUG
+import AVFoundation
+import AppKit
+import Foundation
+import FreefallClient
+import FreefallCore
+import Speech
+
+/// Debug check for local speech: synthesize a phrase, transcribe it on this
+/// Mac, and stop the system voice. Audio stays in memory.
+@MainActor
+enum VoiceCheck {
+    static func run(to path: String) -> Never {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in
+            let result = await check()
+            let report = (try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])) ?? Data()
+            do {
+                try report.write(to: URL(fileURLWithPath: path), options: .atomic)
+                exit(result["passed"] as? Bool == true ? 0 : 1)
+            } catch {
+                exit(2)
+            }
+        }
+        app.run()
+        exit(2)
+    }
+
+    private static func check() async -> [String: Any] {
+        var result: [String: Any] = ["passed": false]
+        let speech = SystemSpeech()
+        speech.speak("Monsee voice check is speaking a long sentence so stop can interrupt it immediately.")
+        try? await Task.sleep(for: .milliseconds(250))
+        let speaking = speech.isSpeaking
+        speech.stop()
+        try? await Task.sleep(for: .milliseconds(150))
+        result["tts_started"] = speaking
+        result["tts_stopped"] = !speech.isSpeaking
+        let apple = AppleOnDeviceSpeech()
+        result["apple_en_supported"] = apple.supportsOnDevice(Locale(identifier: "en-US"))
+        result["apple_ru_supported"] = apple.supportsOnDevice(Locale(identifier: "ru-RU"))
+        let authorized = await withTaskGroup(of: Bool.self) { group in
+            group.addTask { await apple.authorize() }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(8))
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+        result["apple_authorized"] = authorized
+        do {
+            let english = try await roundTrip(text: "What is on the screen?", locale: Locale(identifier: "en-US"), apple: apple, authorized: authorized)
+            let russian = try await roundTrip(text: "Что сейчас на экране?", locale: Locale(identifier: "ru-RU"), apple: apple, authorized: authorized)
+            result["english"] = english
+            result["russian"] = russian
+            let enOK = heard(english, needles: ["screen", "what"])
+            let ruOK = heard(russian, needles: ["экран", "сейчас", "что"])
+            result["passed"] = speaking && !speech.isSpeaking && enOK && ruOK
+        } catch {
+            result["failure"] = String(describing: error)
+        }
+        return result
+    }
+
+    private static func roundTrip(text: String, locale: Locale, apple: AppleOnDeviceSpeech, authorized: Bool) async throws -> [String: Any] {
+        let pcm = try await synthesize(text, locale: locale)
+        var row: [String: Any] = ["prompt": text, "bytes": pcm.count]
+        if authorized, apple.supportsOnDevice(locale) {
+            row["apple"] = try await apple.transcribe(pcm, locale: locale)
+        }
+        return row
+    }
+
+    private static func heard(_ row: [String: Any], needles: [String]) -> Bool {
+        let text = ((row["apple"] as? String) ?? "").lowercased()
+        return needles.contains { text.contains($0) }
+    }
+
+    private static func synthesize(_ text: String, locale: Locale) async throws -> Data {
+        let utter = AVSpeechUtterance(string: text)
+        utter.voice = AVSpeechSynthesisVoice(language: locale.identifier)
+            ?? AVSpeechSynthesisVoice(language: String(locale.identifier.prefix(2)))
+        let synth = AVSpeechSynthesizer()
+        return try await withCheckedThrowingContinuation { continuation in
+            var pcm = Data()
+            var finished = false
+            synth.write(utter) { buffer in
+                guard let pcmBuffer = buffer as? AVAudioPCMBuffer else { return }
+                if pcmBuffer.frameLength == 0 {
+                    if !finished {
+                        finished = true
+                        continuation.resume(returning: pcm)
+                    }
+                    return
+                }
+                pcm.append(Self.pcm16_24k(pcmBuffer))
+            }
+        }
+    }
+
+    /// AppleOnDeviceSpeech expects 24 kHz mono PCM16, same as push to talk.
+    private static func pcm16_24k(_ buffer: AVAudioPCMBuffer) -> Data {
+        let frames = Int(buffer.frameLength)
+        guard frames > 0 else { return Data() }
+        let srcRate = buffer.format.sampleRate
+        let ratio = 24_000 / srcRate
+        let outFrames = max(1, Int(Double(frames) * ratio))
+        var samples = [Int16](repeating: 0, count: outFrames)
+        if let f = buffer.floatChannelData?[0] {
+            for i in 0..<outFrames {
+                let src = min(frames - 1, Int(Double(i) / ratio))
+                samples[i] = Int16(max(-1, min(1, f[src])) * 32767)
+            }
+        } else if let i16 = buffer.int16ChannelData?[0] {
+            for i in 0..<outFrames {
+                let src = min(frames - 1, Int(Double(i) / ratio))
+                samples[i] = i16[src]
+            }
+        }
+        return samples.withUnsafeBytes { Data($0) }
+    }
+}
+#endif

@@ -6,12 +6,12 @@
 - `self.local` истинно только без WebSocket. Не меняй это условие.
 - Модель приложения — только `qwen3-vl:8b`. Ollama 0.40: native `/api/chat`, `think: false`, пустой think-блок. Не запускай одновременно `qwen3-coder:30b` и `qwen3-vl:8b`.
 - OpenCode: `qwen3.5:4b` для мелких задач; `qwen3-coder:30b` только когда VL выгружена.
-- Voice: Freefall уже даёт whisper-local на `127.0.0.1:8178`, Apple on-device fallback, системный синтез, kill switch и подтверждения. Сейчас `whisper-server` на этой машине не установлен и порт 8178 не отвечает. Не переустанавливай работающие компоненты без нужды.
+- Voice: Freefall уже даёт whisper-local, Parakeet/Whisper on-device, Apple fallback, системный синтез, kill switch и подтверждения. `whisper-server` не установлен. Установлен `parakeet:v3`. Monsee без выбранной speech model стартует мозг с `--stt parakeet:v3`. `--check-voice` синтезирует фразы, распознаёт EN/RU через Apple on-device и останавливает голос. Parakeet тоже распознал обе фразы. Аудио в Git не пишется.
 - `checkpoint-03-voice-control` не создавать до проверки голоса, действий, подтверждений и экстренной остановки на Mac.
 
 ## Следующая задача
 
-Проверь существующий голосовой путь Freefall на Monsee: локальное STT, синтез, команды Guide/Drive, подтверждение опасных действий и остановка. Если whisper-server отсутствует, сначала используй уже встроенный Apple on-device fallback и зафиксируй, хватает ли качества для русского и английского.
+Проверь голосовые команды и управление: живая сессия, действие в FixtureApp, подтверждение опасной команды и Esc/stop. STT EN/RU и остановка синтеза уже проверены.
 
 ```sh
 git status --short --branch

@@ -561,7 +561,10 @@ final class AppState: ObservableObject {
     /// model downloaded in Settings > Voice. Live, which streams the mic, stays off.
     var voiceKeptLocal: Bool { localOnly || voiceLocal || !speechModel.isEmpty }
     var brainArguments: [String] {
-        let voice = BrainLaunch.Voice(local: localOnly || voiceLocal, language: voiceLanguage, model: speechModel).serveArguments
+        // Monsee keeps voice on this Mac. Whisper-local needs a separate
+        // server; Freefall's default on-device model is Parakeet.
+        let localModel = speechModel.isEmpty && localOnly ? LocalSpeechModel.defaultID : speechModel
+        let voice = BrainLaunch.Voice(local: localOnly || voiceLocal, language: voiceLanguage, model: localModel).serveArguments
         guard localOnly else { return voice }
         return voice + ["--config", MonseeApp.configFile.path, "--provider", brainProviderSpec, "--decider", "local"]
     }

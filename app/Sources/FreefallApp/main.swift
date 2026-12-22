@@ -549,6 +549,9 @@ if let i = argv.firstIndex(of: "--check-screen-app"), i + 2 < argv.count {
 if let i = argv.firstIndex(of: "--check-live-describe"), i + 1 < argv.count {
     MainActor.assumeIsolated { FoundationCheck.run(to: argv[i + 1], live: true) }
 }
+if let i = argv.firstIndex(of: "--check-voice"), i + 1 < argv.count {
+    MainActor.assumeIsolated { VoiceCheck.run(to: argv[i + 1]) }
+}
 #endif
 let app = NSApplication.shared
 if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
