@@ -17,7 +17,15 @@
 - [x] S-03. Включить Screen Context в Monsee для активного приложения, не только для явного Private mode.
 - [x] S-04. Собрать приложение и проверить FixtureApp: маркер только для OCR, кнопка Search из AX, контекст текущего кадра.
 - [x] S-05. Получить достоверное описание FixtureApp и Calculator через `qwen3-vl:8b`. Живая сессия Monsee описала Search и `OPTICAL ONLY 5937`.
-- [ ] S-06. После проверок Mac сохранить `checkpoint-02-screen-understanding`.
+- [x] S-06. После проверок Mac сохранить `checkpoint-02-screen-understanding`.
+
+## Voice Control
+
+- [x] V-01. Проверить локальное распознавание речи: whisper-local и Apple on-device fallback. На Mac: Apple on-device и Parakeet v3 распознали английскую и русскую фразы. Мозг Monsee стартует с `--stt parakeet:v3`.
+- [x] V-02. Проверить потоковый синтез, очередь фраз и мгновенную остановку речи. `--check-voice` запустил системный голос и остановил его.
+- [x] V-03. Проверить голосовые команды и управление через существующие действия Freefall. Живая сессия набрала `nebula47` и нажала Search: `Results for nebula47`.
+- [x] V-04. Проверить подтверждение опасных действий и экстренную остановку. Команда Quit перевела сессию в Waiting, Stop остановил её.
+- [ ] V-05. После проверок Mac сохранить `checkpoint-03-voice-control`.
 
 ## Следующие этапы
 
