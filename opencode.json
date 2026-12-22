@@ -13,7 +13,6 @@
     { "action": "provider.use", "resource": "*", "effect": "deny" },
     { "action": "provider.use", "resource": "ollama", "effect": "allow" },
     { "action": "tool.use", "resource": "external_directory:*", "effect": "deny" },
-    { "action": "tool.use", "resource": "shell:git push*", "effect": "deny" },
     { "action": "tool.use", "resource": "webfetch:*", "effect": "deny" },
     { "action": "websearch.use", "resource": "*", "effect": "deny" },
     { "action": "mcp.use", "resource": "*", "effect": "deny" },

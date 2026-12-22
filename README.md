@@ -1,3 +1,14 @@
+# Monsee
+
+Monsee is a macOS accessibility assistant in development for Create:On.
+The project adapts [Freefall](https://github.com/walidboulanouar/freefall) for
+local screen descriptions and voice control. The baseline app still builds as
+Freefall while the Monsee app and local-only flow are being developed.
+
+[Continue development](HANDOFF.md) · [Build and test](DEVELOPMENT.md) · [Specification](docs/monsee/SPEC.md)
+
+## Freefall upstream documentation
+
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/freefall-logo-dark.png">
