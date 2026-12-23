@@ -117,5 +117,4 @@ make test-python
 ## License
 
 Monsee is distributed under the MIT License. See [LICENSE](LICENSE) for details.
-
 Monsee is based on [Freefall](https://github.com/walidboulanouar/freefall/tree/main).
