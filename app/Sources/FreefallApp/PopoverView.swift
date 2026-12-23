@@ -178,7 +178,7 @@ struct PopoverView: View {
         HStack(spacing: 8) {
             Button("Describe screen") { state.ask("Describe this screen") }
                 .buttonStyle(PrimaryButton())
-                .accessibilityHint("Speaks a short Accessibility summary, then a fuller description.")
+                .accessibilityHint("Speaks a full description of the screen.")
             Button("Stop") { state.stop() }
                 .buttonStyle(SecondaryButton())
                 .accessibilityLabel("Emergency stop")

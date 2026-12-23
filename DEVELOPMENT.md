@@ -53,7 +53,7 @@ cat .scratch/foundation-permissions.json
 
 ### Screen Context
 
-Monsee без явного Private mode читает активное приложение: кадр обрезается по его окнам, таблица AX и OCR относятся к этому кадру. `self.local` на мозге истинно только без WebSocket; OCR от приложения принимается при `not self.local`.
+Monsee без явного Private mode снимает весь текущий экран, тот же кадр, что Describe. Оставшийся после проверок режим FixtureApp сбрасывается на весь экран: иначе сессия не получает кадры и клик не выполняется. `self.local` на мозге истинно только без WebSocket; OCR от приложения принимается при `not self.local`.
 
 ```sh
 open -n app/build/FixtureApp.app --args --screen-context-fixture
@@ -67,11 +67,13 @@ open -n -W app/build/Monsee.app --args --check-screen-app com.apple.calculator "
 open -n -W app/build/Monsee.app --args --check-live-describe "$PWD/.scratch/live-describe.json"
 ```
 
-`--check-live-describe` поднимает обычную сессию Monsee, ждёт кадр FixtureApp и читает карточку ответа Guide. В JSON есть `first_answer_ms`: время до первого законченного предложения. Для `qwen3-vl:4b-instruct` мозг вызывает native `/api/chat` с `think: false`. Пустой think-блок нужен только thinking-сборкам Qwen3-VL: на Instruct он даёт пустой ответ.
+`--check-live-describe` поднимает обычную сессию Monsee, ждёт кадр FixtureApp и читает полный ответ описания. Describe screen делает один локальный вызов vision-модели и не запускает цикл агента. В JSON есть `first_answer_ms`: время до первого законченного предложения. Для `qwen3-vl:4b-instruct` мозг вызывает native `/api/chat` с `think: false`. Пустой think-блок нужен только thinking-сборкам Qwen3-VL: на Instruct он даёт пустой ответ.
 
 ### Voice
 
 Monsee без выбранной speech model запускает мозг с `--stt parakeet:v3`. Модель ставится командой `freefall speech-model install parakeet:v3`.
+
+Ответы озвучивает локальный Piper: Irina для русского, Amy для английского. Модели лежат в `~/Library/Application Support/Monsee/tts`. Их ставит `scripts/install-tts.sh`. Если моделей нет, остаётся системный голос, и русская фраза идёт голосом `ru-RU`.
 
 ```sh
 open -n -W app/build/Monsee.app --args --check-voice "$PWD/.scratch/voice-check.json"

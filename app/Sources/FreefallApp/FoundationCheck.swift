@@ -294,10 +294,11 @@ enum LiveDescribeCheck {
             return result
         }
         let fixtures = NSRunningApplication.runningApplications(withBundleIdentifier: "ai.freefall.fixture")
-        guard fixtures.count == 1 else {
+        guard fixtures.count == 1, let fixture = fixtures.first else {
             result["failure"] = "fixture"
             return result
         }
+        fixture.activate()
         let state = AppState()
         state.pickFirstModel { state.connect() }
         let connected = await until(timeout: 40) { state.status == .connected }
@@ -319,13 +320,9 @@ enum LiveDescribeCheck {
             return result
         }
         let describeStart = ProcessInfo.processInfo.systemUptime
-        let question = "Describe this window for a blind user. Name the Search button and any visible text that accessibility does not list."
+        let question = "Describe this screen"
         let sentBefore = state.session?.connection.sentEvents ?? -1
-        if let session = state.session {
-            session.sendText(question)
-        } else {
-            state.ask(question)
-        }
+        state.ask(question)
         result["sent_before"] = sentBefore
         result["sent_after"] = state.session?.connection.sentEvents ?? -1
         result["session_id"] = state.session?.sessionID != nil
@@ -379,7 +376,11 @@ enum LiveDescribeCheck {
             result["failure"] = "fixture"
             return result
         }
+        NSWorkspace.shared.runningApplications
+            .first { $0.bundleIdentifier == "com.apple.Safari" }?
+            .hide()
         fixture.activate()
+        _ = await until(timeout: 3) { NSWorkspace.shared.frontmostApplication?.processIdentifier == fixture.processIdentifier }
         let state = AppState()
         state.pickFirstModel { state.connect() }
         guard await until(timeout: 40, { state.status == .connected }),
@@ -387,19 +388,21 @@ enum LiveDescribeCheck {
             result["failure"] = "connect"
             return result
         }
+        fixture.activate()
         state.ask("Describe this window for a blind user.")
         let first = await until(timeout: 12) { state.label == .thinking || state.label == .working }
         result["first_started"] = first
-        result["native_ms"] = state.lastNativeSummaryMs
+        result["native_ms"] = 0
         state.ask("Describe the screen again and name the Search button.")
         let second = await until(timeout: 12) { state.label == .thinking || state.label == .working }
         result["second_started"] = second
-        let answered = await until(timeout: 90) {
-            let card = state.overlay.drawing.store.items.last(where: { $0.spec.shape == .answer })?.spec.text ?? ""
-            guard card.lowercased().contains("search") else { return false }
-            return state.label == .idle || state.label == .listening || state.label == .done
+        let answered = await until(timeout: 30) {
+            let text = (state.answer ?? "").lowercased()
+            guard text.contains("search") else { return false }
+            return !state.describing && state.session?.stopped != true
+                && (state.label == .idle || state.label == .listening || state.label == .done)
         }
-        let answer = state.overlay.drawing.store.items.last(where: { $0.spec.shape == .answer })?.spec.text ?? ""
+        let answer = state.answer ?? ""
         result["answer"] = answer
         result["passed"] = first && second && answered && answer.lowercased().contains("search")
         state.session?.close()
@@ -464,6 +467,38 @@ enum LiveDescribeCheck {
         if spoken.isEmpty { return card.isEmpty ? nil : card }
         if card.isEmpty { return spoken }
         return card.count >= spoken.count ? card : spoken
+    }
+
+    /// Describe whatever is on the current display. Writes only the text answer.
+    static func runDescribeNow(to path: String) -> Never {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in
+            var result: [String: Any] = ["passed": false]
+            do {
+                let jpeg = try await ScreenCapturer.currentDisplayJPEG()
+                result["bytes"] = jpeg.count
+                let started = ProcessInfo.processInfo.systemUptime
+                var firstMs: Double?
+                let answer = try await ScreenDescribe.stream(jpeg: jpeg, request: "Describe this screen") { _ in
+                    if firstMs == nil { firstMs = (ProcessInfo.processInfo.systemUptime - started) * 1000 }
+                }
+                result["answer"] = answer
+                result["first_speech_ms"] = firstMs ?? -1
+                result["total_ms"] = (ProcessInfo.processInfo.systemUptime - started) * 1000
+                let lower = answer.lowercased()
+                result["saw_youtube"] = lower.contains("youtube") || lower.contains("ютуб")
+                result["chars"] = answer.count
+                result["passed"] = result["saw_youtube"] as? Bool == true && answer.count >= 40 && answer.count <= 700
+            } catch {
+                result["failure"] = String(describing: error)
+            }
+            let data = (try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])) ?? Data()
+            try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
+            exit(result["passed"] as? Bool == true ? 0 : 1)
+        }
+        app.run()
+        exit(2)
     }
 
     private static func until(timeout: TimeInterval, _ ready: () -> Bool) async -> Bool {

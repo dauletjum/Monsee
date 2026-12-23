@@ -1,15 +1,19 @@
 import AVFoundation
 import Foundation
+import FreefallCore
 
 /// Spoken replies: every `say` line is spoken as it arrives.
 ///
 /// The default engine is the on-device voice (AVSpeechSynthesizer): no key,
-/// no network. The optional cloud voice uses the OpenAI key the app already
-/// keeps for the brain, streams PCM and starts playing on the first chunk.
-/// It is off by default and falls back to the on-device voice without a key.
-/// `stop()` silences either engine at once (talk shortcut, Esc).
+/// no network. Monsee uses the local Piper voices when they are installed:
+/// Irina for Russian, Amy for English. The optional cloud voice uses the
+/// OpenAI key the app already keeps for the brain, streams PCM and starts
+/// playing on the first chunk. It is off by default and falls back to the
+/// on-device voice without a key. `stop()` silences either engine at once
+/// (talk shortcut, Esc).
 public protocol SpeechEngine: AnyObject {
     var name: String { get }
+    var isSpeaking: Bool { get }
     /// Queue one line; lines play in order.
     func speak(_ text: String)
     /// Stop now and drop everything queued.
@@ -20,6 +24,7 @@ public protocol SpeechEngine: AnyObject {
 public struct SpeechSettings: Equatable, Sendable {
     public enum Engine: String, CaseIterable, Sendable {
         case system  // on-device, default
+        case piper   // local neural voices, Monsee default when installed
         case openai  // cloud, optional
     }
 
@@ -47,7 +52,13 @@ public enum Speech {
     /// voice needs an OpenAI key; without one the on-device voice speaks.
     public static func make(_ s: SpeechSettings, openAIKey: () -> String?) -> SpeechEngine? {
         guard s.enabled else { return nil }
-        let local = SystemSpeech(voice: s.engine == .system ? s.voice : nil, rate: s.rate)
+        let fallback = SystemSpeech(voice: s.engine == .system ? s.voice : nil, rate: s.rate)
+        let local: SpeechEngine
+        if (s.engine == .piper || (MonseeApp.active && s.engine == .system)) && PiperSpeech.available {
+            local = PiperSpeech(rate: s.rate, fallback: fallback)
+        } else {
+            local = fallback
+        }
         if s.engine == .openai, let key = openAIKey()?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
             let voice = s.voice.flatMap { SpeechSettings.cloudVoices.contains($0) ? $0 : nil } ?? "alloy"
             return OpenAISpeech(key: key, voice: voice, rate: s.rate, fallback: local)
@@ -77,9 +88,24 @@ public final class SystemSpeech: SpeechEngine {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return nil }
         let u = AVSpeechUtterance(string: t)
-        u.voice = voice
+        u.voice = voice ?? Self.voice(for: t)
         u.rate = rate
         return u
+    }
+
+    /// Russian letters need a Russian voice. The Mac's default English voice
+    /// spells them as noise.
+    public static func hasCyrillic(_ text: String) -> Bool {
+        text.unicodeScalars.contains { (0x0400...0x04FF).contains($0.value) }
+    }
+
+    public static func voice(for text: String) -> AVSpeechSynthesisVoice? {
+        if hasCyrillic(text) {
+            return AVSpeechSynthesisVoice(language: "ru-RU")
+                ?? AVSpeechSynthesisVoice.speechVoices().first { $0.language.hasPrefix("ru") }
+        }
+        return AVSpeechSynthesisVoice(language: "en-US")
+            ?? AVSpeechSynthesisVoice(language: Locale.current.identifier)
     }
 
     public func speak(_ text: String) {
@@ -97,6 +123,226 @@ public final class SystemSpeech: SpeechEngine {
     }
 }
 
+// MARK: - Local neural voices (Piper)
+
+/// Irina speaks Russian. Amy speaks English. Both stay on this Mac.
+public final class PiperSpeech: NSObject, SpeechEngine, AVAudioPlayerDelegate {
+    public let name = "piper"
+    public var isSpeaking: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return worker != nil || player?.isPlaying == true
+    }
+    let rate: Double
+    let fallback: SpeechEngine
+    private let lock = NSLock()
+    private var queue: [String] = []
+    private var worker: Task<Void, Never>?
+    private var generation = 0
+    private var process: Process?
+    private var stdin: FileHandle?
+    private var stdout: FileHandle?
+    private var player: AVAudioPlayer?
+    private var playDone: CheckedContinuation<Void, Never>?
+
+    public static var support: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Monsee/tts", isDirectory: true)
+    }
+
+    public static var available: Bool {
+        let root = support
+        let names = ["ru_RU-irina-medium.onnx", "en_US-amy-medium.onnx"]
+        return names.allSatisfy {
+            FileManager.default.fileExists(atPath: root.appendingPathComponent($0).path)
+                && FileManager.default.fileExists(atPath: root.appendingPathComponent($0 + ".json").path)
+        }
+    }
+
+    public init(rate: Double = 0.5, fallback: SpeechEngine = SystemSpeech()) {
+        self.rate = rate
+        self.fallback = fallback
+        super.init()
+    }
+
+    deinit { stopWorker() }
+
+    public func speak(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        lock.lock()
+        queue.append(String(t.prefix(4_000)))
+        let start = worker == nil
+        let gen = generation
+        if start { worker = Task { [weak self] in await self?.drain(gen) } }
+        lock.unlock()
+    }
+
+    public func stop() {
+        lock.lock()
+        generation += 1
+        queue.removeAll()
+        worker?.cancel()
+        worker = nil
+        let playing = player
+        player = nil
+        let done = playDone
+        playDone = nil
+        lock.unlock()
+        playing?.stop()
+        if let done { done.resume() }
+        fallback.stop()
+    }
+
+    public func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        finishPlay()
+    }
+
+    public func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        finishPlay()
+    }
+
+    /// Write one line to a WAV. Used by the debug voice check.
+    public func synthesize(_ text: String, to url: URL) throws {
+        try ensureWorker()
+        try request(text: text, out: url)
+    }
+
+    private func drain(_ gen: Int) async {
+        while let text = next(gen) {
+            let wav = FileManager.default.temporaryDirectory
+                .appendingPathComponent("monsee-tts-\(UUID().uuidString).wav")
+            do {
+                try synthesize(text, to: wav)
+                guard current(gen) else {
+                    try? FileManager.default.removeItem(at: wav)
+                    return
+                }
+                await play(wav, gen: gen)
+            } catch {
+                guard current(gen) else { return }
+                fallback.speak(text)
+            }
+            try? FileManager.default.removeItem(at: wav)
+        }
+    }
+
+    private func next(_ gen: Int) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard gen == generation, !queue.isEmpty else {
+            if gen == generation { worker = nil }
+            return nil
+        }
+        return queue.removeFirst()
+    }
+
+    private func current(_ gen: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return gen == generation && !Task.isCancelled
+    }
+
+    private func play(_ url: URL, gen: Int) async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            do {
+                let audio = try AVAudioPlayer(contentsOf: url)
+                audio.delegate = self
+                lock.lock()
+                guard gen == generation else {
+                    lock.unlock()
+                    done.resume()
+                    return
+                }
+                player = audio
+                playDone = done
+                lock.unlock()
+                if !audio.play() { finishPlay() }
+            } catch {
+                done.resume()
+            }
+        }
+    }
+
+    private func finishPlay() {
+        lock.lock()
+        player = nil
+        let done = playDone
+        playDone = nil
+        lock.unlock()
+        if let done { done.resume() }
+    }
+
+    private func ensureWorker() throws {
+        lock.lock()
+        let running = process?.isRunning == true
+        lock.unlock()
+        if running { return }
+        guard Self.available else { throw PiperError.missing }
+        let cmd = try BrainLaunch.pythonCommand(
+            ["-m", "freefall.audio.piper_tts", "--serve"],
+            install: BrainProcess.readInstall(),
+            bundlePath: Bundle.main.bundlePath,
+            uvCandidates: BrainProcess.uvCandidates,
+            exists: { FileManager.default.fileExists(atPath: $0) })
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: cmd.executable)
+        task.arguments = cmd.arguments
+        let inPipe = Pipe(), outPipe = Pipe()
+        task.standardInput = inPipe
+        task.standardOutput = outPipe
+        task.standardError = FileHandle.nullDevice
+        try task.run()
+        let ready = Self.readLine(outPipe.fileHandleForReading)
+        guard ready == "READY" else {
+            task.terminate()
+            throw PiperError.worker(ready ?? "no ready")
+        }
+        lock.lock()
+        process = task
+        stdin = inPipe.fileHandleForWriting
+        stdout = outPipe.fileHandleForReading
+        lock.unlock()
+    }
+
+    private func request(text: String, out: URL) throws {
+        lock.lock()
+        let input = stdin
+        let output = stdout
+        lock.unlock()
+        guard let input, let output else { throw PiperError.worker("stopped") }
+        let body: [String: Any] = ["text": text, "out": out.path, "rate": rate]
+        var data = try JSONSerialization.data(withJSONObject: body)
+        data.append(0x0A)
+        try input.write(contentsOf: data)
+        let reply = Self.readLine(output) ?? ""
+        guard reply == "OK" else { throw PiperError.worker(reply) }
+    }
+
+    private func stopWorker() {
+        lock.lock()
+        let task = process
+        let input = stdin
+        process = nil
+        stdin = nil
+        stdout = nil
+        lock.unlock()
+        try? input?.write(contentsOf: Data("QUIT\n".utf8))
+        task?.terminate()
+    }
+
+    private static func readLine(_ handle: FileHandle) -> String? {
+        var data = Data()
+        while true {
+            let chunk = handle.readData(ofLength: 1)
+            if chunk.isEmpty { return data.isEmpty ? nil : String(data: data, encoding: .utf8) }
+            if chunk[0] == 0x0A { return String(data: data, encoding: .utf8) }
+            data.append(chunk)
+        }
+    }
+
+    enum PiperError: Error { case missing, worker(String) }
+}
+
 // MARK: - Cloud (OpenAI), streamed
 
 /// Where streamed PCM16 24 kHz mono audio goes. `VoicePlayer` plays it.
@@ -109,6 +355,10 @@ extension VoicePlayer: PCMSink {}
 
 public final class OpenAISpeech: SpeechEngine {
     public let name = "openai"
+    public var isSpeaking: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return worker != nil
+    }
     public static let endpoint = URL(string: "https://api.openai.com/v1/audio/speech")!
     public static let model = "gpt-4o-mini-tts"
     /// 100 ms of PCM16 at 24 kHz: the first chunk played, and each after it.

@@ -268,7 +268,7 @@ final class AppState: ObservableObject {
     var liveVoice: Bool { voiceOn && !quietSessions }
 
     var speechSettings: SpeechSettings {
-        SpeechSettings(enabled: voiceOn, engine: localOnly ? .system : voiceEngine,
+        SpeechSettings(enabled: voiceOn, engine: localOnly ? (PiperSpeech.available ? .piper : .system) : voiceEngine,
                        voice: voiceName.isEmpty ? nil : voiceName, rate: voiceRate)
     }
 
@@ -290,6 +290,37 @@ final class AppState: ObservableObject {
         s.enabled = true
         testVoice = Speech.make(s, openAIKey: { KeychainStore.read(account: "OPENAI_API_KEY") })
         testVoice?.speak(text)
+    }
+
+    /// Speaks immediately on this Mac. Used for status, errors and answers so a
+    /// blind user is not left with silent on-screen text.
+    func speakNow(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard voiceOn, !t.isEmpty else { return }
+        session?.stopSpeaking()
+        testVoice?.stop()
+        var s = speechSettings
+        s.enabled = true
+        testVoice = Speech.make(s, openAIKey: { nil })
+        testVoice?.speak(t)
+    }
+
+    /// Adds the next sentence to the current voice. Does not cut off what is already speaking.
+    func speakContinue(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard voiceOn, !t.isEmpty else { return }
+        if testVoice == nil {
+            var s = speechSettings
+            s.enabled = true
+            testVoice = Speech.make(s, openAIKey: { nil })
+        }
+        testVoice?.speak(t)
+    }
+
+    /// Guide answers land on the overlay card; spoken `say` lines land in `answer`.
+    var spokenAnswer: String? {
+        if let answer, !answer.isEmpty { return answer }
+        return overlay.drawing.store.items.last(where: { $0.spec.shape == .answer })?.spec.text
     }
 
     /// Opens onboarding again (Settings > General). Set by the app delegate.
@@ -320,6 +351,9 @@ final class AppState: ObservableObject {
     @Published var answer: String?
     /// Last native describe summary latency, milliseconds.
     var lastNativeSummaryMs: Double = 0
+    /// One-shot screen description in flight. The agent loop is not used.
+    var describing = false
+    private var describeTask: Task<Void, Never>?
     @Published var answerNote: String?
     /// The card holds what went wrong (an error, a lost connection), not an
     /// answer: it says so and offers no Insert.
@@ -467,7 +501,13 @@ final class AppState: ObservableObject {
         } else {
             companion = CompanionSettings.load(from: d)
         }
-        mode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .background
+        var savedMode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .background
+        // Guide never clicks or types. A blind user asking Monsee to act needs Background.
+        if localOnly, savedMode == .guide {
+            savedMode = .background
+            d.set(InputMode.background.rawValue, forKey: "mode")
+        }
+        mode = savedMode
         brainURL = localOnly ? MonseeApp.brainURL : (d.string(forKey: "brainURL") ?? Freefall.defaultBrainURL)
         if localOnly {
             provider = "Local"
@@ -522,8 +562,11 @@ final class AppState: ObservableObject {
         voiceLanguage = d.string(forKey: "voiceLanguage") ?? ""
         // Freefall keeps spoken replies opt-in. Monsee speaks by default:
         // the user may not see the answer card.
+        // Monsee speaks unless the user turned speech off on the home window.
         voiceOn = d.object(forKey: "voiceOn") as? Bool ?? localOnly
-        voiceEngine = localOnly ? .system : (SpeechSettings.Engine(rawValue: d.string(forKey: "voiceEngine") ?? "") ?? .system)
+        voiceEngine = localOnly
+            ? (PiperSpeech.available ? .piper : .system)
+            : (SpeechSettings.Engine(rawValue: d.string(forKey: "voiceEngine") ?? "") ?? .system)
         voiceName = d.string(forKey: "voiceName") ?? ""
         voiceRate = d.object(forKey: "voiceRate") as? Double ?? 0.5
         pointerTolerance = PointerTolerance(rawValue: d.string(forKey: "pointerTolerance") ?? "") ?? .standard
@@ -546,6 +589,12 @@ final class AppState: ObservableObject {
         Theme.Buddy.speed = cursorSpeed  // didSet does not run in init
         overlay.drawing.setVisibleToModel(drawingsVisible)
         if !drawingOn { overlay.drawing.store.setPaused(true) }
+        // Earlier checks left Monsee sharing only FixtureApp. That window is
+        // gone in normal use, so the session sent no frames and clicks failed.
+        if localOnly, privateApp == "FixtureApp" {
+            captureMode = .screen
+            privateApp = ""
+        }
     }
 
     /// macOS's own shortcut table and enabled keyboards (read-only preferences).
@@ -683,7 +732,8 @@ final class AppState: ObservableObject {
     }
 
     private func activeScreenAppChanged() {
-        guard localOnly, captureMode != .app, session != nil else { return }
+        // Whole-screen capture already sees the app the user switched to.
+        guard localOnly, captureMode == .app, session != nil else { return }
         let next = Self.activeScreenApp()
         guard next != followedScreenApp else { return }
         if label == .idle || label == .listening {
@@ -982,12 +1032,13 @@ final class AppState: ObservableObject {
         }
         cfg.mode = effectiveMode
         cfg.driveConsent = driveConsent
-        // Monsee describes the active app: Accessibility tables and OCR need a
-        // target. An explicit Private-mode choice still wins.
-        if localOnly, captureMode != .app, let app = Self.activeScreenApp() {
-            cfg.captureMode = .app
-            cfg.targetApp = app
-            followedScreenApp = app
+        // Monsee acts on the whole screen, the same picture Describe uses.
+        // Private mode stays available for a real app the user picked.
+        let shareOneApp = captureMode == .app && privateApp != "FixtureApp" && !privateApp.isEmpty
+        if localOnly, !shareOneApp {
+            cfg.captureMode = .screen
+            cfg.targetApp = nil
+            followedScreenApp = nil
         } else {
             cfg.captureMode = captureMode
             cfg.targetApp = captureMode == .app ? sharedApp : nil  // Private mode: input and capture stay in that app
@@ -1087,10 +1138,18 @@ final class AppState: ObservableObject {
             self?.showAnswer(text)
         }
         s.events.label = { [weak self] l in
-            self?.label = BuddyState(label: l.label)
-            if self?.followActiveAppWhenIdle == true, self?.label == .idle || self?.label == .listening {
-                self?.followActiveAppWhenIdle = false
-                self?.activeScreenAppChanged()
+            guard let self, self.describing != true else { return }
+            // Stop leaves the brain on Paused. The next Describe or Talk
+            // resumes the session; a late Paused label must not trap the UI.
+            if l.label == "Paused", self.session?.stopped != true {
+                self.label = .listening
+                self.overlay.model.set(state: .listening, text: "")
+                return
+            }
+            self.label = BuddyState(label: l.label)
+            if self.followActiveAppWhenIdle == true, self.label == .idle || self.label == .listening {
+                self.followActiveAppWhenIdle = false
+                self.activeScreenAppChanged()
             }
         }
         // The companion shows the brain's resting Listening only while the
@@ -1106,7 +1165,7 @@ final class AppState: ObservableObject {
             // The overlay shows the short line (ClientSession); when that
             // line could not say it all, the card has the whole reason.
             let n = CompanionNotice.error(code: e.code, message: e.message)
-            if n.full != n.short { self?.showProblem(n.full) }
+            if e.code == "capture_start" || n.full != n.short { self?.showProblem(n.full) }
         }
         s.events.clock = { [weak self] c in self?.clock(c) }
         s.events.log = { NSLog("Freefall: %@", $0) }
@@ -1121,25 +1180,111 @@ final class AppState: ObservableObject {
         // Name a missing permission now, instead of sending a request no frame can follow.
         if let problem = checkReadiness(for: .typed) {
             notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
+            speakNow(problem.full)
             return  // the draft stays, so the request can be sent again once it is fixed
         }
-        if NativeScreenSummary.isDescribeRequest(t), let app = NativeScreenSummary.frontApp() {
-            NSSound.beep()
-            let summary = NativeScreenSummary.line(for: app)
-            lastNativeSummaryMs = summary.ms
-            showAnswer(summary.text)
-            if voiceOn { session?.stopSpeaking(); SystemSpeech().speak(summary.text) }
-            // A new describe replaces the one still running.
-            if label == .thinking || label == .working { session?.userStop() }
-        }
-        if let session, status == .connected, disclosureAccepted {
-            session.sendText(t, replay: replay)  // also resumes input after a stop
-        } else {
-            // Sent once the session is up (the brain may take a few seconds to start).
-            pendingText.append(PendingText(text: t, replay: replay))
-            if status != .connecting { connect() }
+        if ScreenDescribe.isRequest(t) {
+            startScreenDescribe(t)
+            draft = ""
+            return
         }
         draft = ""
+        Task { @MainActor [weak self] in
+            await self?.sendWhenScreenReady(t, replay: replay)
+        }
+    }
+
+    /// The brain refuses an action until a frame newer than the last stop arrives.
+    private func sendWhenScreenReady(_ text: String, replay: Bool) async {
+        let ready = await waitForFreshFrame()
+        guard ready, let session, status == .connected, disclosureAccepted else {
+            if !ready {
+                showProblem("Экран сейчас не передаётся. Подождите секунду и повторите команду.")
+            } else {
+                pendingText.append(PendingText(text: text, replay: replay))
+                if status != .connecting { connect() }
+            }
+            return
+        }
+        resumeFromStop()
+        session.sendText(text, replay: replay)
+    }
+
+    private func waitForFreshFrame() async -> Bool {
+        func recent() -> Bool {
+            guard let at = session?.lastScreenFrameAt else { return false }
+            return Date().timeIntervalSince(at) < 1.5
+        }
+        if status == .connected, recent() { return true }
+        if status != .connected, status != .connecting { connect() }
+        return await waitUntil(timeout: 8) { self.status == .connected && recent() }
+    }
+
+    /// Describe the current screen with one vision call and speak the full answer.
+    func startScreenDescribe(_ request: String) {
+        describeTask?.cancel()
+        if session?.stopped == true || ((label == .thinking || label == .working) && !describing) {
+            session?.userStop()
+        }
+        session?.resumeInput()
+        session?.stopSpeaking()
+        testVoice?.stop()
+        describing = true
+        answer = nil
+        answerNote = nil
+        answerIsProblem = false
+        label = .thinking
+        overlay.model.set(state: .thinking, text: "Looking")
+        describeTask = Task { @MainActor [weak self] in
+            await self?.runScreenDescribe(request)
+        }
+    }
+
+    private func runScreenDescribe(_ request: String) async {
+        let jpeg: Data
+        do {
+            jpeg = try await ScreenCapturer.currentDisplayJPEG()
+        } catch {
+            describing = false
+            showProblem("The screen is not available yet.")
+            label = .listening
+            return
+        }
+        guard !Task.isCancelled else { return }
+        do {
+            let full = try await ScreenDescribe.stream(jpeg: jpeg, request: request) { [weak self] sentence in
+                self?.showSpokenAnswer(sentence)
+            }
+            guard !Task.isCancelled else { return }
+            if answer?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+                showAnswer(full)
+            }
+        } catch is CancellationError {
+            describing = false
+            session?.resumeInput()
+            return
+        } catch {
+            guard !Task.isCancelled else { return }
+            describing = false
+            session?.resumeInput()
+            showProblem("Could not describe the screen.")
+            label = .error
+            return
+        }
+        describing = false
+        session?.resumeInput()
+        label = .listening
+        overlay.model.set(state: .listening, text: "")
+    }
+
+    private func waitUntil(timeout: TimeInterval, _ ready: () -> Bool) async -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            if Task.isCancelled { return false }
+            if ready() { return true }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return ready()
     }
 
     // MARK: - First-run dry run
@@ -1271,8 +1416,23 @@ final class AppState: ObservableObject {
 
     func stop() {
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
+        describeTask?.cancel()
+        describeTask = nil
+        describing = false
         session?.userStop()
+        label = .paused
+        overlay.model.set(state: .paused, text: "Stopped")
         cancelFirstLook("Stopped before it finished.")
+        speakNow("Stopped")
+    }
+
+    /// Leave pause so the next command, Talk or Describe can run.
+    func resumeFromStop() {
+        session?.resumeInput()
+        if label == .paused {
+            label = .listening
+            overlay.model.set(state: .listening, text: "")
+        }
     }
 
     /// Ends a first look that did not finish (Stop, a mode change).
@@ -1445,10 +1605,11 @@ final class AppState: ObservableObject {
         // A denied microphone records silence: say so instead of showing Listening.
         if let problem = checkReadiness(for: .spoken) {
             notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
+            speakNow(problem.full)
             return
         }
         if session == nil || status != .connected { connect() }
-        session?.resumeInput()
+        resumeFromStop()
         mic.deviceID = chosenMicrophone
         session?.beginTalk()
         beginAudioCapture(requiresLive: false)
@@ -1456,9 +1617,11 @@ final class AppState: ObservableObject {
             try mic.start()
             listening = true
             overlay.model.set(state: .listening)
+            speakNow("Listening")
         } catch {
             endAudioCapture()
             overlay.model.showError("Microphone unavailable")
+            speakNow("Microphone unavailable")
         }
     }
 
@@ -1479,6 +1642,20 @@ final class AppState: ObservableObject {
         return MicrophoneChoice.resolve(uid: companion.microphoneUID, in: microphones.inputDevices())?.id
     }
 
+    /// Shows and speaks the next piece of a description without waiting for the rest.
+    func showSpokenAnswer(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        if let current = answer, !current.isEmpty, current != t, !t.contains(current) {
+            answer = current + " " + t
+        } else {
+            answer = t
+        }
+        answerNote = nil
+        answerIsProblem = false
+        speakContinue(t)
+    }
+
     func showAnswer(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, forcedMode == nil else { return }  // the first-run dry run shows its own result
@@ -1488,16 +1665,19 @@ final class AppState: ObservableObject {
                 answer = t
                 answerNote = nil
                 answerIsProblem = false
+                speakNow(t)
                 return
             }
             answer = current + " " + t
             answerNote = nil
             answerIsProblem = false
+            speakNow(t)
             return
         }
         answer = t
         answerNote = nil
         answerIsProblem = false
+        speakNow(t)
     }
 
     /// What went wrong, in full, in the answer card ("What happened").
@@ -1507,6 +1687,7 @@ final class AppState: ObservableObject {
         answer = t
         answerNote = nil
         answerIsProblem = true
+        speakNow(t)
     }
 
     /// The companion says it in a few words (40 characters at most), the

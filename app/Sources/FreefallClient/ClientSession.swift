@@ -407,6 +407,7 @@ public final class ClientSession {
         let c = ScreenCapturer(options: configCapture(), clock: clock) { [weak self] f in
             DispatchQueue.main.async {
                 self?.noteScreenFrame()
+                self?.lastScreenJPEG = f.jpeg
                 self?.sendFrame(f)
             }
         }
@@ -826,6 +827,8 @@ public final class ClientSession {
     /// self-test frames). Proof that Screen Recording works even when
     /// `CGPreflightScreenCaptureAccess()` says it does not.
     public private(set) var lastScreenFrameAt: Date?
+    /// Latest real screen JPEG, kept in memory for a one-shot description.
+    public private(set) var lastScreenJPEG: Data?
 
     /// Called on the main queue for every captured screen frame.
     public func noteScreenFrame(at date: Date = Date()) {

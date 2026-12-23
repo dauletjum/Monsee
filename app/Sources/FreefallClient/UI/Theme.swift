@@ -91,9 +91,11 @@ public enum Theme {
     }
 
     public enum Buddy {
-        public static let size: CGFloat = 28
-        public static let tip = CGPoint(x: 3, y: 3)
-        public static let tipToCenter = CGSize(width: 13, height: 13)
+        public static var size: CGFloat { MonseeApp.active ? 52 : 28 }
+        public static var tip: CGPoint { MonseeApp.active ? CGPoint(x: 5, y: 4) : CGPoint(x: 3, y: 3) }
+        public static var tipToCenter: CGSize {
+            MonseeApp.active ? CGSize(width: 21, height: 22) : CGSize(width: 13, height: 13)
+        }
         public static let restOffset = CGSize(width: 24, height: 20)
         public static let breathPeriod: Double = 3.6
         public static func flightDuration(_ d: CGFloat) -> Double { min(max(Double(d) / 900, 0.55), 1.2) / speed.factor }

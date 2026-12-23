@@ -722,4 +722,28 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         CGImageDestinationAddImage(dest, cg, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
         return CGImageDestinationFinalize(dest) ? data as Data : nil
     }
+
+    /// Fresh picture of the current display, without Monsee's own windows.
+    /// Describe uses this so a stale app crop cannot hide the screen in front.
+    public static func currentDisplayJPEG(maxEdge: Int = 1280) async throws -> Data {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let main = CGMainDisplayID()
+        guard let display = content.displays.first(where: { $0.displayID == main }) ?? content.displays.first else {
+            throw NSError(domain: "Monsee", code: 1, userInfo: [NSLocalizedDescriptionKey: "no display to capture"])
+        }
+        let me = ProcessInfo.processInfo.processIdentifier
+        let filter = displayFilter(display, content: content, includeOwn: false, me: me)
+        let geo = Displays.geometry(for: display.displayID)
+        let (width, height) = Mapping.frameSize(widthPt: geo.widthPt, heightPt: geo.heightPt, scale: geo.scale, maxEdge: maxEdge)
+        let cfg = SCStreamConfiguration()
+        cfg.width = width
+        cfg.height = height
+        cfg.showsCursor = false
+        cfg.captureResolution = .best
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+        guard let data = jpeg(image, quality: 0.72) else {
+            throw NSError(domain: "Monsee", code: 2, userInfo: [NSLocalizedDescriptionKey: "screen capture failed"])
+        }
+        return data
+    }
 }

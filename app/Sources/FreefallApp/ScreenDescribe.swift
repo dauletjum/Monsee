@@ -1,0 +1,231 @@
+import AppKit
+import Foundation
+import FreefallCore
+import ImageIO
+import UniformTypeIdentifiers
+
+/// One-shot screen description: a single local vision call, spoken as the
+/// sentences arrive. Describe never enters the multi-turn agent loop.
+enum ScreenDescribe {
+    static let maxEdge = 896
+    static let maxTokens = 180
+
+    static func isRequest(_ text: String) -> Bool {
+        let t = text.lowercased()
+        return ["screen", "describe", "what is on", "what's on", "экран", "опиши", "что сейчас", "прочитай"].contains { t.contains($0) }
+    }
+
+    static func wantsRussian(_ text: String) -> Bool {
+        if text.unicodeScalars.contains(where: { (0x0400...0x04FF).contains($0.value) }) { return true }
+        return Locale.preferredLanguages.first?.hasPrefix("ru") == true
+    }
+
+    static func prompt(for request: String) -> String {
+        if wantsRussian(request) {
+            return """
+            Коротко скажи, что сейчас на экране. 2–4 предложения. \
+            Первое предложение — главный факт: какое окно впереди и что в нём. \
+            Затем только главный текст. Не перечисляй все кнопки, комментарии, часы и значки. \
+            Ничего не выдумывай. Отвечай по-русски.
+            """
+        }
+        return """
+        Briefly say what is on the screen. 2 to 4 sentences. \
+        The first sentence is the main fact: the front window and what is in it. \
+        Then only the main text. Do not list every button, comment, clock or icon. \
+        Do not invent anything. Answer in English.
+        """
+    }
+
+    /// Shrink the JPEG so the vision model sees a smaller frame and answers sooner.
+    static func shrink(_ jpeg: Data, maxEdge: Int = maxEdge) -> Data {
+        guard let source = CGImageSourceCreateWithData(jpeg as CFData, nil) else { return jpeg }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxEdge,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return jpeg }
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return jpeg }
+        CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.7] as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return jpeg }
+        return out as Data
+    }
+
+    /// Stream a full description from the local Ollama model. `onSentence`
+    /// is called on the main actor as each sentence finishes.
+    static func stream(jpeg: Data, request: String, onSentence: @escaping @MainActor (String) -> Void) async throws -> String {
+        let image = shrink(jpeg).base64EncodedString()
+        let body: [String: Any] = [
+            "model": MonseeApp.model,
+            "stream": true,
+            "think": false,
+            "keep_alive": "30m",
+            "options": [
+                "temperature": 0.2,
+                "num_predict": maxTokens,
+            ],
+            "messages": [[
+                "role": "user",
+                "content": prompt(for: request),
+                "images": [image],
+            ]],
+        ]
+        var urlRequest = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/chat")!)
+        urlRequest.httpMethod = "POST"
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
+        urlRequest.timeoutInterval = 60
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 60
+        let (bytes, response) = try await URLSession(configuration: config).bytes(for: urlRequest)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw URLError(.badServerResponse)
+        }
+        var full = ""
+        var spoken = ""
+        for try await line in bytes.lines {
+            try Task.checkCancellation()
+            guard let payload = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  let message = payload["message"] as? [String: Any],
+                  let chunk = message["content"] as? String, !chunk.isEmpty else { continue }
+            full += chunk
+            if startsOver(full) { break }
+            var ready = finishedSentences(in: full, alreadySpoken: spoken)
+            // Start speaking before the first sentence is finished.
+            if spoken.isEmpty, ready.isEmpty {
+                let sofar = full.trimmingCharacters(in: .whitespacesAndNewlines)
+                if sofar.count >= 48 { ready = sofar }
+            }
+            if !ready.isEmpty {
+                spoken += (spoken.isEmpty ? "" : " ") + ready
+                await onSentence(ready)
+            }
+        }
+        let text = uniqueSentences(cleaned(full))
+        if spoken.isEmpty {
+            await onSentence(text)
+        } else if text.lowercased().hasPrefix(spoken.lowercased()) {
+            let rest = String(text.dropFirst(spoken.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !rest.isEmpty { await onSentence(rest) }
+        }
+        guard !text.isEmpty else { throw URLError(.cannotParseResponse) }
+        return text
+    }
+
+    static func uniqueSentences(_ text: String) -> String {
+        let parts = text
+            .replacingOccurrences(of: "\n", with: " ")
+            .split(whereSeparator: { ".!?…".contains($0) })
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        var seen = Set<String>()
+        var kept: [String] = []
+        for part in parts {
+            let id = part.lowercased()
+            if seen.contains(id) { break }
+            seen.insert(id)
+            kept.append(part)
+        }
+        guard !kept.isEmpty else { return text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return kept.joined(separator: ". ") + "."
+    }
+
+    /// The model sometimes starts the same description again. Keep the first pass.
+    static func startsOver(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.count > 220 else { return false }
+        let head = String(t.prefix(70))
+        guard let second = t.range(of: head, range: t.index(t.startIndex, offsetBy: 70)..<t.endIndex) else { return false }
+        return t.distance(from: t.startIndex, to: second.lowerBound) > 160
+    }
+
+    static func cleaned(_ text: String) -> String {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard startsOver(t) else { return t }
+        let head = String(t.prefix(70))
+        if let second = t.range(of: head, range: t.index(t.startIndex, offsetBy: 70)..<t.endIndex) {
+            return String(t[..<second.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return t
+    }
+
+    static func newSentences(in text: String, already: [String]) -> (sentences: [String], repeated: Bool) {
+        let parts = text
+            .replacingOccurrences(of: "\n", with: " ")
+            .split(whereSeparator: { ".!?…".contains($0) })
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { $0.count > 12 }
+        func key(_ s: String) -> String {
+            s.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".!?… "))
+        }
+        var seen = Set(already.map(key))
+        var fresh: [String] = []
+        var repeated = false
+        for part in parts {
+            let id = key(part)
+            if seen.contains(id) {
+                repeated = !already.isEmpty || !fresh.isEmpty
+                break
+            }
+            seen.insert(id)
+            fresh.append(part + ".")
+        }
+        // Keep only sentences that have actually finished, unless the stream ended.
+        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let last = text.trimmingCharacters(in: .whitespacesAndNewlines).last,
+           !".!?…".contains(last), !fresh.isEmpty {
+            fresh.removeLast()
+        }
+        return (fresh, repeated)
+    }
+
+    static func unfinishedTail(_ text: String, already: [String]) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let last = trimmed.last, !".!?…".contains(last) else { return "" }
+        let spoken = already.joined(separator: " ")
+        guard trimmed.lowercased().hasPrefix(spoken.lowercased().dropLast(spoken.hasSuffix(".") ? 0 : 0)) || spoken.isEmpty || trimmed.count > spoken.count else {
+            return ""
+        }
+        if spoken.isEmpty { return trimmed }
+        let prefix = spoken.hasSuffix(".") ? spoken : spoken
+        if trimmed.lowercased().hasPrefix(prefix.lowercased()) {
+            return String(trimmed.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return ""
+    }
+
+    static func isRepeating(_ full: String, spoken: String) -> Bool {
+        let text = full.trimmingCharacters(in: .whitespacesAndNewlines)
+        let done = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard done.count > 120 else { return false }
+        let start = String(done.prefix(80))
+        let tail: String
+        if text.hasPrefix(done) {
+            tail = String(text.dropFirst(done.count))
+        } else if let range = text.range(of: done) {
+            tail = String(text[range.upperBound...])
+        } else {
+            return text.contains(start) && text != done
+        }
+        return tail.contains(start)
+    }
+
+    static func finishedSentences(in text: String, alreadySpoken: String) -> String {
+        let pending = remainder(text, spoken: alreadySpoken)
+        guard let end = pending.lastIndex(where: { ".!?…".contains($0) }) else { return "" }
+        let sentence = String(pending[...end]).trimmingCharacters(in: .whitespacesAndNewlines)
+        return sentence
+    }
+
+    static func remainder(_ full: String, spoken: String) -> String {
+        let text = full.trimmingCharacters(in: .whitespacesAndNewlines)
+        let done = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+        if done.isEmpty { return text }
+        if text.hasPrefix(done) { return String(text.dropFirst(done.count)).trimmingCharacters(in: .whitespacesAndNewlines) }
+        if isRepeating(text, spoken: done) { return "" }
+        return text
+    }
+}

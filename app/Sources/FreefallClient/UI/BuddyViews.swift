@@ -80,13 +80,13 @@ public struct BuddyView: View {
                     .frame(width: 22, height: 22)
                     .scaleEffect(reduce ? 1.3 : 1 + lv * 0.9)
                     .opacity(reduce ? 0.2 + lv * 0.5 : 0.55)
-                    .position(x: 16, y: 16)
+                    .position(x: Theme.Buddy.size / 2, y: Theme.Buddy.size / 2)
                 if !reduce {
                     Circle().stroke(Theme.Palette.canopy, lineWidth: 1.2)
                         .frame(width: 22, height: 22)
                         .scaleEffect(1.3 + lv * 1.3)
                         .opacity(0.22)
-                        .position(x: 16, y: 16)
+                        .position(x: Theme.Buddy.size / 2, y: Theme.Buddy.size / 2)
                 }
             }
             if let b = burst, b < 0.6 {
@@ -97,7 +97,7 @@ public struct BuddyView: View {
                     .position(x: 16, y: 16)
             }
             if MonseeApp.active {
-                ApertureMark(state: state, time: time)
+                MonseePointer(state: state, time: time)
             } else {
                 // Two stacked fills so state colour crossfades instead of interpolating gradients.
                 DropShape().fill(Theme.Gradient.body(for: .idle)).opacity(state.usesCanopy ? 1 : 0)
@@ -114,10 +114,10 @@ public struct BuddyView: View {
                 BuddyGlyph(state: state)
             }
         }
-        .frame(width: 28, height: 28)
+        .frame(width: Theme.Buddy.size, height: Theme.Buddy.size)
         .compositingGroup()
         .shadow(color: glow.0, radius: glow.1, y: glow.2)
-        .scaleEffect(1 + 0.035 * breath, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
+        .scaleEffect(1 + 0.035 * breath, anchor: UnitPoint(x: 0.5, y: 0.5))
         .offset(y: -1.5 * breath)
         .animation(.easeInOut(duration: Theme.Duration.fast), value: state)
         .accessibilityHidden(true)
@@ -128,32 +128,61 @@ extension BuddyState {
     var usesCanopy: Bool { !(self == .waiting || self == .paused || self == .error) }
 }
 
-/// Monsee agent cursor: an open aperture. The hotspot stays at the Drop tip
-/// so pointing and clicks keep the same geometry.
-struct ApertureMark: View {
+/// Classic pointer: large, warm fill, dark edge, readable on any background.
+struct MonseePointer: View {
     let state: BuddyState
     var time: Double = 0
 
     var body: some View {
-        let tint = state.usesCanopy ? Theme.Palette.canopy : (state == .error ? Theme.Palette.cutaway : Theme.Palette.hold)
-        ZStack {
-            Circle().stroke(tint, lineWidth: 2.4).frame(width: 22, height: 22)
-            Circle().stroke(tint.opacity(0.85), lineWidth: 1.6).frame(width: 12, height: 12)
-            Circle().fill(tint).frame(width: 4.5, height: 4.5)
-            if state == .thinking && !Theme.Motion.reduce {
-                Circle().trim(from: 0, to: 0.28)
-                    .stroke(Theme.Palette.canopyHi, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
-                    .frame(width: 22, height: 22)
+        let paused = state == .paused || state == .waiting
+        let fill = state == .error ? Color(red: 1, green: 0.86, blue: 0.88)
+            : paused ? Color(red: 1, green: 0.93, blue: 0.72)
+            : Color(red: 1, green: 0.98, blue: 0.93)
+        let edge = state == .error ? Theme.Palette.cutaway
+            : paused ? Theme.Palette.holdDeep
+            : Theme.Palette.canopyDeep
+        ZStack(alignment: .topLeading) {
+            PointerShape()
+                .fill(fill)
+                .overlay(PointerShape().stroke(.black.opacity(0.88), lineWidth: 5.2))
+                .overlay(PointerShape().stroke(edge, lineWidth: 2.2))
+            if paused {
+                HStack(spacing: 3) {
+                    RoundedRectangle(cornerRadius: 1).frame(width: 3.2, height: 11)
+                    RoundedRectangle(cornerRadius: 1).frame(width: 3.2, height: 11)
+                }
+                .foregroundStyle(Theme.Palette.holdDeep)
+                .offset(x: 18, y: 20)
+            } else if state == .thinking && !Theme.Motion.reduce {
+                Circle()
+                    .trim(from: 0, to: 0.28)
+                    .stroke(edge, style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+                    .frame(width: 16, height: 16)
                     .rotationEffect(.degrees(time.truncatingRemainder(dividingBy: 1.1) / 1.1 * 360))
-            }
-            BuddyGlyph(state: state)
-        }
-        .frame(width: 28, height: 28)
-        .overlay {
-            if Theme.Accessibility.increaseContrast {
-                Circle().stroke(Theme.Palette.ink.opacity(0.7), lineWidth: 2.2).frame(width: 24, height: 24)
+                    .offset(x: 20, y: 22)
             }
         }
+        .frame(width: Theme.Buddy.size, height: Theme.Buddy.size)
+    }
+}
+
+struct PointerShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 52
+        let sy = rect.height / 52
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
+        }
+        var path = Path()
+        path.move(to: p(5, 4))
+        path.addLine(to: p(5, 40))
+        path.addLine(to: p(16, 31))
+        path.addLine(to: p(24.5, 48))
+        path.addLine(to: p(32, 44.5))
+        path.addLine(to: p(23.5, 27.5))
+        path.addLine(to: p(39, 27.5))
+        path.closeSubpath()
+        return path
     }
 }
 

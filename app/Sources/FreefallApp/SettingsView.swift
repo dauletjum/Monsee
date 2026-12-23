@@ -97,8 +97,10 @@ struct SettingsView: View {
     var general: some View {
         Form {
             Section(header: FormHeader("Behaviour")) {
-                LabeledContent("Input mode") {
-                    ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent).frame(width: 320)
+                if !state.localOnly {
+                    LabeledContent("Input mode") {
+                        ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent).frame(width: 320)
+                    }
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
@@ -269,11 +271,7 @@ struct SettingsView: View {
         Form {
             Section(header: FormHeader("Local processing")) {
                 LabeledContent("Model") { Text(MonseeApp.model).font(T.mono) }
-                LabeledContent("Last Accessibility summary") {
-                    Text(state.lastNativeSummaryMs > 0 ? String(format: "%.0f ms", state.lastNativeSummaryMs) : "Not measured yet")
-                        .font(T.mono)
-                }
-                Text("Describe screen speaks a short Accessibility summary first, then the local vision model adds detail.")
+                Text("Describe screen looks at the current window and speaks the full description.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
         }
@@ -480,17 +478,20 @@ struct SettingsView: View {
                     }
                 }
                 Picker("Voice engine", selection: $state.voiceEngine) {
+                    if PiperSpeech.available { Text("Neural voice").tag(SpeechSettings.Engine.piper) }
                     Text("On this Mac").tag(SpeechSettings.Engine.system)
                     if !state.localOnly { Text("OpenAI (cloud)").tag(SpeechSettings.Engine.openai) }
                 }
-                .disabled(!state.voiceOn)
+                .disabled(!state.voiceOn || state.localOnly)
                 .onChange(of: state.voiceEngine) { _, _ in state.voiceName = "" }
                 Picker("Voice", selection: $state.voiceName) {
                     Text("Default").tag("")
                     if state.voiceEngine == .system {
                         ForEach(SystemSpeech.voices, id: \.id) { v in Text(v.name).tag(v.id) }
-                    } else {
+                    } else if state.voiceEngine == .openai {
                         ForEach(SpeechSettings.cloudVoices, id: \.self) { Text($0.capitalized).tag($0) }
+                    } else {
+                        Text("Irina for Russian, Amy for English").tag("")
                     }
                 }
                 .disabled(!state.voiceOn)
@@ -508,7 +509,7 @@ struct SettingsView: View {
                         .accessibilityHint("Speaks one sample line in the chosen voice. No microphone needed.")
                 }
                 .disabled(!state.voiceOn)
-                Text(state.voiceEngine == .system
+                Text(state.voiceEngine != .openai
                      ? "Spoken on this Mac: no key, nothing leaves your computer. The talk keys or Esc stop it at once."
                      : (KeychainStore.has(account: "OPENAI_API_KEY")
                         ? "Each reply's text goes to OpenAI with your OpenAI key and plays as it streams. The talk keys or Esc stop it at once."

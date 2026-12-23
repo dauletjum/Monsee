@@ -30,13 +30,14 @@ enum VoiceCheck {
 
     private static func check() async -> [String: Any] {
         var result: [String: Any] = ["passed": false]
-        let speech = SystemSpeech()
+        let speech: SpeechEngine = PiperSpeech.available ? PiperSpeech() : SystemSpeech()
         speech.speak("Monsee voice check is speaking a long sentence so stop can interrupt it immediately.")
-        try? await Task.sleep(for: .milliseconds(250))
+        try? await Task.sleep(for: .milliseconds(PiperSpeech.available ? 1_500 : 250))
         let speaking = speech.isSpeaking
         speech.stop()
         try? await Task.sleep(for: .milliseconds(150))
         result["tts_started"] = speaking
+        result["tts_engine"] = speech.name
         result["tts_stopped"] = !speech.isSpeaking
         let apple = AppleOnDeviceSpeech()
         result["apple_en_supported"] = apple.supportsOnDevice(Locale(identifier: "en-US"))
@@ -95,7 +96,7 @@ enum VoiceCheck {
         if let id = restore?.blackHole { mic.deviceID = id }
         do {
             try mic.start()
-            let speech = SystemSpeech()
+            let speech: SpeechEngine = PiperSpeech.available ? PiperSpeech() : SystemSpeech()
             speech.speak(text)
             try? await Task.sleep(for: .seconds(4))
             speech.stop()
@@ -114,6 +115,18 @@ enum VoiceCheck {
     }
 
     private static func synthesize(_ text: String, locale: Locale) async throws -> Data {
+        if PiperSpeech.available {
+            let wav = FileManager.default.temporaryDirectory.appendingPathComponent("monsee-voice-check.wav")
+            try PiperSpeech().synthesize(text, to: wav)
+            let file = try AVAudioFile(forReading: wav)
+            let format = file.processingFormat
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(file.length)) else {
+                throw NSError(domain: "VoiceCheck", code: 1)
+            }
+            try file.read(into: buffer)
+            try? FileManager.default.removeItem(at: wav)
+            return pcm16_24k(buffer)
+        }
         let utter = AVSpeechUtterance(string: text)
         utter.voice = AVSpeechSynthesisVoice(language: locale.identifier)
             ?? AVSpeechSynthesisVoice(language: String(locale.identifier.prefix(2)))

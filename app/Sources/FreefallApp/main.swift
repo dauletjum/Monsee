@@ -575,6 +575,9 @@ if let i = argv.firstIndex(of: "--check-voice"), i + 1 < argv.count {
 if let i = argv.firstIndex(of: "--check-describe-latency"), i + 1 < argv.count {
     MainActor.assumeIsolated { DescribeLatencyCheck.run(to: argv[i + 1]) }
 }
+if let i = argv.firstIndex(of: "--check-describe-now"), i + 1 < argv.count {
+    MainActor.assumeIsolated { LiveDescribeCheck.runDescribeNow(to: argv[i + 1]) }
+}
 #endif
 let app = NSApplication.shared
 if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {

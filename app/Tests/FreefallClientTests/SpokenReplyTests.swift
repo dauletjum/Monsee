@@ -58,4 +58,14 @@ import Testing
         #expect(seconds > 0.4 && seconds < 5, "rendered \(seconds) s")
         #expect(r.peak > 0.05, "peak \(r.peak): the audio is not silent")
     }
+
+    @Test func russianTextPicksARussianVoice() throws {
+        #expect(SystemSpeech.hasCyrillic("Что сейчас на экране?"))
+        #expect(!SystemSpeech.hasCyrillic("What is on the screen?"))
+        let speech = SystemSpeech()
+        let russian = try #require(speech.utterance("Что сейчас на экране?"))
+        #expect(russian.voice?.language.hasPrefix("ru") == true)
+        let english = try #require(speech.utterance("What is on the screen?"))
+        #expect(english.voice?.language.hasPrefix("en") == true)
+    }
 }

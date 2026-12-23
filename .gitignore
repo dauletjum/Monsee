@@ -19,4 +19,5 @@ dist/
 # Model weights and signing certificates
 *.gguf
 *.safetensors
+*.onnx
 *.p12
