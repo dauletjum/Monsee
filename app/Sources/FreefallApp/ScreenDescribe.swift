@@ -3,6 +3,7 @@ import Foundation
 import FreefallCore
 import ImageIO
 import UniformTypeIdentifiers
+import Vision
 
 /// One-shot screen description: a single local vision call, spoken as the
 /// sentences arrive. Describe never enters the multi-turn agent loop.
@@ -40,6 +41,11 @@ enum ScreenDescribe {
         return ["назови", "какие", "перечисл", "список", "лент", "рекоменд", "list", "name the", "which videos", "what videos"].contains { t.contains($0) }
     }
 
+    static func wantsFeed(_ text: String) -> Bool {
+        let t = text.lowercased()
+        return ["рекоменд", "лент", "справа", "recommend", "up next"].contains { t.contains($0) }
+    }
+
     static func wantsRussian(_ text: String) -> Bool {
         if text.unicodeScalars.contains(where: { (0x0400...0x04FF).contains($0.value) }) { return true }
         return Locale.preferredLanguages.first?.hasPrefix("ru") == true
@@ -60,14 +66,16 @@ enum ScreenDescribe {
                 Для каждого пункта скажи название и автора, только если они читаются на экране. \
                 Если автора не видно, не называй его. Не пропускай видимые пункты. \
                 Когда список закончился, остановись и не начинай его снова. \
-                Ничего не выдумывай. Отвечай по-русски.
+                Ничего не выдумывай. Названия и имена копируй с экрана без изменений. \
+                Пиши грамотными русскими предложениями. Отвечай по-русски.
                 """
             }
             return """
             Коротко скажи, что сейчас на экране. 2–4 предложения. \
             Первое предложение — главный факт: какое окно впереди и что в нём. \
             Затем только главный текст. Не перечисляй все кнопки, комментарии, часы и значки. \
-            Ничего не выдумывай. Отвечай по-русски.
+            Названия и видимый текст копируй точно, не заменяй похожими словами. \
+            Пиши грамотными русскими предложениями. Ничего не выдумывай. Отвечай по-русски.
             """
         }
         if wantsList(request) {
@@ -85,6 +93,129 @@ enum ScreenDescribe {
         Then only the main text. Do not list every button, comment, clock or icon. \
         Do not invent anything. Answer in English.
         """
+    }
+
+    /// Accurate OCR of the captured frame. Titles and channel names are copied
+    /// from this text, because the small vision model misreads the sidebar.
+    static func readLines(_ jpeg: Data) -> [ScreenText] {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        request.recognitionLanguages = ["ru-RU", "en-US"]
+        guard (try? VNImageRequestHandler(data: jpeg).perform([request])) != nil else { return [] }
+        let size = imageSize(jpeg)
+        let width = CGFloat(size.width), height = CGFloat(size.height)
+        let rows = (request.results ?? []).compactMap { observation -> ScreenText? in
+            guard let candidate = observation.topCandidates(1).first, candidate.confidence >= 0.35 else { return nil }
+            let text = candidate.string.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            guard !text.isEmpty else { return nil }
+            let vision = observation.boundingBox
+            let box = CGRect(x: vision.minX * width, y: (1 - vision.maxY) * height,
+                             width: vision.width * width, height: vision.height * height)
+            return ScreenText(text: String(text.prefix(180)),
+                              rect: [Int(box.minX), Int(box.minY), Int(box.width), Int(box.height)],
+                              confidence: Double(candidate.confidence))
+        }
+        return rows.sorted { ($0.rect[1], $0.rect[0]) < ($1.rect[1], $1.rect[0]) }
+    }
+
+    static func imageSize(_ jpeg: Data) -> (width: Int, height: Int) {
+        guard let source = CGImageSourceCreateWithData(jpeg as CFData, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = props[kCGImagePropertyPixelWidth] as? Int,
+              let height = props[kCGImagePropertyPixelHeight] as? Int else { return (0, 0) }
+        return (width, height)
+    }
+
+    static func imageWidth(_ jpeg: Data) -> Int { imageSize(jpeg).width }
+
+    /// Build the recommendation list from OCR lines on the right side of the screen.
+    static func feedAnswer(lines: [ScreenText], imageWidth: Int, russian: Bool) -> String? {
+        guard imageWidth > 0 else { return nil }
+        let right = lines.filter { line in
+            guard line.rect.count >= 4 else { return false }
+            // Titles sit to the right of the thumbnails. The thumbnail badges stay out.
+            return line.rect[0] > Int(Double(imageWidth) * 0.82)
+        }
+        let items = feedItems(right)
+        guard items.count >= 2 else { return nil }
+        if russian {
+            let body = items.enumerated().map { index, item in
+                if let author = item.author {
+                    return "\(index + 1). \(item.title), автор \(author)."
+                }
+                return "\(index + 1). \(item.title)."
+            }.joined(separator: " ")
+            return "Справа в рекомендациях: \(body)"
+        }
+        let body = items.enumerated().map { index, item in
+            if let author = item.author {
+                return "\(index + 1). \(item.title), by \(author)."
+            }
+            return "\(index + 1). \(item.title)."
+        }.joined(separator: " ")
+        return "On the right, the recommendations are: \(body)"
+    }
+
+    struct FeedItem: Equatable {
+        var title: String
+        var author: String?
+    }
+
+    static func feedItems(_ lines: [ScreenText]) -> [FeedItem] {
+        let usable = lines.filter { !isFeedChrome($0.text) }
+        var cards: [[ScreenText]] = []
+        var current: [ScreenText] = []
+        var lastBottom = -1
+        for line in usable {
+            let top = line.rect.count > 1 ? line.rect[1] : 0
+            let height = line.rect.count > 3 ? line.rect[3] : 12
+            if !current.isEmpty, lastBottom >= 0, top - lastBottom > max(18, height) {
+                cards.append(current)
+                current = []
+            }
+            current.append(line)
+            lastBottom = top + height
+        }
+        if !current.isEmpty { cards.append(current) }
+
+        return cards.compactMap { card in
+            let texts = card.map(\.text).filter { !isFeedMeta($0) }
+            guard let first = texts.first, first.count >= 4 else { return nil }
+            if texts.count == 1 { return FeedItem(title: first, author: nil) }
+            let rawAuthor = texts.last!
+            let title = texts.dropLast().joined(separator: " ")
+            guard title.count >= 4 else { return nil }
+            let author = cleanAuthor(rawAuthor)
+            // A wrapped title is not an author. Channel names are short.
+            guard let author, title.count >= 4 else { return FeedItem(title: texts.joined(separator: " "), author: nil) }
+            return FeedItem(title: title, author: author)
+        }
+    }
+
+    static func isFeedChrome(_ text: String) -> Bool {
+        let t = text.lowercased()
+        if t == "все видео" || t == "all" || t == "новое" || t == "new" || t.contains("похожий контент") || t.contains("related") { return true }
+        if t.contains("создать") || t.contains("дек") || t.hasPrefix("автор:") || t.hasPrefix("from ") { return true }
+        return isFeedMeta(text)
+    }
+
+    static func isFeedMeta(_ text: String) -> Bool {
+        let t = text.lowercased()
+        if t.range(of: #"^\d{1,2}:\d{2}(:\d{2})?$"#, options: .regularExpression) != nil { return true }
+        if t.contains("просмотр") || t.contains("views") || t.contains("назад") || t.contains("ago") { return true }
+        if t.contains("млн") || t.contains("тыс") { return true }
+        if t.range(of: #"^\d+([.,]\d+)?\s*(тыс|млн|k|m)\b"#, options: .regularExpression) != nil { return true }
+        return false
+    }
+
+    static func cleanAuthor(_ text: String) -> String? {
+        let author = text.replacingOccurrences(of: "•", with: "").replacingOccurrences(of: "·", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !author.isEmpty, author.count <= 32 else { return nil }
+        if author.hasSuffix("?") || author.hasSuffix("!") { return nil }
+        if author.contains("$") { return nil }
+        return author
     }
 
     /// Shrink the JPEG so the vision model sees a smaller frame and answers sooner.
@@ -106,7 +237,14 @@ enum ScreenDescribe {
     /// Stream a full description from the local Ollama model. `onSentence`
     /// is called on the main actor as each sentence finishes.
     static func stream(jpeg: Data, request: String, onSentence: @escaping @MainActor (String) -> Void) async throws -> String {
-        let image = shrink(jpeg).base64EncodedString()
+        let lines = readLines(jpeg)
+        if wantsFeed(request), let spoken = feedAnswer(lines: lines, imageWidth: imageWidth(jpeg), russian: wantsRussian(request)) {
+            await onSentence(spoken)
+            return spoken
+        }
+        let image = shrink(jpeg, maxEdge: wantsList(request) ? 1280 : maxEdge).base64EncodedString()
+        let ocr = lines.prefix(60).map(\.text).joined(separator: " | ")
+        let content = prompt(for: request) + (ocr.isEmpty ? "" : "\nТекст с экрана, копируй его точно: \(ocr)")
         let body: [String: Any] = [
             "model": MonseeApp.model,
             "stream": true,
@@ -118,7 +256,7 @@ enum ScreenDescribe {
             ],
             "messages": [[
                 "role": "user",
-                "content": prompt(for: request),
+                "content": content,
                 "images": [image],
             ]],
         ]

@@ -1251,7 +1251,7 @@ final class AppState: ObservableObject {
     private func runScreenDescribe(_ request: String) async {
         let jpeg: Data
         do {
-            jpeg = try await ScreenCapturer.currentDisplayJPEG()
+            jpeg = try await ScreenCapturer.currentDisplayJPEG(maxEdge: ScreenDescribe.wantsList(request) ? 1920 : 1280)
         } catch {
             describing = false
             showProblem(spoken("Экран сейчас недоступен.", "The screen is not available yet."))

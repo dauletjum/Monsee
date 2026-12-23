@@ -1,3 +1,4 @@
+import FreefallCore
 import Testing
 @testable import FreefallApp
 
@@ -36,5 +37,36 @@ import Testing
         let repeated = once + "\n" + once + "\n" + once
         #expect(ScreenDescribe.repeatsLines(repeated))
         #expect(ScreenDescribe.uniqueLines(repeated) == once)
+    }
+
+    @Test func recommendationCardsKeepTitleAndAuthor() {
+        func line(_ text: String, y: Int, h: Int = 16) -> ScreenText {
+            ScreenText(text: text, rect: [1100, y, 160, h], confidence: 0.9)
+        }
+        let lines = [
+            line("Все видео", y: 10),
+            line("Автор: No Text To Speech", y: 32),
+            line("Minecraft Speedrunner", y: 70, h: 18),
+            line("VS 6 Hunters FINALE", y: 90, h: 18),
+            line("REMATCH", y: 110, h: 18),
+            line("HIMOTCH •", y: 132, h: 14),
+            line("1,4 млн просмотров", y: 150, h: 12),
+            line("18:00", y: 80, h: 12),
+            line("Самая быстрорастущая", y: 190, h: 18),
+            line("страна региона", y: 210, h: 18),
+            line("Поиск •", y: 232, h: 14),
+            line("4 млн просмотров", y: 250, h: 12),
+        ]
+        let items = ScreenDescribe.feedItems(lines)
+        #expect(items.count == 2)
+        #expect(items[0].title.contains("Minecraft Speedrunner"))
+        #expect(items[0].title.contains("REMATCH"))
+        #expect(items[0].author == "HIMOTCH")
+        #expect(items[1].title.contains("быстрорастущая"))
+        #expect(items[1].author == "Поиск")
+        let answer = ScreenDescribe.feedAnswer(lines: lines, imageWidth: 1280, russian: true) ?? ""
+        #expect(answer.contains("HIMOTCH"))
+        #expect(!answer.contains("No Text To Speech"))
+        #expect(answer.contains("Поиск"))
     }
 }
