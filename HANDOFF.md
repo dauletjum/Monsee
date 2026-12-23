@@ -13,8 +13,8 @@
 | Часовой пояс | Asia/Bishkek, UTC+6 |
 | Рабочая ветка | `handoff/redesign-wip` |
 | Проверенный SHA кода | `6b298fa2cc8327baa3f5f55df7dd7ae7e1fe6c8e` |
-| SHA этой передачи | `fae170f12366270ba4c43b5ad68502467fe53933` плюс следующий коммит, если эта строка ещё указывает на предыдущий SHA. Сверяй `git rev-parse HEAD`. |
-| Удалённая ветка | После push `origin/handoff/redesign-wip` должен совпасть с локальным HEAD |
+| SHA этой передачи | Сверяй `git rev-parse HEAD`. На момент записи передачи ожидается `1c1cd9c815c6a76bdeee34318a1c70133a931459` или его потомок, если эта строка уточнялась ещё раз. |
+| Удалённая ветка | `origin/handoff/redesign-wip` должен совпасть с локальным HEAD |
 | `origin/main` | `fd06256acdf3131f2e8031b4b43cb9c635098e99` — только короткий README и логотип Monsee поверх стабильной сборки |
 | Стабильная контрольная точка | `checkpoint-04-performance` на `main` (`e48b75bbc8024932dd1db519a67c364c1d6aa07b`) |
 | Redesign в `main` | Не влит |
