@@ -254,4 +254,26 @@ import Testing
         #expect(scaled.x == fifth!.x / 2)
         #expect(scaled.y == fifth!.y / 2)
     }
+
+    @Test func aNamedLinkIsTheClickTarget() {
+        let lines = [
+            ScreenText(text: "Canva", rect: [40, 40, 50, 16], confidence: 0.9),
+            ScreenText(text: "Canva", rect: [80, 700, 60, 16], confidence: 0.9),
+            ScreenText(text: "Почта", rect: [200, 700, 50, 16], confidence: 0.9),
+        ]
+        let target = ScreenLayout.namedTarget(
+            lines: lines,
+            request: "Открой ссылку главное Canva. Снизу в браузере.",
+            width: 1200,
+            height: 800
+        )
+        #expect(target?.y == 708)
+    }
+
+    @Test func browserSearchAndLinkAreRecognized() {
+        #expect(SpokenTask.browser("Слушай, я не могу. Открой браузер.") == .openBrowser)
+        #expect(SpokenTask.browser("открой окно браузера и загугли что-нибудь про енотов") == .search("енотов"))
+        #expect(SpokenTask.browser("https://e-course.auc.edu.kz") == .openURL("https://e-course.auc.edu.kz"))
+        #expect(SpokenTask.failure(note: "Task stopped: command failed or denied", steps: ["Opened Safari"], russian: true).contains("Не получилось"))
+    }
 }

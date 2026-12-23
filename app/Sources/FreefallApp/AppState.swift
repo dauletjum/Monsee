@@ -1175,6 +1175,10 @@ final class AppState: ObservableObject {
             // The overlay shows the short line (ClientSession); when that
             // line could not say it all, the card has the whole reason.
             let n = CompanionNotice.error(code: e.code, message: e.message)
+            // Monsee speaks the outcome itself, in the user's language, when the task ends.
+            if self?.localOnly == true, ["stopped", "stuck", "timeout", "max_turns", "error", "unverified"].contains(e.code) {
+                return
+            }
             if e.code == "capture_start" || n.full != n.short { self?.showProblem(n.full) }
         }
         s.events.clock = { [weak self] c in self?.clock(c) }
@@ -1200,6 +1204,11 @@ final class AppState: ObservableObject {
         }
         if ScreenDescribe.listClickIndex(t) != nil {
             startListClick(t)
+            draft = ""
+            return
+        }
+        if SpokenTask.browser(t) != nil || ScreenDescribe.isActionRequest(t) {
+            startSpokenAction(t)
             draft = ""
             return
         }
@@ -1305,7 +1314,116 @@ final class AppState: ObservableObject {
         let said = spoken("Нажимаю: \(target.text)", "Clicking \(target.text)")
         answer = said
         speakNow(said)
-        await sendWhenScreenReady("click \(target.x) \(target.y)", replay: false)
+        let command = "click \(target.x) \(target.y)"
+        let ok = await runInstant(command)
+        await speakTaskOutcome(
+            lead: ok
+                ? spoken("Нажал: \(target.text).", "Clicked \(target.text).")
+                : spoken("Не получилось нажать: \(target.text).", "Could not click \(target.text)."),
+            problem: !ok
+        )
+    }
+
+    /// Open the browser, a link, a search, or the label the user named.
+    func startSpokenAction(_ request: String) {
+        describeTask?.cancel()
+        session?.userStop()
+        session?.resumeInput()
+        resumeFromStop()
+        describing = true
+        answer = nil
+        label = .thinking
+        describeTask = Task { @MainActor [weak self] in
+            await self?.runSpokenAction(request)
+        }
+    }
+
+    private func runSpokenAction(_ request: String) async {
+        if let browser = SpokenTask.browser(request) {
+            await runBrowser(browser)
+            return
+        }
+        guard ScreenDescribe.isActionRequest(request) else {
+            describing = false
+            await sendWhenScreenReady(request, replay: false)
+            return
+        }
+        guard let jpeg = await sharpFrame() else {
+            describing = false
+            showProblem(spoken("Экран сейчас недоступен.", "The screen is not available yet."))
+            return
+        }
+        let size = ScreenDescribe.imageSize(jpeg)
+        let lines = ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008)
+        guard let found = ScreenLayout.namedTarget(lines: lines, request: request, width: size.width, height: size.height) else {
+            describing = false
+            brainOwnsRequest = request
+            await sendWhenScreenReady(request, replay: false)
+            return
+        }
+        let frame = session?.lastScreenJPEG.map(ScreenDescribe.imageSize) ?? size
+        let target = ScreenLayout.scale(found, fromWidth: size.width, fromHeight: size.height, toWidth: frame.width, toHeight: frame.height)
+        describing = false
+        speakNow(spoken("Нажимаю: \(target.text)", "Clicking \(target.text)"))
+        let ok = await runInstant("click \(target.x) \(target.y)")
+        await speakTaskOutcome(
+            lead: ok
+                ? spoken("Нажал: \(target.text).", "Clicked \(target.text).")
+                : spoken("Не получилось нажать: \(target.text).", "Could not click \(target.text)."),
+            problem: !ok
+        )
+    }
+
+    private func runBrowser(_ job: SpokenTask.Browser) async {
+        describing = false
+        let ok: Bool
+        let lead: String
+        switch job {
+        case .openBrowser:
+            ok = await runInstant("open Safari")
+            lead = ok ? spoken("Открыл Safari.", "Opened Safari.") : spoken("Не получилось открыть браузер.", "Could not open the browser.")
+        case .openURL(let url):
+            ok = await runInstant("open \"\(url)\"")
+            lead = ok ? spoken("Открыл ссылку.", "Opened the link.") : spoken("Не получилось открыть ссылку.", "Could not open the link.")
+        case .search(let query):
+            guard let url = SpokenTask.searchURL(query) else {
+                showProblem(spoken("Не получилось собрать поисковый запрос.", "Could not build the search."))
+                return
+            }
+            _ = await runInstant("open Safari")
+            ok = await runInstant("open \"\(url)\"")
+            lead = ok
+                ? spoken("Ищу: \(query).", "Searching for \(query).")
+                : spoken("Не получилось выполнить поиск.", "Could not run the search.")
+        }
+        await speakTaskOutcome(lead: lead, problem: !ok)
+    }
+
+    private func sharpFrame() async -> Data? {
+        if let sharp = try? await ScreenCapturer.currentDisplayJPEG(maxEdge: 2560) { return sharp }
+        return session?.lastScreenJPEG
+    }
+
+    /// Send one instant command and wait until that task ends.
+    private func runInstant(_ command: String) async -> Bool {
+        localCommands.insert(command)
+        await sendWhenScreenReady(command, replay: false)
+        let finished = await waitUntil(timeout: 25) {
+            self.tasks.contains { $0.title == command && ($0.state == "done" || $0.state == "stopped") }
+        }
+        let state = tasks.first { $0.title == command }?.state
+        return finished && state == "done"
+    }
+
+    /// After an action, say what happened and what is on the screen now.
+    private func speakTaskOutcome(lead: String, problem: Bool) async {
+        var text = lead
+        if let jpeg = try? await ScreenCapturer.currentDisplayJPEG(maxEdge: 1920) {
+            let lines = ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008)
+            text += " " + ScreenDescribe.briefScreen(lines: lines, russian: spoken("да", "no") == "да")
+        }
+        if problem { showProblem(text) } else { showAnswer(text) }
+        label = .listening
     }
 
     private func runScreenDescribe(_ request: String) async {
@@ -1864,6 +1982,10 @@ final class AppState: ObservableObject {
     private var answeredReadTask: String?
     /// The last spoken request already handed to the brain after a local miss.
     private var brainOwnsRequest: String?
+    /// Instant commands this app sent, so their end does not get a second explanation.
+    private var localCommands: Set<String> = []
+    /// Tasks whose outcome was already spoken.
+    private var explainedTasks: Set<String> = []
 
     private func takeOverReadRequest(_ t: TaskUpdated) {
         guard localOnly, t.state == "active", t.startedByUser else { return }
@@ -1873,6 +1995,11 @@ final class AppState: ObservableObject {
         if ScreenDescribe.listClickIndex(t.title) != nil {
             answeredReadTask = t.task_id
             startListClick(t.title)
+            return
+        }
+        if SpokenTask.browser(t.title) != nil || (ScreenDescribe.isActionRequest(t.title) && ScreenDescribe.listClickIndex(t.title) == nil) {
+            answeredReadTask = t.task_id
+            startSpokenAction(t.title)
             return
         }
         guard ScreenDescribe.isReadRequest(t.title) else { return }
@@ -1889,6 +2016,7 @@ final class AppState: ObservableObject {
     func taskUpdated(_ t: TaskUpdated) {
         takeOverReadRequest(t)
         TaskBook.update(t, session: brainSession, mode: effectiveMode.rawValue, in: &tasks)
+        explainFinishedTask(t)
         // Task ids restart with each brain session; this set is cleared on connect.
         if MemoryPolicy.remembers(t, memoryOn: companion.memoryEnabled, firstRun: forcedMode != nil),
            rememberedTaskIDs.insert(t.task_id).inserted {
@@ -1896,6 +2024,28 @@ final class AppState: ObservableObject {
         }
         HistoryStore.save(tasks, session: brainSession)
         demoProgress(t)
+    }
+
+    /// A brain task that finished on its own. Local clicks and opens explain themselves.
+    private func explainFinishedTask(_ t: TaskUpdated) {
+        guard localOnly, t.startedByUser, t.state == "done" || t.state == "stopped" else { return }
+        guard explainedTasks.insert(t.task_id).inserted else { return }
+        guard !localCommands.contains(t.title), brainOwnsRequest != t.title || t.state == "stopped" else { return }
+        guard answeredReadTask != t.task_id else { return }
+        if label == .paused || session?.stopped == true { return }
+        let record = tasks.first { $0.id == t.task_id }
+        let steps = (record?.steps ?? []).filter(\.ok).map(\.text)
+        let russian = spoken("да", "no") == "да"
+        let failed = t.state != "done"
+        let lead = failed
+            ? SpokenTask.failure(note: t.notes?.last ?? "", steps: steps, russian: russian)
+            : SpokenTask.success(steps: steps, summary: t.notes?.last ?? "", russian: russian)
+        // A plain spoken answer already said the result. Still add the screen after an action.
+        let action = ScreenDescribe.isActionRequest(t.title) || failed
+        guard action else { return }
+        Task { @MainActor [weak self] in
+            await self?.speakTaskOutcome(lead: lead, problem: failed)
+        }
     }
 
     func commandDone(_ c: WireCommand, _ out: ExecOutcome) {

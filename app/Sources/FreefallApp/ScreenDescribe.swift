@@ -33,6 +33,7 @@ enum ScreenDescribe {
             "click", "press", "tap", "type ", "open ", "scroll",
             "нажми", "нажать", "нажмите", "кликн", "кликнуть", "открой", "открыть",
             "введи", "напиши", "прокрут", "перейди", "выбери", "выбрать", "ткни", "тыкни",
+            "загугл", "google", "search for",
         ]
         return acts.contains { t.contains($0) }
     }
@@ -84,6 +85,25 @@ enum ScreenDescribe {
         }
         if ["последн", " last"].contains(where: { t.contains($0) }) { return -1 }
         return nil
+    }
+
+    /// A short spoken picture of the screen after an action. OCR only, so it starts quickly.
+    static func briefScreen(lines: [ScreenText], russian: Bool) -> String {
+        var seen = Set<String>()
+        var kept: [String] = []
+        for line in lines {
+            let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard text.count >= 3, !isScreenChrome(text), !isFeedMeta(text) else { continue }
+            let id = text.lowercased()
+            guard seen.insert(id).inserted else { continue }
+            kept.append(text)
+            if kept.count == 8 { break }
+        }
+        guard !kept.isEmpty else {
+            return russian ? "Текст на экране сейчас не прочитался." : "I could not read the screen just now."
+        }
+        let body = kept.joined(separator: ", ")
+        return russian ? "Сейчас на экране: \(body)." : "On the screen now: \(body)."
     }
 
     static func wantsNames(_ text: String) -> Bool {

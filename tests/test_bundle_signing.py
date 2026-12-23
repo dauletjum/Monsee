@@ -100,7 +100,7 @@ def test_make_app_is_stable_and_make_app_adhoc_undoes_it():
     assert "FREEFALL_SIGNING=stable scripts/install.sh" in make_dry("app-stable")  # the old name still works
     assert "FREEFALL_SIGNING=adhoc scripts/install.sh" in make_dry("app-adhoc")
     forget = make_dry("forget-signing")
-    assert "security delete-keychain" in forget and "freefall-signing.keychain-db" in forget
+    assert "security delete-keychain" in forget and "monsee-signing.keychain-db" in forget
     assert "signing-keychain.pass" in forget
 
 

@@ -158,6 +158,38 @@ enum ScreenLayout {
         return Target(text: line.text, x: line.rect[0] + line.rect[2] / 2, y: line.rect[1] + line.rect[3] / 2)
     }
 
+    /// A click on the visible label the request names, such as a link. Nil when no label matches.
+    static func namedTarget(lines: [ScreenText], request: String, width: Int, height: Int) -> Target? {
+        guard ScreenDescribe.isActionRequest(request) else { return nil }
+        let stop: Set<String> = [
+            "открой", "открыть", "нажми", "нажать", "ссылку", "ссылка", "кнопку", "пожалуйста",
+            "слушай", "браузере", "браузер", "снизу", "сверху", "слева", "справа", "главное",
+            "open", "click", "press", "link", "button", "please", "the", "this", "that",
+        ]
+        let words = request.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+            .filter { $0.count >= 4 && !stop.contains($0) }
+        guard !words.isEmpty else { return nil }
+        let hits = lines.filter { line in
+            guard line.rect.count >= 4 else { return false }
+            let text = line.text.lowercased()
+            return words.contains { text.contains($0) }
+        }
+        guard !hits.isEmpty else { return nil }
+        let asked = request.lowercased()
+        let pool: [ScreenText]
+        if asked.contains("снизу") || asked.contains("нижн") || asked.contains("bottom") {
+            let low = hits.filter { $0.rect[1] > height / 2 }
+            pool = low.isEmpty ? hits : low
+        } else if asked.contains("сверху") || asked.contains("верхн") || asked.contains("top") {
+            let high = hits.filter { $0.rect[1] < height / 2 }
+            pool = high.isEmpty ? hits : high
+        } else {
+            pool = hits
+        }
+        guard let line = pool.min(by: { $0.text.count < $1.text.count }) else { return nil }
+        return Target(text: line.text, x: line.rect[0] + line.rect[2] / 2, y: line.rect[1] + line.rect[3] / 2)
+    }
+
     /// Map a point from the OCR picture onto the frame the click command uses.
     static func scale(_ target: Target, fromWidth: Int, fromHeight: Int, toWidth: Int, toHeight: Int) -> Target {
         guard fromWidth > 0, fromHeight > 0, toWidth > 0, toHeight > 0 else { return target }
