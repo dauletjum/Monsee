@@ -165,6 +165,11 @@ struct MonseeHomeView: View {
             let label = state.menuBarActivity.displayLabel
             if label == .paused { return state.spoken("Остановлено. Можно снова говорить или описать экран.", "Stopped. Talk or describe to continue.") }
             if label == .idle { return state.spoken("Готов", "Ready") }
+            if label == .thinking { return state.spoken("Смотрю", "Looking") }
+            if label == .working { return state.spoken("Делаю", "Acting") }
+            if label == .waiting { return state.spoken("Жду подтверждения", "Waiting for you") }
+            if label == .error { return state.spoken("Ошибка", "Error") }
+            if label == .done { return state.spoken("Готово", "Done") }
             return label.word
         }
     }

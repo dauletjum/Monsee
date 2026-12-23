@@ -10,8 +10,19 @@ struct SettingsView: View {
              devices = "Devices", about = "About"
         var id: String { rawValue }
         var title: String {
-            if MonseeApp.active && self == .models { return "Local model" }
-            return rawValue
+            guard MonseeApp.active else { return rawValue }
+            switch self {
+            case .general: return "Основные"
+            case .accessibility: return "Доступность"
+            case .voice: return "Голос"
+            case .models: return "Модель"
+            case .safety: return "Безопасность"
+            case .shortcuts: return "Клавиши"
+            case .privacy: return "Конфиденциальность"
+            case .performance: return "Скорость"
+            case .devices: return "Устройства"
+            case .about: return "О программе"
+            }
         }
         static var visible: [Pane] {
             if MonseeApp.active {
@@ -271,7 +282,9 @@ struct SettingsView: View {
         Form {
             Section(header: FormHeader("Local processing")) {
                 LabeledContent("Model") { Text(MonseeApp.model).font(T.mono) }
-                Text("Describe screen looks at the current window and speaks the full description.")
+                Text(state.localOnly
+                     ? "Описание смотрит весь текущий экран и коротко говорит, что на нём."
+                     : "Describe screen looks at the current window and speaks the full description.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
         }
@@ -649,7 +662,9 @@ struct SettingsView: View {
                     BrandMark(size: 36)
                     VStack(alignment: .leading) {
                         Text(MonseeApp.name).font(T.title)
-                        Text(state.localOnly ? "Version \(Freefall.version)" : "Version \(Freefall.version). Open source, model-agnostic.")
+                        Text(state.localOnly
+                             ? "Версия \(Freefall.version). Экран и голос остаются на этом Mac."
+                             : "Version \(Freefall.version). Open source, model-agnostic.")
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
                 }

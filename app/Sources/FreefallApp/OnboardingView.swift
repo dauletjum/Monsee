@@ -127,9 +127,9 @@ struct OnboardingView: View {
 
     var primaryTitle: String {
         switch flow.step {
-        case .share: return "I understand"
-        case .practice: return "Done"
-        default: return "Continue"
+        case .share: return state.localOnly ? "Понятно" : "I understand"
+        case .practice: return state.localOnly ? "Готово" : "Done"
+        default: return state.localOnly ? "Дальше" : "Continue"
         }
     }
 
@@ -257,7 +257,7 @@ struct OnboardingView: View {
         HStack(spacing: 14) {
             if flow.canGoBack {
                 Button { move { $0.back() } } label: {
-                    Label("Back", systemImage: "chevron.left").labelStyle(.titleAndIcon)
+                    Label(state.localOnly ? "Назад" : "Back", systemImage: "chevron.left").labelStyle(.titleAndIcon)
                 }
                 .buttonStyle(OBTextButton())
                 .keyboardShortcut(.cancelAction)
@@ -268,7 +268,7 @@ struct OnboardingView: View {
                 Text(note).font(.system(.callout, weight: .medium)).foregroundStyle(OB.ink2)
             }
             if flow.canSkip {
-                Button("Skip") { move { $0.skip(facts) } }
+                Button(state.localOnly ? "Пропустить" : "Skip") { move { $0.skip(facts) } }
                     .buttonStyle(OBTextButton())
                     .obControl("Skip", hint: skipHint)
             }
@@ -301,18 +301,22 @@ struct OnboardingView: View {
         switch flow.step {
         case .agent:
             return state.localOnly
-                ? Copy(title: "Check your local model", subtitle: "Monsee uses Qwen3-VL 4B Instruct through Ollama on this Mac.")
+                ? Copy(title: "Проверьте локальную модель", subtitle: "Monsee использует Qwen3-VL 4B Instruct через Ollama на этом Mac.")
                 : Copy(title: "Pick your agent", subtitle: "It plans every step. Use an account already on this Mac, or set one up.")
         case .share:
             return state.localOnly
-                ? Copy(title: "What Monsee processes", subtitle: "Screen and voice data stay on this Mac.")
+                ? Copy(title: "Что обрабатывает Monsee", subtitle: "Экран и голос остаются на этом Mac.")
                 : Copy(title: "What is sent, and to whom", subtitle: "Nothing leaves your Mac until you agree.")
         case .permissions:
             return grantedCount == 3
-                ? Copy(title: "All allowed", subtitle: "\(MonseeApp.name) can see, hear and act. Nothing more to do here.")
-                : Copy(title: "Let \(MonseeApp.name) see, hear and act", subtitle: "Allowed ones fold away. Each button opens the right page in System Settings.")
-        case .voice: return Copy(title: "Talk to it", subtitle: "Pick a speech model to keep your voice on this Mac. Answers appear written on screen.")
-        case .practice: return Copy(title: "Try it safely", subtitle: "Optional. A practice app, right here; nothing on your Mac is touched.")
+                ? Copy(title: state.localOnly ? "Все разрешения есть" : "All allowed", subtitle: state.localOnly ? "Monsee может видеть экран, слышать вас и действовать." : "\(MonseeApp.name) can see, hear and act. Nothing more to do here.")
+                : Copy(title: state.localOnly ? "Разрешите Monsee видеть, слышать и действовать" : "Let \(MonseeApp.name) see, hear and act", subtitle: state.localOnly ? "Каждая кнопка открывает нужную страницу системных настроек." : "Allowed ones fold away. Each button opens the right page in System Settings.")
+        case .voice: return state.localOnly
+            ? Copy(title: "Говорите с ним", subtitle: "Речь распознаётся и озвучивается на этом Mac.")
+            : Copy(title: "Talk to it", subtitle: "Pick a speech model to keep your voice on this Mac. Answers appear written on screen.")
+        case .practice: return state.localOnly
+            ? Copy(title: "Первое описание", subtitle: "Нажмите кнопку, и Monsee коротко скажет, что сейчас на экране.")
+            : Copy(title: "Try it safely", subtitle: "Optional. A practice app, right here; nothing on your Mac is touched.")
         }
     }
 
@@ -488,6 +492,14 @@ struct OnboardingView: View {
     // MARK: - Practice (optional)
 
     @ViewBuilder var practiceStep: some View {
+        if state.localOnly {
+            Button("Опиши экран") {
+                finish()
+                state.startScreenDescribe(state.spoken("Опиши экран", "Describe this screen"))
+            }
+            .buttonStyle(OBPrimaryButton())
+            .obControl("Опиши экран", hint: "Monsee снимет текущий экран и коротко скажет, что на нём.")
+        } else {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 Button { runGuide() } label: {
@@ -538,6 +550,7 @@ struct OnboardingView: View {
             .padding(12)
             .background(RoundedRectangle(cornerRadius: 14).fill(OB.card))
             openLine
+        }
         }
     }
 
