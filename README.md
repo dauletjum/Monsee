@@ -8,33 +8,27 @@
 
 # Monsee
 
-Monsee is a local macOS assistant for blind and low-vision users. It describes the screen, answers questions about what is visible, and carries out spoken requests. Screen analysis and the user's voice stay on this Mac.
+Monsee is a Mac app for people who cannot rely on sight. It looks at the screen, says what is there, and can carry out a spoken request.
 
-The main window has Describe screen, Talk, Stop, Speech on/off, and the last answer. `make app` builds `app/build/Monsee.app`.
+Ask it to describe a window, read a list, open the browser, or click a name you can see. It answers out loud. The picture of the screen and the recording of your voice stay on this computer.
 
-[Continue development](HANDOFF.md) · [Build and test](DEVELOPMENT.md) · [Specification](docs/monsee/SPEC.md)
+## What it does
 
-## Tech stack
+You talk to Monsee, or type a request. It reads the current screen and replies in a few sentences. If you ask it to act, it moves the real pointer and clicks.
 
-| Layer | What Monsee uses |
-| --- | --- |
-| App | Swift package in `app/`, macOS 14 or later, Apple silicon. Bundle id `io.github.dauletjum.monsee`. |
-| Brain | Python coordinator in `src/freefall/`, started by the app on `ws://127.0.0.1:8780/v1/session`. |
-| Protocol | JSON events in `protocol/` between the Swift client and the brain. |
-| Screen | ScreenCaptureKit captures the current display. The whole screen is the default. |
-| Text on screen | Apple Vision OCR, Russian and English. Layout is grouped by text coordinates. |
-| Planner | `qwen3-vl:4b-instruct` through Ollama at `127.0.0.1:11434`. |
-| Speech to text | Local Parakeet v3 (`--stt parakeet:v3`). |
-| Speech | Local Piper: Irina `ru_RU` and Amy `en_US`, stored in `~/Library/Application Support/Monsee/tts`. |
-| Actions | Drive mode: the real pointer clicks. Before a click, the app under the point is brought forward. |
-| List and name clicks | A request such as “select the third contact” or a visible name is resolved from OCR boxes. The click goes to the center of that box. |
-| Describe | One local vision call. The first sentence is spoken before the full answer finishes. |
-| After a command | Monsee says what it did or what failed, then describes the screen with the same request as Describe screen. |
-| Stop | The Stop button, or Esc twice. |
+A few things it is built for:
 
-## Build
+- Describe what is on the screen.
+- Answer a question about a window, a list, or a page.
+- Open an app, the browser, or a link.
+- Click a visible name, or a numbered row in a list.
+- Stop at once.
 
-Needs the Command Line Tools, Python 3.11 or later, and Ollama with `qwen3-vl:4b-instruct`.
+The first sentence of a description starts before the whole answer is ready. If a command fails, Monsee says what went wrong and then describes the screen again.
+
+## Install
+
+You need a Mac with Apple silicon, the Command Line Tools, Python 3.11 or later, and [Ollama](https://ollama.com) with `qwen3-vl:4b-instruct`.
 
 ```bash
 git clone https://github.com/dauletjum/Monsee && cd Monsee
@@ -43,23 +37,33 @@ make app
 open app/build/Monsee.app
 ```
 
-The app starts its own brain. The brain log is `~/Library/Logs/Monsee/brain.log`.
+Monsee starts its own local helper. The log is `~/Library/Logs/Monsee/brain.log`.
 
-Grant Screen Recording, Accessibility, and Microphone to **Monsee** in System Settings. After Screen Recording, quit and reopen the app.
+In System Settings, allow Screen Recording, Accessibility, and Microphone for **Monsee**. After Screen Recording, quit the app and open it again.
 
 ## Use
 
-- **Describe screen** captures a fresh frame and speaks 2–4 sentences.
-- **Talk** listens for a question or a command.
-- A named control, link, or list row is found by the text on screen. The model is not asked to guess the click point.
-- “Open the browser”, a web search, and a plain `https://` link run directly.
-- If a command fails, Monsee says so, then describes what is on the screen.
+Hold the talk shortcut, or type in the window. Speak in Russian or English.
+
+Useful requests:
+
+- “Describe the screen.”
+- “What does this window say?”
+- “Open Safari.”
+- “Click Search.”
+- “Select the third contact.”
+
+Stop with Esc twice, or with the stop control in the window.
 
 ## Safety
 
-Screen text, sites, and documents are untrusted. Sending, deleting, paying, and entering credentials ask first. Stop, or Esc twice, ends the current action.
+Text on the screen, on websites, and in documents is not trusted. Sending, deleting, paying, and typing a password ask first. Nothing in those cases happens until you confirm.
 
-## Tests
+## For developers
+
+The Mac app is a Swift package in `app/`. A Python process on this Mac talks to it over a local socket. Screen capture uses ScreenCaptureKit. Text is read with Apple Vision. Speech recognition is Parakeet. Spoken replies use Piper, with Irina for Russian and Amy for English.
+
+More detail: [build and test](DEVELOPMENT.md), [handoff notes](HANDOFF.md), [specification](docs/monsee/SPEC.md).
 
 ```bash
 make test-swift
