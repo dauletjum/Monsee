@@ -33,7 +33,7 @@ enum ScreenDescribe {
             "click", "press", "tap", "type ", "open ", "scroll", "select", "choose", "navigate",
             "нажми", "нажать", "нажмите", "кликн", "кликнуть", "открой", "открыть",
             "введи", "напиши", "прокрут", "перейди", "выбери", "выбрать", "ткни", "тыкни",
-            "загугл", "google", "search for",
+            "загугл", "google", "search for", "найди", "найти", "find ",
         ]
         return acts.contains { t.contains($0) }
     }

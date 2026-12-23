@@ -1350,6 +1350,10 @@ final class AppState: ObservableObject {
             await sendWhenScreenReady(request, replay: false)
             return
         }
+        if let app = SpokenTask.appToOpen(request) {
+            _ = await runInstant("open \"\(app)\"")
+            try? await Task.sleep(for: .milliseconds(1200))
+        }
         guard let jpeg = await sharpFrame() else {
             describing = false
             showProblem(spoken("Экран сейчас недоступен.", "The screen is not available yet."))
@@ -1361,6 +1365,13 @@ final class AppState: ObservableObject {
         }.value
         guard let found = ScreenLayout.namedTarget(lines: lines, request: request, width: size.width, height: size.height) else {
             describing = false
+            if SpokenTask.appToOpen(request) != nil {
+                await speakTaskOutcome(
+                    lead: spoken("Не нашёл этот контакт на экране.", "I could not find that contact on the screen."),
+                    problem: true
+                )
+                return
+            }
             brainOwnsRequest = request
             await sendWhenScreenReady(request, replay: false)
             return

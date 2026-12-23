@@ -266,6 +266,21 @@ import Testing
         #expect(scaled.y == fifth!.y / 2)
     }
 
+    @Test func aSpokenCosmosNameFindsTheVisibleContact() {
+        let lines = [
+            ScreenText(text: "Найти или начать беседу", rect: [40, 40, 220, 18], confidence: 0.9),
+            ScreenText(text: "Someone of the Cosmos", rect: [80, 420, 180, 16], confidence: 0.9),
+        ]
+        let target = ScreenLayout.namedTarget(
+            lines: lines,
+            request: "Слушай, открой дискорд и найди там саму зе космос. Контакт, открой с ним чат.",
+            width: 1200,
+            height: 800
+        )
+        #expect(target?.text == "Someone of the Cosmos")
+        #expect(SpokenTask.appToOpen("открой дискорд и найди контакт") == "Discord")
+    }
+
     @Test func aNamedMemberBeatsTheAppName() {
         let lines = [
             ScreenText(text: "Discord", rect: [20, 8, 60, 16], confidence: 0.9),

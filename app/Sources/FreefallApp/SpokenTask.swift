@@ -9,6 +9,13 @@ enum SpokenTask {
         case search(String)
     }
 
+    /// An app the request asks to open before looking for a contact.
+    static func appToOpen(_ text: String) -> String? {
+        let t = text.lowercased()
+        if t.contains("дискорд") || t.contains("discord") { return "Discord" }
+        return nil
+    }
+
     static func browser(_ text: String) -> Browser? {
         let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let t = raw.lowercased()
