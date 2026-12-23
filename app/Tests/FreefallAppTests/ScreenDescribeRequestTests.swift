@@ -266,6 +266,20 @@ import Testing
         #expect(scaled.y == fifth!.y / 2)
     }
 
+    @Test func aNamedMemberBeatsTheAppName() {
+        let lines = [
+            ScreenText(text: "Discord", rect: [20, 8, 60, 16], confidence: 0.9),
+            ScreenText(text: "Someone of the Cosmos", rect: [80, 420, 180, 16], confidence: 0.9),
+        ]
+        let target = ScreenLayout.namedTarget(
+            lines: lines,
+            request: "Navigate to Discord and select a member with the name Someone of the Cosmos",
+            width: 1200,
+            height: 800
+        )
+        #expect(target?.text == "Someone of the Cosmos")
+    }
+
     @Test func aNamedLinkIsTheClickTarget() {
         let lines = [
             ScreenText(text: "Canva", rect: [40, 40, 50, 16], confidence: 0.9),

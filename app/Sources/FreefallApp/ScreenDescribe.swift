@@ -30,7 +30,7 @@ enum ScreenDescribe {
     static func isActionRequest(_ text: String) -> Bool {
         let t = text.lowercased()
         let acts = [
-            "click", "press", "tap", "type ", "open ", "scroll",
+            "click", "press", "tap", "type ", "open ", "scroll", "select", "choose", "navigate",
             "нажми", "нажать", "нажмите", "кликн", "кликнуть", "открой", "открыть",
             "введи", "напиши", "прокрут", "перейди", "выбери", "выбрать", "ткни", "тыкни",
             "загугл", "google", "search for",
@@ -379,8 +379,8 @@ enum ScreenDescribe {
 
     /// Stream a full description from the local Ollama model. `onSentence`
     /// is called on the main actor as each sentence finishes.
-    static func stream(jpeg: Data, request: String, onSentence: @escaping @MainActor (String) -> Void) async throws -> String {
-        let lines = readLines(jpeg)
+    static func stream(jpeg: Data, request: String, onSentence: @escaping @MainActor (String) async -> Void) async throws -> String {
+        let lines = await Task.detached(priority: .userInitiated) { readLines(jpeg) }.value
         let size = imageSize(jpeg)
         if wantsExactRead(request), let spoken = answerFromScreen(lines: lines, request: request, imageWidth: size.width, imageHeight: size.height, russian: wantsRussian(request)) {
             await onSentence(spoken)

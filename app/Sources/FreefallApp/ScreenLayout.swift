@@ -165,6 +165,8 @@ enum ScreenLayout {
             "открой", "открыть", "нажми", "нажать", "ссылку", "ссылка", "кнопку", "пожалуйста",
             "слушай", "браузере", "браузер", "снизу", "сверху", "слева", "справа", "главное",
             "open", "click", "press", "link", "button", "please", "the", "this", "that",
+            "select", "choose", "navigate", "member", "name", "user", "with", "discord",
+            "пользовател", "участник", "именем",
         ]
         let words = request.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
             .filter { $0.count >= 4 && !stop.contains($0) }
@@ -175,18 +177,22 @@ enum ScreenLayout {
             return words.contains { text.contains($0) }
         }
         guard !hits.isEmpty else { return nil }
+        // Prefer the line that matches the most of the requested name.
+        // "Discord" alone must not beat "Someone of the Cosmos".
+        let bestScore = hits.map { line in words.filter { line.text.lowercased().contains($0) }.count }.max() ?? 0
+        let strongest = hits.filter { line in words.filter { line.text.lowercased().contains($0) }.count == bestScore }
         let asked = request.lowercased()
         let pool: [ScreenText]
         if asked.contains("снизу") || asked.contains("нижн") || asked.contains("bottom") {
-            let low = hits.filter { $0.rect[1] > height / 2 }
-            pool = low.isEmpty ? hits : low
+            let low = strongest.filter { $0.rect[1] > height / 2 }
+            pool = low.isEmpty ? strongest : low
         } else if asked.contains("сверху") || asked.contains("верхн") || asked.contains("top") {
-            let high = hits.filter { $0.rect[1] < height / 2 }
-            pool = high.isEmpty ? hits : high
+            let high = strongest.filter { $0.rect[1] < height / 2 }
+            pool = high.isEmpty ? strongest : high
         } else {
-            pool = hits
+            pool = strongest
         }
-        guard let line = pool.min(by: { $0.text.count < $1.text.count }) else { return nil }
+        guard let line = pool.max(by: { $0.text.count < $1.text.count }) else { return nil }
         return Target(text: line.text, x: line.rect[0] + line.rect[2] / 2, y: line.rect[1] + line.rect[3] / 2)
     }
 

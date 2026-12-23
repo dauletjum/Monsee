@@ -1299,7 +1299,9 @@ final class AppState: ObservableObject {
             return
         }
         let size = ScreenDescribe.imageSize(jpeg)
-        let lines = ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008)
+        let lines = await Task.detached(priority: .userInitiated) {
+            ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008)
+        }.value
         guard let found = ScreenLayout.listTarget(lines: lines, request: request, width: size.width, height: size.height, index: index) else {
             describing = false
             // Hand this wording to the brain once. Taking it over again would
@@ -1354,7 +1356,9 @@ final class AppState: ObservableObject {
             return
         }
         let size = ScreenDescribe.imageSize(jpeg)
-        let lines = ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008)
+        let lines = await Task.detached(priority: .userInitiated) {
+            ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008)
+        }.value
         guard let found = ScreenLayout.namedTarget(lines: lines, request: request, width: size.width, height: size.height) else {
             describing = false
             brainOwnsRequest = request
@@ -1425,7 +1429,7 @@ final class AppState: ObservableObject {
         do {
             let jpeg = try await ScreenCapturer.currentDisplayJPEG(maxEdge: 1920)
             let full = try await ScreenDescribe.stream(jpeg: jpeg, request: request) { [weak self] sentence in
-                self?.showSpokenAnswer(sentence)
+                await MainActor.run { self?.showSpokenAnswer(sentence) }
             }
             guard !Task.isCancelled else { return }
             let clean = full.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1454,7 +1458,7 @@ final class AppState: ObservableObject {
         guard !Task.isCancelled else { return }
         do {
             let full = try await ScreenDescribe.stream(jpeg: jpeg, request: request) { [weak self] sentence in
-                self?.showSpokenAnswer(sentence)
+                await MainActor.run { self?.showSpokenAnswer(sentence) }
             }
             guard !Task.isCancelled else { return }
             // The card keeps the cleaned answer. If the stream already queued a
