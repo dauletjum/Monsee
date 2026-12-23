@@ -3,9 +3,29 @@
 Monsee is a macOS accessibility assistant in development for Create:On.
 The project adapts [Freefall](https://github.com/walidboulanouar/freefall) for
 local screen descriptions and voice control. `make app` builds
-`app/build/Monsee.app`. Its planner uses Qwen3-VL 4B Instruct through Ollama on this Mac.
+`app/build/Monsee.app`. Screen analysis and the user's voice stay on this Mac.
 
 [Continue development](HANDOFF.md) · [Build and test](DEVELOPMENT.md) · [Specification](docs/monsee/SPEC.md)
+
+## Tech stack
+
+| Layer | What Monsee uses |
+| --- | --- |
+| App | Swift package in `app/`, macOS 14 or later, Apple silicon. Bundle id `io.github.dauletjum.monsee`. |
+| Brain | Python coordinator in `src/freefall/`, started by the app on loopback. |
+| Protocol | JSON events in `protocol/` between the Swift client and the brain. |
+| Screen | ScreenCaptureKit captures the current display. Whole screen by default. |
+| Text on screen | Apple Vision OCR, Russian and English. Layout is grouped by text coordinates. |
+| Planner | `qwen3-vl:4b-instruct` through Ollama at `127.0.0.1:11434`. No other model is the app planner. |
+| Speech to text | Local Parakeet v3 (`--stt parakeet:v3`). |
+| Speech | Local Piper: Irina `ru_RU` and Amy `en_US`, stored in `~/Library/Application Support/Monsee/tts`. |
+| Actions | Drive mode: the real pointer clicks. Before a click, the app under the point is brought forward. |
+| List clicks | A request such as “select the third contact” is resolved from OCR boxes, not by asking the model to guess a point. |
+| Describe | One local vision call. The first sentence is spoken before the full answer finishes. |
+| Stop | The Stop button, or Esc twice. |
+| Dev model | Separate from the app. OpenCode may use a downloaded local Ollama model. Do not run `qwen3-coder:30b` together with the vision model. |
+
+The Freefall sections below describe the upstream project. Monsee keeps that code, license, and history, and runs the local stack above.
 
 ## Freefall upstream documentation
 
