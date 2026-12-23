@@ -43,9 +43,9 @@ struct MonseeHomeView: View {
     private var speakToggle: some View {
         Button {
             state.voiceOn.toggle()
-            state.speakNow(state.voiceOn ? "Speech on" : "Speech off")
+            state.speakNow(state.voiceOn ? state.spoken("Речь включена", "Speech on") : state.spoken("Речь выключена", "Speech off"))
         } label: {
-            Text(state.voiceOn ? "Speech on" : "Speech off")
+            Text(state.voiceOn ? state.spoken("Речь включена", "Speech on") : state.spoken("Речь выключена", "Speech off"))
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(state.voiceOn ? .white : P.ink)
                 .frame(maxWidth: .infinity)
@@ -60,9 +60,9 @@ struct MonseeHomeView: View {
 
     private var describeButton: some View {
         Button {
-            state.ask("Describe this screen")
+            state.ask(state.spoken("Опиши экран", "Describe this screen"))
         } label: {
-            Text("Describe screen")
+            Text(state.spoken("Опиши экран", "Describe screen"))
                 .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
@@ -78,7 +78,7 @@ struct MonseeHomeView: View {
             Button {
                 state.listening ? state.stopListening() : state.startListening()
             } label: {
-                Text(state.listening ? "Stop listening" : "Talk")
+                Text(state.listening ? state.spoken("Хватит слушать", "Stop listening") : state.spoken("Говорить", "Talk"))
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(P.ink)
                     .frame(maxWidth: .infinity)
@@ -91,7 +91,7 @@ struct MonseeHomeView: View {
             Button {
                 state.stop()
             } label: {
-                Text("Stop")
+                Text(state.spoken("Стоп", "Stop"))
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
@@ -106,10 +106,10 @@ struct MonseeHomeView: View {
 
     private var answerBlock: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(state.answerIsProblem ? "What happened" : "Last answer")
+            Text(state.answerIsProblem ? state.spoken("Что случилось", "What happened") : state.spoken("Последний ответ", "Last answer"))
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(P.ink2)
-            Text(state.spokenAnswer ?? "No answer yet.")
+            Text(state.spokenAnswer ?? state.spoken("Ответа пока нет.", "No answer yet."))
                 .font(.system(size: 17))
                 .foregroundStyle(P.ink)
                 .fixedSize(horizontal: false, vertical: true)
@@ -119,7 +119,7 @@ struct MonseeHomeView: View {
     }
 
     private var askField: some View {
-        TextField("Ask a question or give a command", text: $state.draft)
+        TextField(state.spoken("Спроси или дай команду", "Ask a question or give a command"), text: $state.draft)
             .textFieldStyle(.plain)
             .font(.system(size: 17))
             .foregroundStyle(P.ink)
@@ -134,12 +134,12 @@ struct MonseeHomeView: View {
 
     private var footer: some View {
         HStack {
-            Button("Settings", action: openSettings)
+            Button(state.spoken("Настройки", "Settings"), action: openSettings)
                 .buttonStyle(.plain)
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(P.ink)
             Spacer()
-            Button("Quit") { NSApp.terminate(nil) }
+            Button(state.spoken("Выйти", "Quit")) { NSApp.terminate(nil) }
                 .buttonStyle(.plain)
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(P.ink)
@@ -147,15 +147,16 @@ struct MonseeHomeView: View {
     }
 
     private var statusLine: String {
-        if state.listening { return "Listening" }
+        if state.listening { return state.spoken("Слушаю", "Listening") }
         switch state.status {
-        case .off: return "Not connected"
-        case .connecting: return "Connecting"
-        case .unreachable: return "Not reachable"
+        case .off: return state.spoken("Нет связи", "Not connected")
+        case .connecting: return state.spoken("Подключаюсь", "Connecting")
+        case .unreachable: return state.spoken("Нет связи", "Not reachable")
         case .connected:
             let label = state.menuBarActivity.displayLabel
-            if label == .paused { return "Stopped. Talk or describe to continue." }
-            return label == .idle ? "Ready" : label.word
+            if label == .paused { return state.spoken("Остановлено. Можно снова говорить или описать экран.", "Stopped. Talk or describe to continue.") }
+            if label == .idle { return state.spoken("Готов", "Ready") }
+            return label.word
         }
     }
 }

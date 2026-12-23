@@ -9,10 +9,35 @@ import UniformTypeIdentifiers
 enum ScreenDescribe {
     static let maxEdge = 896
     static let maxTokens = 180
+    static let listTokens = 420
 
-    static func isRequest(_ text: String) -> Bool {
+    /// A question about what is on screen. Clicks, typing and opening stay with the agent.
+    static func isRequest(_ text: String) -> Bool { isReadRequest(text) }
+
+    static func isReadRequest(_ text: String) -> Bool {
         let t = text.lowercased()
-        return ["screen", "describe", "what is on", "what's on", "экран", "опиши", "что сейчас", "прочитай"].contains { t.contains($0) }
+        if isActionRequest(t) { return false }
+        let asks = [
+            "screen", "describe", "what is on", "what's on", "what videos", "which videos",
+            "list the", "name the", "read the",
+            "экран", "опиши", "что сейчас", "что происходит", "прочитай", "назови",
+            "какие видео", "какой список", "рекоменд", "лент", "перечисл",
+        ]
+        return asks.contains { t.contains($0) }
+    }
+
+    static func isActionRequest(_ text: String) -> Bool {
+        let t = text.lowercased()
+        let acts = [
+            "click", "press", "tap", "type ", "open ", "scroll",
+            "нажми", "кликн", "открой", "введи", "напиши", "прокрут", "перейди",
+        ]
+        return acts.contains { t.contains($0) }
+    }
+
+    static func wantsList(_ text: String) -> Bool {
+        let t = text.lowercased()
+        return ["назови", "какие", "перечисл", "список", "лент", "рекоменд", "list", "name the", "which videos", "what videos"].contains { t.contains($0) }
     }
 
     static func wantsRussian(_ text: String) -> Bool {
@@ -20,13 +45,38 @@ enum ScreenDescribe {
         return Locale.preferredLanguages.first?.hasPrefix("ru") == true
     }
 
+    static func tokenLimit(for request: String) -> Int {
+        wantsList(request) ? listTokens : maxTokens
+    }
+
     static func prompt(for request: String) -> String {
+        let asked = request.trimmingCharacters(in: .whitespacesAndNewlines)
         if wantsRussian(request) {
+            if wantsList(request) {
+                return """
+                Ответь на вопрос пользователя по этому экрану. Вопрос: \(asked)
+                Сначала коротко скажи по-русски, какую область ты читаешь. \
+                Затем назови все пункты, которые видно в этой области, по одному в строке. \
+                Для каждого пункта скажи название и автора, только если они читаются на экране. \
+                Если автора не видно, не называй его. Не пропускай видимые пункты. \
+                Когда список закончился, остановись и не начинай его снова. \
+                Ничего не выдумывай. Отвечай по-русски.
+                """
+            }
             return """
             Коротко скажи, что сейчас на экране. 2–4 предложения. \
             Первое предложение — главный факт: какое окно впереди и что в нём. \
             Затем только главный текст. Не перечисляй все кнопки, комментарии, часы и значки. \
             Ничего не выдумывай. Отвечай по-русски.
+            """
+        }
+        if wantsList(request) {
+            return """
+            Answer the user's question from this screen. Question: \(asked)
+            Name every item visible in the area they asked about. \
+            For each item, give the title and the author only when both can be read. \
+            If the author is not visible, do not invent one. Do not skip visible items and do not repeat one sentence. \
+            Do not invent anything. Answer in English.
             """
         }
         return """
@@ -64,7 +114,7 @@ enum ScreenDescribe {
             "keep_alive": "30m",
             "options": [
                 "temperature": 0.2,
-                "num_predict": maxTokens,
+                "num_predict": tokenLimit(for: request),
             ],
             "messages": [[
                 "role": "user",
@@ -92,7 +142,7 @@ enum ScreenDescribe {
                   let message = payload["message"] as? [String: Any],
                   let chunk = message["content"] as? String, !chunk.isEmpty else { continue }
             full += chunk
-            if startsOver(full) { break }
+            if startsOver(full) || repeatsLines(full) { break }
             var ready = finishedSentences(in: full, alreadySpoken: spoken)
             // Start speaking before the first sentence is finished.
             if spoken.isEmpty, ready.isEmpty {
@@ -104,7 +154,8 @@ enum ScreenDescribe {
                 await onSentence(ready)
             }
         }
-        let text = uniqueSentences(cleaned(full))
+        let raw = cleaned(full)
+        let text = raw.contains("\n") ? uniqueLines(raw) : uniqueSentences(raw)
         if spoken.isEmpty {
             await onSentence(text)
         } else if text.lowercased().hasPrefix(spoken.lowercased()) {
@@ -113,6 +164,44 @@ enum ScreenDescribe {
         }
         guard !text.isEmpty else { throw URLError(.cannotParseResponse) }
         return text
+    }
+
+    /// Keep the first copy of each line. A model that finishes the list and
+    /// starts it again must not be read out a second time.
+    static func uniqueLines(_ text: String) -> String {
+        let raw = text.replacingOccurrences(of: "\r", with: "\n")
+        let lines = raw.split(separator: "\n", omittingEmptySubsequences: false).map {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard lines.contains(where: { $0.hasPrefix("-") || $0.hasPrefix("•") }) || lines.filter({ !$0.isEmpty }).count > 2 else {
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        var seen = Set<String>()
+        var kept: [String] = []
+        for line in lines where !line.isEmpty {
+            let id = lineKey(line)
+            if seen.contains(id) { break }
+            seen.insert(id)
+            kept.append(line)
+        }
+        return kept.joined(separator: "\n")
+    }
+
+    static func repeatsLines(_ text: String) -> Bool {
+        let lines = text.split(separator: "\n").map { lineKey(String($0)) }.filter { $0.count > 8 }
+        guard lines.count >= 4 else { return false }
+        var seen = Set<String>()
+        for line in lines {
+            if seen.contains(line) { return true }
+            seen.insert(line)
+        }
+        return false
+    }
+
+    static func lineKey(_ line: String) -> String {
+        line.lowercased()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-•* "))
     }
 
     static func uniqueSentences(_ text: String) -> String {
@@ -136,7 +225,7 @@ enum ScreenDescribe {
     /// The model sometimes starts the same description again. Keep the first pass.
     static func startsOver(_ text: String) -> Bool {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard t.count > 220 else { return false }
+        guard t.count > 520 else { return false }
         let head = String(t.prefix(70))
         guard let second = t.range(of: head, range: t.index(t.startIndex, offsetBy: 70)..<t.endIndex) else { return false }
         return t.distance(from: t.startIndex, to: second.lowerBound) > 160

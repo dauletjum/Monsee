@@ -598,6 +598,11 @@ final class AppState: ObservableObject {
             captureMode = .screen
             privateApp = ""
         }
+        // Monsee answers in the language the user is speaking. An empty setting
+        // left the brain without a language, and spoken answers came back in English.
+        if localOnly, voiceLanguage.isEmpty, Locale.preferredLanguages.first?.hasPrefix("ru") == true {
+            voiceLanguage = "ru"
+        }
     }
 
     /// macOS's own shortcut table and enabled keyboards (read-only preferences).
@@ -1186,7 +1191,7 @@ final class AppState: ObservableObject {
             speakNow(problem.full)
             return  // the draft stays, so the request can be sent again once it is fixed
         }
-        if ScreenDescribe.isRequest(t) {
+        if ScreenDescribe.isReadRequest(t) {
             startScreenDescribe(t)
             draft = ""
             return
@@ -1237,7 +1242,7 @@ final class AppState: ObservableObject {
         answerNote = nil
         answerIsProblem = false
         label = .thinking
-        overlay.model.set(state: .thinking, text: "Looking")
+        overlay.model.set(state: .thinking, text: spoken("Смотрю", "Looking"))
         describeTask = Task { @MainActor [weak self] in
             await self?.runScreenDescribe(request)
         }
@@ -1249,7 +1254,7 @@ final class AppState: ObservableObject {
             jpeg = try await ScreenCapturer.currentDisplayJPEG()
         } catch {
             describing = false
-            showProblem("The screen is not available yet.")
+            showProblem(spoken("Экран сейчас недоступен.", "The screen is not available yet."))
             label = .listening
             return
         }
@@ -1259,7 +1264,11 @@ final class AppState: ObservableObject {
                 self?.showSpokenAnswer(sentence)
             }
             guard !Task.isCancelled else { return }
-            if answer?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+            // The card keeps the cleaned answer: a repeated list is not left on screen.
+            answer = full
+            answerNote = nil
+            answerIsProblem = false
+            if full.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 showAnswer(full)
             }
         } catch is CancellationError {
@@ -1270,7 +1279,7 @@ final class AppState: ObservableObject {
             guard !Task.isCancelled else { return }
             describing = false
             session?.resumeInput()
-            showProblem("Could not describe the screen.")
+            showProblem(spoken("Не получилось прочитать экран.", "Could not describe the screen."))
             label = .error
             return
         }
@@ -1426,7 +1435,7 @@ final class AppState: ObservableObject {
         label = .paused
         overlay.model.set(state: .paused, text: "Stopped")
         cancelFirstLook("Stopped before it finished.")
-        speakNow("Stopped")
+        speakNow(spoken("Остановлено", "Stopped"))
     }
 
     /// Leave pause so the next command, Talk or Describe can run.
@@ -1620,11 +1629,11 @@ final class AppState: ObservableObject {
             try mic.start()
             listening = true
             overlay.model.set(state: .listening)
-            speakNow("Listening")
+            speakNow(spoken("Слушаю", "Listening"))
         } catch {
             endAudioCapture()
             overlay.model.showError("Microphone unavailable")
-            speakNow("Microphone unavailable")
+            speakNow(spoken("Микрофон недоступен", "Microphone unavailable"))
         }
     }
 
@@ -1785,7 +1794,25 @@ final class AppState: ObservableObject {
 
     // MARK: - Task bookkeeping
 
+    /// Spoken read requests arrive as brain tasks. Answer them from one screen
+    /// picture, before the agent starts clicking and repeating one line.
+    private var answeredReadTask: String?
+
+    private func takeOverReadRequest(_ t: TaskUpdated) {
+        guard localOnly, t.state == "active", t.startedByUser, ScreenDescribe.isReadRequest(t.title) else { return }
+        guard answeredReadTask != t.task_id else { return }
+        answeredReadTask = t.task_id
+        startScreenDescribe(t.title)
+    }
+
+    func spoken(_ russian: String, _ english: String) -> String {
+        if voiceLanguage == "ru" { return russian }
+        if voiceLanguage == "en" { return english }
+        return Locale.preferredLanguages.first?.hasPrefix("ru") == true ? russian : english
+    }
+
     func taskUpdated(_ t: TaskUpdated) {
+        takeOverReadRequest(t)
         TaskBook.update(t, session: brainSession, mode: effectiveMode.rawValue, in: &tasks)
         // Task ids restart with each brain session; this set is cleared on connect.
         if MemoryPolicy.remembers(t, memoryOn: companion.memoryEnabled, firstRun: forcedMode != nil),
