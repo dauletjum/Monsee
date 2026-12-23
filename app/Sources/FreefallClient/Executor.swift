@@ -201,6 +201,9 @@ public final class Executor {
     static let targetChanged = "target_changed: the shared app left the front while typing; stopped and released held keys"
     /// How long drive mode waits for the target to come forward after a click.
     public var frontmostWait: Double = 0.5
+    /// Real drive clicks first bring the app under the point forward. A click
+    /// into an inactive Electron window only activates it, and the row stays closed.
+    public var activateBeforeClick = false
     /// How long `axType` polls `AXValue` after an AX write returns success, so
     /// asynchronous AX trees (Chromium/Electron `contenteditable`) settle before
     /// falling back to key events (which would otherwise insert a duplicate copy).
@@ -304,6 +307,11 @@ public final class Executor {
                                planned: planned, cursor: cursor)
         case .drive:
             // A release without a point (`release_mouse`) always goes through.
+            if activateBeforeClick, let cursor, planned.contains(where: { $0.kind == .mouseDown }) {
+                if let why = prepareClick(at: cursor) {
+                    return ExecOutcome(ok: false, error: why, via: "none", planned: planned, cursor: cursor)
+                }
+            }
             if targetApp != nil, restrictClicksToTarget, planned.contains(where: { $0.kind == .mouseDown || $0.kind == .scroll || ($0.kind == .mouseUp && $0.x != nil) }) {
                 // HID events land on the frontmost window under the point:
                 // refuse any where that is not the target app's.
@@ -348,7 +356,9 @@ public final class Executor {
             }
             let t = clock.now()
             do {
-                try postAll(planned, to: .system, keysTo: keysTo, beforeKey: keyGuard)
+                try withOwnWindowsClickThrough(at: cursor) {
+                    try postAll(planned, to: .system, keysTo: keysTo, beforeKey: keyGuard)
+                }
             } catch is TargetLeftFront {
                 // Keys stop only on the pid path, so what went out went to the pid.
                 return ExecOutcome(ok: false, error: Self.targetChanged, via: keysTo != nil ? "pid-events" : "hid-events",
@@ -1013,6 +1023,43 @@ public final class Executor {
         preferAX = false
         defer { preferAX = prevPreferAX }
         return execute(.type(text: text), mapping: mapping)  // keys to the focused field
+    }
+
+    /// Bring the app under the click forward and wait until it can take the click.
+    func prepareClick(at point: CGPoint) -> String? {
+        guard let pid = Apps.pidAt(point, excluding: [ownPID]) else { return nil }
+        if frontmostPID() == pid { return nil }
+        DispatchQueue.main.sync {
+            NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateIgnoringOtherApps])
+        }
+        let previous = frontmostWait
+        frontmostWait = max(previous, 1.0)
+        let ready = waitFrontmost(pid)
+        frontmostWait = previous
+        return ready ? nil : "target_not_front: the app under the click did not come forward"
+    }
+
+    /// The Monsee window can sit above the app. Let this click pass through it.
+    func withOwnWindowsClickThrough(at point: CGPoint?, _ body: () throws -> Void) rethrows {
+        guard activateBeforeClick, let point else {
+            try body()
+            return
+        }
+        var changed: [NSWindow] = []
+        DispatchQueue.main.sync {
+            let mainH = CGDisplayBounds(CGMainDisplayID()).height
+            let appKit = NSPoint(x: point.x, y: mainH - point.y)
+            for window in NSApp.windows where window.isVisible && !window.ignoresMouseEvents && window.frame.contains(appKit) {
+                window.ignoresMouseEvents = true
+                changed.append(window)
+            }
+        }
+        defer {
+            DispatchQueue.main.sync {
+                for window in changed { window.ignoresMouseEvents = false }
+            }
+        }
+        try body()
     }
 
     func waitFrontmost(_ pid: pid_t) -> Bool {
