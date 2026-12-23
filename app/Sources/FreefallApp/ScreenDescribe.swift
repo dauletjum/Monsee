@@ -65,22 +65,69 @@ enum ScreenDescribe {
 
     /// A question to name or read the screen is answered from OCR, so the
     /// small vision model does not rewrite the visible text.
-    static func ocrReadingAnswer(lines: [ScreenText], russian: Bool) -> String? {
-        let useful = lines.map(\.text).filter { text in
-            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            return t.count >= 4 && !isFeedMeta(t) && t.lowercased() != "новое"
+    static func ocrReadingAnswer(lines: [ScreenText], request: String, imageWidth: Int, imageHeight: Int, russian: Bool) -> String? {
+        let asked = request.lowercased()
+        let wantsLeft = ["слева", "левой", "left", "контакт", "contact", "друз"].contains { asked.contains($0) }
+        let wantsRight = ["справа", "правой", "right"].contains { asked.contains($0) }
+        let wantsContacts = ["контакт", "contact", "друз", "личн"].contains { asked.contains($0) }
+        let region = lines.filter { line in
+            guard line.rect.count >= 4, imageWidth > 0, imageHeight > 0 else { return true }
+            let midX = line.rect[0] + line.rect[2] / 2
+            let top = line.rect[1]
+            if top < Int(Double(imageHeight) * 0.045) { return false }
+            if wantsLeft { return midX < Int(Double(imageWidth) * 0.34) }
+            if wantsRight { return midX > Int(Double(imageWidth) * 0.66) }
+            return true
         }
-        guard useful.count >= 3 else { return nil }
+        let useful = region.map(\.text).filter { text in
+            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard t.count >= 2, !isFeedMeta(t), !isScreenChrome(t) else { return false }
+            if wantsContacts { return isContactName(t) }
+            return t.count >= 3
+        }
+        guard useful.count >= 2 else { return nil }
         var seen = Set<String>()
         var kept: [String] = []
         for text in useful {
             let id = text.lowercased()
             if seen.insert(id).inserted { kept.append(text) }
-            if kept.count == 14 { break }
+            if kept.count == 24 { break }
         }
-        guard kept.count >= 3 else { return nil }
+        guard kept.count >= 2 else { return nil }
+        if wantsContacts {
+            if russian { return "Слева контакты: " + kept.joined(separator: ", ") + "." }
+            return "Contacts on the left: " + kept.joined(separator: ", ") + "."
+        }
+        if wantsLeft {
+            if russian { return "Слева читается: " + kept.joined(separator: ". ") + "." }
+            return "On the left: " + kept.joined(separator: ". ") + "."
+        }
         if russian { return "На экране читается: " + kept.joined(separator: ". ") + "." }
         return "The screen reads: " + kept.joined(separator: ". ") + "."
+    }
+
+    static func isScreenChrome(_ text: String) -> Bool {
+        let t = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let menu = ["discord", "file", "edit", "view", "window", "help", "файл", "правка", "вид", "окно", "справка"]
+        if menu.contains(t) { return true }
+        if t.contains("stays on this mac") || t.contains("найти или начать") || t.hasPrefix("искать") { return true }
+        if t.contains("декабр") || t.contains("2026") { return true }
+        return false
+    }
+
+    /// A contact row is a short name. Status lines under it are longer or are times.
+    static func isContactName(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: CharacterSet(charactersIn: "•· ").union(.whitespacesAndNewlines))
+        if t.count < 2 || t.count > 32 || t.contains("  ") || t.contains("@") { return false }
+        let lower = t.lowercased()
+        let skip = ["друзья", "nitro", "магазин", "задания", "личные сообщения", "direct messages", "в сети", "не беспокоить", "написать"]
+        if skip.contains(where: { lower == $0 || lower.hasPrefix($0) }) { return false }
+        if lower.contains("назад") || lower.contains("играет") || lower.contains("слушает") { return false }
+        if t.range(of: #"^\d{1,2}:\d{2}"#, options: .regularExpression) != nil { return false }
+        let words = t.split(separator: " ")
+        if words.count >= 3, t == t.lowercased() { return false }
+        if words.count == 2, t == t.lowercased() { return false }
+        return t.contains(where: \.isLetter)
     }
 
     /// If the model rewrote an on-screen line into similar but wrong words,
@@ -304,7 +351,7 @@ enum ScreenDescribe {
             await onSentence(spoken)
             return spoken
         }
-        if wantsExactRead(request), let spoken = ocrReadingAnswer(lines: lines, russian: wantsRussian(request)) {
+        if wantsExactRead(request), let spoken = ocrReadingAnswer(lines: lines, request: request, imageWidth: imageWidth(jpeg), imageHeight: imageSize(jpeg).height, russian: wantsRussian(request)) {
             await onSentence(spoken)
             return spoken
         }

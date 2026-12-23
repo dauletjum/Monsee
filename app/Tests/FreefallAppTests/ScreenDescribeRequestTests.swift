@@ -81,12 +81,38 @@ import Testing
         #expect(ScreenDescribe.wantsExactRead("прочитай комментарии"))
         #expect(!ScreenDescribe.wantsExactRead("назови какие видео в рекомендательной ленте"))
         let lines = [
-            ScreenText(text: "Первый комментарий", rect: [1, 1, 80, 12], confidence: 0.9),
-            ScreenText(text: "Второй комментарий", rect: [1, 20, 80, 12], confidence: 0.9),
-            ScreenText(text: "Третий комментарий", rect: [1, 40, 80, 12], confidence: 0.9),
+            ScreenText(text: "Первый комментарий", rect: [40, 80, 80, 12], confidence: 0.9),
+            ScreenText(text: "Второй комментарий", rect: [40, 110, 80, 12], confidence: 0.9),
+            ScreenText(text: "Третий комментарий", rect: [40, 140, 80, 12], confidence: 0.9),
         ]
-        let answer = ScreenDescribe.ocrReadingAnswer(lines: lines, russian: true) ?? ""
+        let answer = ScreenDescribe.ocrReadingAnswer(lines: lines, request: "прочитай комментарии", imageWidth: 1200, imageHeight: 800, russian: true) ?? ""
         #expect(answer.contains("Первый комментарий"))
         #expect(answer.contains("Третий комментарий"))
+    }
+
+    @Test func namingLeftContactsIgnoresTheMenuBar() {
+        let lines = [
+            ScreenText(text: "Discord", rect: [20, 8, 60, 16], confidence: 0.9),
+            ScreenText(text: "Edit View", rect: [90, 8, 70, 16], confidence: 0.9),
+            ScreenText(text: "Aidar", rect: [140, 220, 50, 16], confidence: 0.9),
+            ScreenText(text: "mima v komnate", rect: [140, 240, 90, 12], confidence: 0.9),
+            ScreenText(text: "Tostan", rect: [140, 280, 50, 16], confidence: 0.9),
+            ScreenText(text: "Gyarados", rect: [140, 320, 70, 16], confidence: 0.9),
+            ScreenText(text: "Сообщение справа", rect: [700, 220, 120, 16], confidence: 0.9),
+        ]
+        let answer = ScreenDescribe.ocrReadingAnswer(
+            lines: lines,
+            request: "назови контакты слева",
+            imageWidth: 1200,
+            imageHeight: 800,
+            russian: true
+        ) ?? ""
+        #expect(answer.contains("Aidar"))
+        #expect(answer.contains("Tostan"))
+        #expect(answer.contains("Gyarados"))
+        #expect(!answer.contains("Discord"))
+        #expect(!answer.contains("Edit View"))
+        #expect(!answer.contains("mima v komnate"))
+        #expect(!answer.contains("Сообщение справа"))
     }
 }
