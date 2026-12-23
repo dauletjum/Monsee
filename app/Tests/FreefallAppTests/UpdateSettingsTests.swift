@@ -187,7 +187,7 @@ private let restingStates: [(ConnectionStatus, BuddyState)] = [
 }
 
 @MainActor
-@Test func installGateWaitsForAHeldKey() throws {
+@Test func installGateWaitsForAHeldKey() async throws {
     let suite = "ai.freefall.app.update-gate-held-tests"
     let (state, u) = try #require(restingUpdate(suite))
     defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
@@ -202,7 +202,12 @@ private let restingStates: [(ConnectionStatus, BuddyState)] = [
         #expect(u.taskRunning)
         #expect(UpdateCheck.installGate(taskRunning: u.taskRunning) == .waitForTask(UpdateCheck.stopTaskFirst))
     }
-    state.stop()  // Stop releases it, and Restart goes through
+    state.stop()  // Stop stays responsive; Restart waits for the actual release.
+    #expect(u.taskRunning)
+    let deadline = ProcessInfo.processInfo.systemUptime + 1
+    while u.taskRunning && ProcessInfo.processInfo.systemUptime < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
     #expect(s.executor.held.isEmpty)
     #expect(!u.taskRunning)
 }

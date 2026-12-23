@@ -1394,6 +1394,7 @@ final class AppState: ObservableObject {
             await runBrowser(browser)
             return
         }
+        var expectedApp: pid_t?
         if let app = SpokenTask.appToOpen(request) {
             let opened = await runInstant("open \"\(app)\"")
             if SpokenTask.namedClick(request) == nil || !opened {
@@ -1403,6 +1404,19 @@ final class AppState: ObservableObject {
                         : spoken("Не получилось открыть \(app).", "Could not open \(app)."),
                     problem: !opened
                 )
+                return
+            }
+            let activated = await waitUntil(timeout: 2) {
+                guard let front = NSWorkspace.shared.frontmostApplication,
+                      [front.localizedName, front.bundleIdentifier].compactMap({ $0 }).contains(where: {
+                          $0.compare(app, options: .caseInsensitive) == .orderedSame
+                      }) else { return false }
+                expectedApp = front.processIdentifier
+                return true
+            }
+            guard activated, !Task.isCancelled else {
+                await speakTaskOutcome(lead: spoken("Открыл \(app), но не нашёл его активное окно. Клик не отправлен.",
+                                                    "I opened \(app), but its window did not become active. I did not click."), problem: true)
                 return
             }
             freshFrameAfter = Date()
@@ -1422,6 +1436,7 @@ final class AppState: ObservableObject {
         }.value
         guard !Task.isCancelled else { return }
         guard let found = resolution, session?.screenMapping == mapping,
+              expectedApp == nil || pid == expectedApp,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == foreground?.processIdentifier else {
             await speakTaskOutcome(
                 lead: spoken("Не нашёл единственную надпись с таким названием.", "I could not find a unique label with that name."),

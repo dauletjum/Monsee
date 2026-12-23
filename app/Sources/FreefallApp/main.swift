@@ -323,6 +323,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             : (held ? SystemShortcuts.note(talk) : nil)
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let session = state.session, session.inputUnfinished else { return .terminateNow }
+        session.userStop()
+        Task { @MainActor in
+            let deadline = ProcessInfo.processInfo.systemUptime + 1
+            while session.inputUnfinished && ProcessInfo.processInfo.systemUptime < deadline {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ n: Notification) {
         state.session?.close()
         state.cancelChatGPTSignIn?()  // a `codex login` still waiting stops with the app

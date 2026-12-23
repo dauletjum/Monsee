@@ -204,6 +204,14 @@ public final class Executor {
     /// Real drive clicks first bring the app under the point forward. A click
     /// into an inactive Electron window only activates it, and the row stays closed.
     public var activateBeforeClick = false
+    // Installed by ClientSession for the lifetime of a command on its serial
+    // executor. A Stop can invalidate this while a target is being queried.
+    private let commandLock = NSLock()
+    private var currentCommandCheck: () -> Bool = { true }
+    var commandCurrent: () -> Bool {
+        get { commandLock.withLock { currentCommandCheck } }
+        set { commandLock.withLock { currentCommandCheck = newValue } }
+    }
     /// How long `axType` polls `AXValue` after an AX write returns success, so
     /// asynchronous AX trees (Chromium/Electron `contenteditable`) settle before
     /// falling back to key events (which would otherwise insert a duplicate copy).
@@ -256,6 +264,7 @@ public final class Executor {
     var injected = InjectedInput.shared
 
     public func execute(_ cmd: Command, mapping: Mapping?) -> ExecOutcome {
+        guard commandCurrent() else { return ExecOutcome(ok: false, error: "cancelled", via: "none") }
         injected.begin()
         defer { injected.end() }
         let selection = selectedAll
@@ -385,6 +394,7 @@ public final class Executor {
     func postAll(_ evs: [OSEvent], to target: PostTarget, keysTo: PostTarget? = nil, beforeKey: (() -> Bool)? = nil) throws {
         do {
             for e in evs {
+                guard commandCurrent() else { throw RefusedKeys(message: "cancelled") }
                 if let beforeKey, e.kind == .keyDown || e.kind == .unicode, !beforeKey() { throw TargetLeftFront() }
                 // Lock, log out and Force Quit chords reach loginwindow even when
                 // posted to one process: never, in any acting mode, however the
@@ -494,7 +504,7 @@ public final class Executor {
             guard let n = node else { break }
             if n.isText {
                 let t = clock.now()
-                guard n.set(kAXFocusedAttribute, kCFBooleanTrue) else { return nil }
+                guard commandCurrent(), n.set(kAXFocusedAttribute, kCFBooleanTrue) else { return nil }
                 lastFocused = n
                 var obs = n.summary
                 obs["focused"] = String(AXNode.application(pid: n.pid).focused.map { CFEqual($0.element, n.element) } ?? false)
@@ -502,7 +512,7 @@ public final class Executor {
             }
             if AXNode.pressRoles.contains(n.role), n.actions.contains(kAXPressAction) {
                 let t = clock.now()
-                guard n.perform(kAXPressAction) else { return nil }
+                guard commandCurrent(), n.perform(kAXPressAction) else { return nil }
                 return ExecOutcome(ok: true, via: "ax-press", postedAt: t, observed: n.summary, planned: planned, cursor: cursor)
             }
             node = n.parent
@@ -590,7 +600,7 @@ public final class Executor {
         let t = clock.now()
         let expected = Self.normalizeAXText(text)
         guard let attribute = [kAXSelectedTextAttribute, kAXValueAttribute].first(where: field.isSettable),
-              field.set(attribute, text), waitForAXValue(field, matching: { Self.normalizeAXText($0) == expected }) != nil else {
+              commandCurrent(), field.set(attribute, text), waitForAXValue(field, matching: { Self.normalizeAXText($0) == expected }) != nil else {
             // An ambiguous write must never be retried as an append.
             return ExecOutcome(ok: false, error: "replacement_unverified", via: "none")
         }
@@ -656,7 +666,7 @@ public final class Executor {
         let before = field.isSecure ? "" : (field.readValue() ?? "")
         let t = clock.now()
         // 1) Replace the selection (inserts at the caret, like typing).
-        if field.isSettable(kAXSelectedTextAttribute), field.set(kAXSelectedTextAttribute, text) {
+        if field.isSettable(kAXSelectedTextAttribute), commandCurrent(), field.set(kAXSelectedTextAttribute, text) {
             if field.isSecure {
                 return ExecOutcome(ok: true, via: "ax-insert", postedAt: t, observed: field.summary(), planned: planned)
             }
@@ -670,7 +680,7 @@ public final class Executor {
         // fields report `"\n"` as their empty-block sentinel; drop it so we do
         // not prepend a stray leading newline/space before the dictated text.
         let nextValue = (before == "\n" || before == "\r\n") && !text.hasPrefix("\n") ? text : before + text
-        if field.isSettable(kAXValueAttribute), field.set(kAXValueAttribute, nextValue) {
+        if field.isSettable(kAXValueAttribute), commandCurrent(), field.set(kAXValueAttribute, nextValue) {
             if field.isSecure {
                 return ExecOutcome(ok: true, via: "ax-value", postedAt: clock.now(), observed: field.summary(), planned: planned)
             }
@@ -694,7 +704,7 @@ public final class Executor {
         }
         guard f.actions.contains(action) else { return nil }
         let t = clock.now()
-        guard f.perform(action) else { return nil }
+        guard commandCurrent(), f.perform(action) else { return nil }
         return ExecOutcome(ok: true, via: "ax-confirm", postedAt: t, observed: f.summary, planned: planned)
     }
 
@@ -811,6 +821,7 @@ public final class Executor {
             return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: ["open": kind])
         }
         let t = clock.now()
+        guard commandCurrent() else { return fail("cancelled") }
         if let err = performOpen(target, mode == .drive) { return fail(err) }
         // Background opens without bringing the app forward, so nothing says
         // where the next keys go: a `press cmd+l` straight after `open
@@ -910,6 +921,7 @@ public final class Executor {
     /// the normal way before it is sent again.
     public func executeElement(_ cmd: Command, node: AXNode, expected: ElementSnapshot, mapping: Mapping?,
                                axOnly: Bool = false) -> ExecOutcome {
+        guard commandCurrent() else { return ExecOutcome(ok: false, error: "cancelled", via: "none") }
         injected.begin()
         defer { injected.end() }
         let selection = selectedAll
@@ -943,7 +955,7 @@ public final class Executor {
         let t = clock.now()
 
         func focus() -> Bool {
-            guard node.set(kAXFocusedAttribute, kCFBooleanTrue) else { return false }
+            guard commandCurrent(), node.set(kAXFocusedAttribute, kCFBooleanTrue) else { return false }
             lastFocused = node
             return true
         }
@@ -963,7 +975,7 @@ public final class Executor {
         case .pressElement:
             if node.isText {
                 if focus() { return ExecOutcome(ok: true, via: "ax-focus", postedAt: t, observed: node.summary, cursor: center) }
-            } else if node.actions.contains(kAXPressAction), node.perform(kAXPressAction) {
+            } else if node.actions.contains(kAXPressAction), commandCurrent(), node.perform(kAXPressAction) {
                 return ExecOutcome(ok: true, via: "ax-press", postedAt: t, observed: node.summary, cursor: center)
             }
             return atCenter(.click(x: 0, y: 0, button: .left, count: 1))
@@ -1038,25 +1050,28 @@ public final class Executor {
             return "off_target_window: another application covers the target"
         }
         if frontmostPID() == pid { return nil }
-        Self.raise(pid)
+        guard commandCurrent() else { return "cancelled" }
+        Self.raise(pid, permitted: commandCurrent)
         let previous = frontmostWait
         frontmostWait = max(previous, 0.8)
         defer { frontmostWait = previous }
         return waitFrontmost(pid) ? nil : "target_not_frontmost: the target window did not activate"
     }
 
-    static func raise(_ pid: pid_t) {
+    static func raise(_ pid: pid_t, permitted: @escaping () -> Bool) {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.2)
         AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
         var windows: CFTypeRef?
         if AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &windows) == .success,
            let list = windows as? [AXUIElement] {
-            for window in list.prefix(3) {
+            for window in list.prefix(3) where permitted() {
                 AXUIElementPerformAction(window, kAXRaiseAction as CFString)
             }
         }
-        DispatchQueue.main.async { NSRunningApplication(processIdentifier: pid)?.activate() }
+        DispatchQueue.main.async {
+            if permitted() { NSRunningApplication(processIdentifier: pid)?.activate() }
+        }
     }
 
     /// The Monsee window can sit above the app. Let this click pass through it.

@@ -170,7 +170,8 @@ public final class ClientSession {
     var inFlight: WireCommand?
     /// Input this session started and has not finished: a command queued or
     /// running, or a key or mouse button still held. Stop clears all of it.
-    public var inputUnfinished: Bool { inFlight != nil || !queue.isEmpty || !executor.held.isEmpty }
+    public var inputUnfinished: Bool { pendingInputReleases > 0 || inFlight != nil || !queue.isEmpty || !executor.held.isEmpty }
+    private var pendingInputReleases = 0
     let work = DispatchQueue(label: "freefall.exec")
     let axWork = DispatchQueue(label: "freefall.ax")
     private lazy var screenOCR: ScreenOCR? = config.screenContext ? ScreenOCR { [weak self] meta in
@@ -1326,6 +1327,8 @@ public final class ClientSession {
         work.async { [weak self] in
             // Stopped while this waited on the queue: post nothing.
             guard let self, self.generation == ticket else { return }
+            backend.commandCurrent = { [weak self] in self?.generation == ticket }
+            defer { backend.commandCurrent = { true } }
             let out = backend.execute(command, mapping: mapping)
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
@@ -1351,6 +1354,8 @@ public final class ClientSession {
         work.async { [weak self] in
             // Stopped while this waited on the queue: post nothing.
             guard let self, self.generation == ticket else { return }
+            backend.commandCurrent = { [weak self] in self?.generation == ticket }
+            defer { backend.commandCurrent = { true } }
             let out = backend.executeElement(command, node: entry.ref, expected: entry.snapshot, mapping: mapping,
                                              axOnly: cmd.ax_only == true)
             DispatchQueue.main.async {
@@ -1417,6 +1422,7 @@ public final class ClientSession {
         let interruptPlan = scope == .userInput && config.interruptsOnInput && planning && !takeoverPending
         planning = false
         overlay?.model.cancelPreview()  // nothing previewed runs after a stop
+        let needsRelease = inputUnfinished
         let ids = ([inFlight] + queue.map { Optional($0) }).compactMap { $0?.cmd_id }
         queue.removeAll()
         insertPending = false
@@ -1436,9 +1442,11 @@ public final class ClientSession {
         generation = UUID()
         // Never block the UI on an AX request to another application. Release
         // stays ordered ahead of subsequent commands on this executor.
+        if needsRelease { pendingInputReleases += 1 }
         work.async { [self] in
             simulation.releaseAll()
             executor.releaseAll()
+            if needsRelease { DispatchQueue.main.async { self.pendingInputReleases -= 1 } }
         }
         guard let scope else { return }
         if interruptPlan || !ids.isEmpty || scope == .escape {

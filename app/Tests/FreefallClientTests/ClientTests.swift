@@ -530,6 +530,24 @@ import Testing
 
     /// The blocker is the first window under the point, including
     /// Freefall's own pill, and a window without an owner name still reads.
+    @Test func stopDuringTargetCheckPreventsTheClick() {
+        let poster = RecordingPoster()
+        let executor = Executor(mode: .drive, targetApp: "FixtureApp", poster: poster)
+        executor.restrictClicksToTarget = true
+        var current = true
+        executor.commandCurrent = { current }
+        executor.windowStack = {
+            current = false
+            return [.init(x: 0, y: 0, w: 1_000, h: 1_000, isTarget: true)]
+        }
+        let display = DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 800, heightPt: 600, scale: 1)
+        let map = Mapping(shotW: 800, shotH: 600, display: display)
+        let result = executor.execute(.click(x: 100, y: 100, button: .left, count: 1), mapping: map)
+        #expect(!result.ok)
+        #expect(result.error == "cancelled")
+        #expect(poster.log.isEmpty)
+    }
+
     @Test func offTargetNamesTheFirstWindowUnderThePoint() {
         let info = [row(600, layer: 3, 150, 150, 100, 80, name: "Slack"), row(601, layer: 0, 120, 120, 300, 200, name: "Mail"),
                     row(602, layer: 0, 400, 380, 50, 50), row(500, layer: 0, 100, 100, 400, 300, name: "FixtureApp")]
