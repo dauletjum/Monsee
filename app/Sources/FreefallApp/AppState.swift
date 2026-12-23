@@ -502,10 +502,12 @@ final class AppState: ObservableObject {
             companion = CompanionSettings.load(from: d)
         }
         var savedMode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .background
-        // Guide never clicks or types. A blind user asking Monsee to act needs Background.
-        if localOnly, savedMode == .guide {
-            savedMode = .background
-            d.set(InputMode.background.rawValue, forKey: "mode")
+        // Guide never clicks. Background posts clicks to an app without moving
+        // the real pointer, and Safari ignores those on a YouTube page.
+        // Monsee drives the real pointer so a spoken click actually lands.
+        if localOnly, savedMode != .drive {
+            savedMode = .drive
+            d.set(InputMode.drive.rawValue, forKey: "mode")
         }
         mode = savedMode
         brainURL = localOnly ? MonseeApp.brainURL : (d.string(forKey: "brainURL") ?? Freefall.defaultBrainURL)
@@ -539,7 +541,8 @@ final class AppState: ObservableObject {
             d.set(first.model, forKey: "model")
             d.set(true, forKey: "providerPickedForMe")
         }
-        driveConsent = d.bool(forKey: "driveConsent")
+        driveConsent = localOnly || d.bool(forKey: "driveConsent")
+        if localOnly { d.set(true, forKey: "driveConsent") }
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
         countdown = min(10, max(1, storedCountdown))

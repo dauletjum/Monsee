@@ -53,7 +53,7 @@ cat .scratch/foundation-permissions.json
 
 ### Screen Context
 
-Monsee без явного Private mode снимает весь текущий экран, тот же кадр, что Describe. Оставшийся после проверок режим FixtureApp сбрасывается на весь экран: иначе сессия не получает кадры и клик не выполняется. `self.local` на мозге истинно только без WebSocket; OCR от приложения принимается при `not self.local`.
+Monsee без явного Private mode снимает весь текущий экран, тот же кадр, что Describe. Оставшийся после проверок режим FixtureApp сбрасывается на весь экран: иначе сессия не получает кадры и клик не выполняется. Действия идут в Drive: настоящий указатель кликает по экрану. Background шлёт клик в процесс приложения, и Safari на странице YouTube его не принимает. `self.local` на мозге истинно только без WebSocket; OCR от приложения принимается при `not self.local`.
 
 ```sh
 open -n app/build/FixtureApp.app --args --screen-context-fixture
