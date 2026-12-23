@@ -188,12 +188,20 @@ enum ScreenDescribe {
     }
 
     static func tokenLimit(for request: String) -> Int {
-        wantsList(request) ? listTokens : maxTokens
+        wantsList(request) || wantsDetailed(request) ? listTokens : maxTokens
+    }
+
+    static func wantsDetailed(_ text: String) -> Bool {
+        let value = text.lowercased()
+        return value.contains("подроб") || value.contains("in detail") || value.contains("detailed")
     }
 
     static func prompt(for request: String) -> String {
         let asked = request.trimmingCharacters(in: .whitespacesAndNewlines)
         if wantsRussian(request) {
+            if wantsDetailed(request) {
+                return "Ответь на просьбу пользователя: \(asked). Подробно опиши экран на русском. Сначала назови активное окно, затем основные области, элементы управления и важный видимый текст. Не выдумывай."
+            }
             if wantsList(request) {
                 return """
                 Ответь на вопрос пользователя по этому экрану. Вопрос: \(asked)
@@ -213,6 +221,9 @@ enum ScreenDescribe {
             Названия и видимый текст копируй точно, не заменяй похожими словами. \
             Пиши грамотными русскими предложениями. Ничего не выдумывай. Отвечай по-русски.
             """ + failedCommandNote(request, russian: true)
+        }
+        if wantsDetailed(request) {
+            return "Respond to the user's request: \(asked). Describe the screen in detail. Start with the active window, then the main regions, controls and important visible text. Do not invent details."
         }
         if wantsList(request) {
             return """

@@ -630,7 +630,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             // The process may have exited while encoding: drop the frame.
             guard boundAlive(id) else { return }
         } else {
-            guard let fields = maskFields(.screen(front: Apps.frontmost?.processIdentifier)) else { return }
+            guard let fields = maskFields(.screen(front: Apps.frontmostPID)) else { return }
             let image = Self.redacted(CIImage(cvPixelBuffer: pb), fields: fields, width: width, height: height, area: area)
             jpeg = Self.jpeg(image, quality: options.jpegQuality, context: ci)
         }

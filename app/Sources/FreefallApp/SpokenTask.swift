@@ -91,6 +91,10 @@ enum SpokenTask {
             return match[0]
         }
         if let match = appAndLabel(text) { return match.label }
+        if let section = namedSection(text) { return section.label }
+        if let contact = parts(text, lead + #"(?:выбери|select)\s+(?:контакт\s+|contact\s+)?"# + quoted + #"[.!]?$"#)?.first {
+            return contact
+        }
         guard single(text), let match = parts(text, lead + #"(?:click|tap|нажми|нажать)\s+(?:the\s+|кнопку\s+|ссылку\s+)?([^.!?«»"“”]+)[.!]?$"#) else {
             return nil
         }
@@ -105,8 +109,19 @@ enum SpokenTask {
         return (match[0], match[1])
     }
 
+    static func namedSection(_ text: String) -> (app: String, label: String)? {
+        if ["открой личные сообщения в discord", "открой личные сообщения в дискорде", "open direct messages in discord"].contains(bare(text)) {
+            return ("Discord", bare(text).hasPrefix("open ") ? "Direct Messages" : "Личные сообщения")
+        }
+        guard let match = parts(text, lead + #"(?:open section|открой раздел)\s+"# + quoted
+                                + #"\s+(?:in|в)\s+"# + quoted + #"[.!]?$"#),
+              !match[1].contains("/") else { return nil }
+        return (match[1], match[0])
+    }
+
     static func appToOpen(_ text: String) -> String? {
         if let match = appAndLabel(text) { return match.app }
+        if let section = namedSection(text) { return section.app }
         if let app = parts(text, lead + #"(?:open app|открой приложение)\s+"# + quoted + #"[.!]?$"#)?.first,
            !app.contains("/") { return app }
         return ["открой дискорд": "Discord", "open discord": "Discord",

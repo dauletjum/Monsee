@@ -266,6 +266,7 @@ final class AppState: ObservableObject {
     @Published var voiceRate: Double { didSet { defaults.set(voiceRate, forKey: "voiceRate"); speechChanged() } }
     @Published var voiceVolume: Double { didSet { defaults.set(voiceVolume, forKey: "voiceVolume"); speechChanged() } }
     @Published var modelReady: Bool?
+    @Published var hardwareStatus: HardwareController.Status = .disconnected
 
     /// The Live model's voice plays only with Speak replies on (opt-in, off by
     /// default) and never in a quiet session.
@@ -729,29 +730,28 @@ final class AppState: ObservableObject {
 
     /// Frontmost regular app that is not Monsee, else the topmost other app window.
     static func activeScreenApp() -> String? {
-        guard let app = activeScreenApplication() else { return nil }
-        return app.localizedName ?? app.bundleIdentifier ?? String(app.processIdentifier)
+        guard let target = activeScreenApplication() else { return nil }
+        return target.app.localizedName ?? target.app.bundleIdentifier ?? String(target.pid)
     }
 
-    private static func activeScreenApplication() -> NSRunningApplication? {
+    private static func activeScreenApplication() -> (app: NSRunningApplication, pid: pid_t)? {
         let own = ProcessInfo.processInfo.processIdentifier
         let ownBundle = Bundle.main.bundleIdentifier
-        func usable(_ app: NSRunningApplication) -> Bool {
-            app.processIdentifier > 0 && app.processIdentifier != own
-                && app.bundleIdentifier != ownBundle && !app.isTerminated
+        func usable(_ app: NSRunningApplication, pid: pid_t) -> Bool {
+            pid > 0 && pid != own && app.bundleIdentifier != ownBundle && !app.isTerminated
                 && app.activationPolicy == .regular
         }
-        if let front = NSWorkspace.shared.frontmostApplication, usable(front) {
-            return front
+        if let front = Apps.frontmost, let pid = Apps.frontmostPID, usable(front, pid: pid) {
+            return (front, pid)
         }
         guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return nil
         }
         for window in windows {
             guard let layer = window[kCGWindowLayer as String] as? Int, layer == 0,
-                  let pid = window[kCGWindowOwnerPID as String] as? pid_t, pid != own,
-                  let app = NSRunningApplication(processIdentifier: pid), usable(app) else { continue }
-            return app
+                  let pid = window[kCGWindowOwnerPID as String] as? pid_t,
+                  let app = NSRunningApplication(processIdentifier: pid), usable(app, pid: pid) else { continue }
+            return (app, pid)
         }
         return nil
     }
@@ -1357,7 +1357,7 @@ final class AppState: ObservableObject {
             return
         }
         let clickTarget = Self.activeScreenApplication().flatMap { app in
-            session?.permitsScreenTarget(app) == true ? ProcessIdentity.of(app.processIdentifier) : nil
+            session?.permitsScreenTarget(pid: app.pid) == true ? ProcessIdentity.of(app.pid) : nil
         }
         let size = ScreenDescribe.imageSize(jpeg)
         let lines = await Task.detached(priority: .userInitiated) {
@@ -1409,11 +1409,11 @@ final class AppState: ObservableObject {
                 return
             }
             let activated = await waitUntil(timeout: 2) {
-                guard let front = NSWorkspace.shared.frontmostApplication,
+                guard let front = Apps.frontmost, let pid = Apps.frontmostPID,
                       [front.localizedName, front.bundleIdentifier].compactMap({ $0 }).contains(where: {
                           $0.compare(app, options: .caseInsensitive) == .orderedSame
                       }) else { return false }
-                expectedApp = front.processIdentifier
+                expectedApp = pid
                 return true
             }
             guard activated, !Task.isCancelled else {
@@ -1432,19 +1432,30 @@ final class AppState: ObservableObject {
             return
         }
         let foreground = Self.activeScreenApplication()
-        let pid = foreground.flatMap { app in session?.permitsScreenTarget(app) == true ? app.processIdentifier : nil }
-        let clickTarget = pid.flatMap(ProcessIdentity.of)
+        let pid = foreground.flatMap { app in session?.permitsScreenTarget(pid: app.pid) == true ? app.pid : nil }
+        guard let pid, let clickTarget = ProcessIdentity.of(pid), expectedApp == nil || pid == expectedApp else {
+            await speakTaskOutcome(lead: spoken("Не удалось определить активное приложение.", "Could not identify the active application."), problem: true)
+            return
+        }
+        let openingSection = SpokenTask.namedSection(request) != nil
         let resolution = await Task.detached(priority: .userInitiated) {
-            Self.namedTarget(label, pid: pid, mapping: mapping, jpeg: jpeg)
+            Self.namedTarget(label, pid: pid, mapping: mapping, jpeg: jpeg, openingSection: openingSection)
         }.value
         guard !Task.isCancelled else { return }
-        guard let found = resolution, let clickTarget, session?.screenMapping == mapping,
-              expectedApp == nil || pid == expectedApp,
-              Self.activeScreenApplication()?.processIdentifier == foreground?.processIdentifier else {
+        guard session?.screenMapping == mapping, Self.activeScreenApplication()?.pid == pid else {
+            await speakTaskOutcome(lead: spoken("Активное окно изменилось. Повторите команду.", "The active window changed. Try again."), problem: true)
+            return
+        }
+        guard let resolution else {
             await speakTaskOutcome(
                 lead: spoken("Не нашёл единственную надпись с таким названием.", "I could not find a unique label with that name."),
                 problem: true
             )
+            return
+        }
+        guard case .point(let found) = resolution else {
+            await speakTaskOutcome(lead: spoken("Раздел «\(label)» открыт.", "The “\(label)” section is open."),
+                                   problem: false, describe: false)
             return
         }
         let ok = await runInstant("click \(found.x) \(found.y)", clickTarget: clickTarget)
@@ -1456,36 +1467,60 @@ final class AppState: ObservableObject {
         )
     }
 
-    nonisolated private static func namedTarget(_ label: String, pid: pid_t?, mapping: Mapping, jpeg: Data) -> ScreenLayout.Target? {
-        if let pid {
-            if let window = focusedActionWindow(pid: pid) {
-                let bounds = window.frame
-                var pending = [window]
-                var target: (x: Int, y: Int, enabled: Bool)?
-                let deadline = ProcessInfo.processInfo.systemUptime + 0.65
-                var remaining = 1_200
-                while remaining > 0, ProcessInfo.processInfo.systemUptime < deadline, let node = pending.popLast() {
-                    remaining -= 1
-                    if ["AXButton", "AXLink", "AXMenuItem", "AXRow", "AXCheckBox", "AXRadioButton"].contains(node.role),
-                       [node.title, node.label, node.value ?? ""].contains(where: {
-                           $0.compare(label, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame
-                       }),
+    private enum NamedTarget {
+        case point(ScreenLayout.Target)
+        case openSection
+    }
+
+    nonisolated private static func namedTarget(_ label: String, pid: pid_t, mapping: Mapping, jpeg: Data,
+                                               openingSection: Bool) -> NamedTarget? {
+        if let window = focusedActionWindow(pid: pid) {
+            let bounds = window.frame
+            var pending = [window]
+            var visited = Set<AXUIElement>()
+            var target: (x: Int, y: Int, enabled: Bool)?
+            var openSections = 0
+            let deadline = ProcessInfo.processInfo.systemUptime + 1.2
+            let controls = ["AXButton", "AXLink", "AXMenuItem", "AXRow", "AXCheckBox", "AXRadioButton"]
+            while visited.count < 5_000, ProcessInfo.processInfo.systemUptime < deadline, let node = pending.popLast() {
+                guard visited.insert(node.element).inserted else { continue }
+                let role = node.role
+                let children = node.children
+                let isSection = openingSection && ["AXList", "AXTabGroup", "AXOutline"].contains(role) && !children.isEmpty
+                if controls.contains(role) || isSection {
+                    func exact(_ text: String) -> Bool {
+                        text.compare(label, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame
+                    }
+                    let names = [node.title, node.label, node.value ?? ""]
+                    // Some links append roles or status to their AX name.
+                    // Their first visible text also serves as an exact label.
+                    let visibleTitle = role == "AXLink" ? node.first(maxNodes: 12, where: {
+                        $0.role == "AXStaticText" && $0.frame.map { !$0.isEmpty } == true
+                    }) : nil
+                    let visibleName = visibleTitle.flatMap { $0.value ?? ($0.title.isEmpty ? nil : $0.title) }
+                    if names.contains(where: exact) || visibleName.map(exact) == true,
                        let frame = node.frame, !frame.isEmpty,
                        bounds?.contains(CGPoint(x: frame.midX, y: frame.midY)) != false,
                        let point = mapping.toShot(frame.midX, frame.midY) {
-                        guard target == nil else { return nil }
-                        target = (point.x, point.y, node.enabled)
+                        if isSection {
+                            openSections += 1
+                        } else {
+                            guard target == nil else { return nil }
+                            target = (point.x, point.y, node.enabled)
+                        }
                     }
-                    pending.append(contentsOf: node.children.reversed())
                 }
-                if let target {
-                    guard pending.isEmpty, target.enabled else { return nil }
-                    return ScreenLayout.Target(text: label, x: target.x, y: target.y)
-                }
+                pending.append(contentsOf: children.reversed())
+            }
+            if openSections != 0 || target != nil {
+                guard pending.isEmpty, openSections <= 1 else { return nil }
+                if openSections == 1 { return .openSection }
+                guard let target, target.enabled else { return nil }
+                return .point(ScreenLayout.Target(text: label, x: target.x, y: target.y))
             }
         }
         let lines = ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008)
-        return ScreenLayout.exactTarget(lines: lines, label: label, width: mapping.shotW, height: mapping.shotH)
+        return ScreenLayout.exactTarget(lines: lines, label: label, width: mapping.shotW, height: mapping.shotH).map(NamedTarget.point)
     }
 
     nonisolated private static func focusedActionWindow(pid: pid_t) -> AXNode? {
@@ -1498,13 +1533,13 @@ final class AppState: ObservableObject {
 
     private func scrollCommand(delta: Int) async -> (line: String, target: ProcessIdentity)? {
         guard await sharpFrame() != nil, let mapping = session?.screenMapping,
-              let app = Self.activeScreenApplication(), session?.permitsScreenTarget(app) == true,
-              let target = ProcessIdentity.of(app.processIdentifier) else { return nil }
+              let app = Self.activeScreenApplication(), session?.permitsScreenTarget(pid: app.pid) == true,
+              let target = ProcessIdentity.of(app.pid) else { return nil }
         let center = await Task.detached(priority: .userInitiated) {
             Self.focusedActionWindow(pid: target.pid)?.frame.flatMap { mapping.toShot($0.midX, $0.midY) }
         }.value
         guard let center, !Task.isCancelled, session?.screenMapping == mapping,
-              Self.activeScreenApplication()?.processIdentifier == target.pid else { return nil }
+              Self.activeScreenApplication()?.pid == target.pid else { return nil }
         return ("scroll \(center.x) \(center.y) 0 \(delta)", target)
     }
 

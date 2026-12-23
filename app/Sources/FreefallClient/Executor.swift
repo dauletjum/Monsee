@@ -141,7 +141,7 @@ public final class Executor {
     }
 
     /// The frontmost app's pid: where drive-mode key events land.
-    public var frontmostPID: () -> pid_t? = { Apps.frontmost?.processIdentifier }
+    public var frontmostPID: () -> pid_t? = { Apps.frontmostPID }
     /// Private mode: the process instance capture is bound to (the app the
     /// user shares). The session sets it; nil falls back to the target app
     /// by name, taken once per command.
@@ -257,7 +257,7 @@ public final class Executor {
             return pid
         }
         if let last = lastPID { return last }
-        if let f = Apps.frontmost?.processIdentifier, f != ownPID { return f }
+        if let f = Apps.frontmostPID, f != ownPID { return f }
         return nil
     }
 

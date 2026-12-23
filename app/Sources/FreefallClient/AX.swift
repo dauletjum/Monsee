@@ -207,6 +207,19 @@ public enum Apps {
 
     public static var frontmost: NSRunningApplication? { NSWorkspace.shared.frontmostApplication }
 
+    /// A launcher can remain the frontmost workspace record while its child
+    /// owns the focused window. In that case use the actual AX process.
+    public static var frontmostPID: pid_t? {
+        guard let front = frontmost else { return nil }
+        if front.processIdentifier > 0 { return front.processIdentifier }
+        let desktop = AXNode.systemWide
+        AXUIElementSetMessagingTimeout(desktop.element, 0.2)
+        guard let focused = desktop.attr(kAXFocusedApplicationAttribute),
+              CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
+        let pid = AXNode(focused as! AXUIElement).pid
+        return pid > 0 ? pid : nil
+    }
+
     /// The app that owns the on-screen window under a global point.
     public static func pidAt(_ p: CGPoint, excluding: Set<pid_t> = []) -> pid_t? {
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {

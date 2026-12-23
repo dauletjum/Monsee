@@ -303,9 +303,27 @@ struct SettingsView: View {
     var devices: some View {
         Form {
             Section(header: FormHeader("Hardware")) {
-                Text("No hardware device is connected. Commands still come from the keyboard, voice and the menu bar.")
-                    .font(T.callout).foregroundStyle(P.ink2)
+                if state.localOnly {
+                    LabeledContent(state.spoken("Контроллер Arduino", "Arduino controller")) {
+                        Text(hardwareStatus)
+                    }
+                    Text(state.spoken("S4 — описание, S8 — запись, S12 — повтор, S16 — стоп.",
+                                      "S4 describes, S8 records, S12 repeats, S16 stops."))
+                        .font(T.callout).foregroundStyle(P.ink2)
+                } else {
+                    Text("No hardware device is connected. Commands still come from the keyboard, voice and the menu bar.")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                }
             }
+        }
+    }
+
+    private var hardwareStatus: String {
+        switch state.hardwareStatus {
+        case .connected: return state.spoken("Подключён", "Connected")
+        case .disconnected: return state.spoken("Не подключён", "Disconnected")
+        case .unavailable: return state.spoken("Порт недоступен", "Port unavailable")
+        case .multipleDevices: return state.spoken("Найдено несколько контроллеров", "Multiple controllers found")
         }
     }
 

@@ -20,6 +20,7 @@ import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let state = AppState.shared
+    var hardware: HardwareController?
     var statusItem: NSStatusItem?
     let popover = NSPopover()
     var windows: [String: NSWindow] = [:]
@@ -78,6 +79,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
             updates = u
             u.start()
+        }
+        if state.localOnly {
+            let controller = HardwareController(onStatus: { [weak self] status in
+                self?.state.hardwareStatus = status
+            }, onCommand: { [weak self] command in
+                guard let state = self?.state else { return }
+                switch command {
+                case .describe:
+                    state.cue("Tink")
+                    state.ask(state.spoken("Опиши экран подробно", "Describe the screen in detail"))
+                case .talk:
+                    if state.listening { state.stopListening(); state.cue("Pop") }
+                    else {
+                        state.startListening()
+                        if !state.listening { state.cue("Pop") }
+                    }
+                case .repeatAnswer:
+                    state.cue("Tink")
+                    state.repeatLastAnswer()
+                case .stop:
+                    state.stop()
+                }
+            })
+            hardware = controller
+            controller.start()
         }
         installMenu()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -337,6 +363,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationWillTerminate(_ n: Notification) {
+        hardware?.shutdown()
         state.session?.close()
         state.cancelChatGPTSignIn?()  // a `codex login` still waiting stops with the app
         state.brain.stop()  // only stops a brain this app started

@@ -653,7 +653,7 @@ public final class ClientSession {
     func targetFrontmost() -> Bool {
         if let check = targetFrontmostCheck { return check() }
         guard let t = config.targetApp, let pid = Apps.find(t)?.processIdentifier else { return false }
-        return Apps.frontmost?.processIdentifier == pid
+        return Apps.frontmostPID == pid
     }
 
     /// Private mode: Insert types only into the shared app. Background mode
@@ -858,9 +858,9 @@ public final class ClientSession {
     public var screenMapping: Mapping? { lastScreenJPEG == nil ? nil : latest }
 
     /// AX and visual clicks must refer to the same application in Private mode.
-    public func permitsScreenTarget(_ app: NSRunningApplication) -> Bool {
+    public func permitsScreenTarget(pid: pid_t) -> Bool {
         guard config.isPrivate else { return true }
-        return app.processIdentifier == capturer?.bound?.pid
+        return pid == capturer?.bound?.pid
     }
 
     /// Called on the main queue for every captured screen frame.

@@ -295,7 +295,8 @@ import Testing
         )
         #expect(target?.text == "Личные сообщения")
         #expect(SpokenTask.appToOpen("Слушай, открой дискорд.") == "Discord")
-        #expect(SpokenTask.appToOpen("Слушай, открой личные сообщения в дискорде.") == nil)
+        #expect(SpokenTask.appToOpen("Слушай, открой личные сообщения в дискорде.") == "Discord")
+        #expect(SpokenTask.namedSection("Открой личные сообщения в Discord и напиши привет") == nil)
     }
 
     @Test func aPartialOrUnclearNameDoesNotClickASearchField() {
@@ -382,6 +383,8 @@ import Testing
         ("click \"A & B\"", "A & B"), ("нажми кнопку «Отмена»", "Отмена"),
         ("Click Search", "Search"), ("open \"Safari\" and click \"Help\"", "Help"),
         ("открой «Finder» и выбери «Список»", "Список"),
+        ("Выбери контакт «Orchid»", "Orchid"),
+        ("Открой раздел «Архив» в «Почта»", "Архив"),
     ])
     func literalLabelsKeepTheirText(_ request: String, _ expected: String) {
         #expect(SpokenTask.namedClick(request) == expected)
