@@ -175,11 +175,14 @@ enum ScreenLayout {
         var best: [[ScreenText]] = []
         var current: [[ScreenText]] = [items[0]]
         for row in items.dropFirst() {
-            let prev = current[current.count - 1][0]
-            let here = row[0]
-            let gap = here.rect[1] - (prev.rect[1] + prev.rect[3])
-            let aligned = abs(here.rect[0] - prev.rect[0]) <= 48
-            if aligned, gap >= 4, gap <= 40 {
+            let prev = current[current.count - 1]
+            let here = row
+            let prevLabel = labelLine(prev)
+            let hereLabel = labelLine(here)
+            let gap = hereLabel.rect[1] - (prevLabel.rect[1] + prevLabel.rect[3])
+            // Same list: the names start at the same left edge. A menu above it starts elsewhere.
+            let aligned = abs(hereLabel.rect[0] - prevLabel.rect[0]) <= 6
+            if aligned, gap >= 2, gap <= 56 {
                 current.append(row)
             } else {
                 if current.count > best.count { best = current }
@@ -188,6 +191,10 @@ enum ScreenLayout {
         }
         if current.count > best.count { best = current }
         return best.count >= 3 ? best : items
+    }
+
+    private static func labelLine(_ row: [ScreenText]) -> ScreenText {
+        row.first(where: { ScreenDescribe.isShortLabel($0.text) }) ?? row[0]
     }
 
     static func layoutNote(blocks: [Block], width: Int, height: Int, russian: Bool) -> String {

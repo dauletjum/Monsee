@@ -358,6 +358,11 @@ public final class Executor {
             do {
                 try withOwnWindowsClickThrough(at: cursor) {
                     try postAll(planned, to: .system, keysTo: keysTo, beforeKey: keyGuard)
+                    if clickAgainAfterActivate {
+                        usleep(180_000)
+                        try postAll(planned.filter { $0.kind == .mouseMove || $0.kind == .mouseDown || $0.kind == .mouseUp }, to: .system)
+                        clickAgainAfterActivate = false
+                    }
                 }
             } catch is TargetLeftFront {
                 // Keys stop only on the pid path, so what went out went to the pid.
@@ -1025,18 +1030,38 @@ public final class Executor {
         return execute(.type(text: text), mapping: mapping)  // keys to the focused field
     }
 
-    /// Bring the app under the click forward and wait until it can take the click.
+    /// True when the click itself only brought the app forward and must be repeated.
+    var clickAgainAfterActivate = false
+
+    /// Bring the app under the click forward. macOS often ignores activate()
+    /// from a background process, so a failed wait is not a failed click:
+    /// the first click brings the window forward and the second one lands.
     func prepareClick(at point: CGPoint) -> String? {
+        clickAgainAfterActivate = false
         guard let pid = Apps.pidAt(point, excluding: [ownPID]) else { return nil }
         if frontmostPID() == pid { return nil }
         DispatchQueue.main.sync {
-            NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateIgnoringOtherApps])
+            Self.raise(pid)
         }
         let previous = frontmostWait
-        frontmostWait = max(previous, 1.0)
+        frontmostWait = max(previous, 0.8)
         let ready = waitFrontmost(pid)
         frontmostWait = previous
-        return ready ? nil : "target_not_front: the app under the click did not come forward"
+        clickAgainAfterActivate = !ready
+        return nil
+    }
+
+    static func raise(_ pid: pid_t) {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        var windows: CFTypeRef?
+        if AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &windows) == .success,
+           let list = windows as? [AXUIElement] {
+            for window in list.prefix(3) {
+                AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+            }
+        }
+        NSRunningApplication(processIdentifier: pid)?.activate()
     }
 
     /// The Monsee window can sit above the app. Let this click pass through it.

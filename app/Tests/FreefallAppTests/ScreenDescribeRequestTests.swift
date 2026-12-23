@@ -197,12 +197,15 @@ import Testing
 
     @Test func theThirdListRowIsTheClickTarget() {
         let lines = [
+            ScreenText(text: "Найти или начать беседу", rect: [70, 40, 140, 16], confidence: 0.9),
             ScreenText(text: "Друзья", rect: [40, 80, 60, 16], confidence: 0.9),
             ScreenText(text: "Магазин", rect: [40, 110, 60, 16], confidence: 0.9),
-            ScreenText(text: "Aidar", rect: [48, 180, 50, 16], confidence: 0.9),
-            ScreenText(text: "скелетон", rect: [48, 220, 70, 16], confidence: 0.9),
-            ScreenText(text: "Tostan", rect: [48, 260, 50, 16], confidence: 0.9),
-            ScreenText(text: "Gyarados", rect: [48, 300, 70, 16], confidence: 0.9),
+            ScreenText(text: "Задания", rect: [28, 140, 60, 16], confidence: 0.9),
+            ScreenText(text: "Aidar", rect: [62, 180, 50, 16], confidence: 0.9),
+            ScreenText(text: "скелетон", rect: [62, 220, 70, 16], confidence: 0.9),
+            ScreenText(text: "Tostan", rect: [62, 260, 50, 16], confidence: 0.9),
+            ScreenText(text: "Gyarados", rect: [62, 300, 70, 16], confidence: 0.9),
+            ScreenText(text: "VikvL", rect: [62, 340, 50, 16], confidence: 0.9),
             ScreenText(text: "Сообщение в чате", rect: [520, 200, 140, 16], confidence: 0.9),
         ]
         let target = ScreenLayout.listTarget(
@@ -213,5 +216,14 @@ import Testing
             index: 3
         )
         #expect(target?.text == "Tostan")
+        let fifth = ScreenLayout.listTarget(
+            lines: lines,
+            request: "нажми на пятый контакт",
+            width: 1200,
+            height: 800,
+            index: 5
+        )
+        #expect(fifth?.text == "VikvL")
+        #expect(fifth?.text != "Задания")
     }
 }
