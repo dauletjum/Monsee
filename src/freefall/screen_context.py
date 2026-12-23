@@ -10,7 +10,7 @@ from .commands import quote
 from .elements import ElementTable, _clean_text
 from .types import Frame
 
-MAX_OCR_LINES = 32
+MAX_OCR_LINES = 80
 MAX_OCR_CHARS = 160
 
 

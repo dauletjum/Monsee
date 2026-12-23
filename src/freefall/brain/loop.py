@@ -1790,7 +1790,7 @@ class Brain:
         self._planned_held = set(self.gate.held)
         self._plan_app = await self.front_bundle()
         screen = None
-        if frame.meta.get("screen_app"):
+        if frame.meta.get("screen_app") or frame.meta.get("screen_ocr"):
             # A heartbeat can advance the reusable AX table while OCR is in
             # flight. Keep the snapshot we already saw for this exact frame.
             snapshot = replace(self.table) if self.table is not None and self.table.frame_seq == frame.seq else None

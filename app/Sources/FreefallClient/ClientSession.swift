@@ -717,7 +717,8 @@ public final class ClientSession {
         // was restarted while holding) is over.
         if framesHeld != nil { heldFrames(nil, since: 0) }
         connection.send(media: MediaFrame(kind: .jpeg, ts: f.ts, seq: f.seq, payload: f.jpeg))
-        let meta = f.cropped && (f.windows ?? 0) > 0 && !stopped ? (screenOCR?.metadata(for: f) ?? f.meta) : f.meta
+        let readable = !stopped && ((f.cropped && (f.windows ?? 0) > 0) || !f.cropped)
+        let meta = readable ? (screenOCR?.metadata(for: f) ?? f.meta) : f.meta
         send(EventType.mediaFrameMeta, meta)
         history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect)
         frames[f.seq] = f.mapping

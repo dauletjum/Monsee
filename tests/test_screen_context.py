@@ -108,7 +108,8 @@ def test_private_frame_ocr_is_merged_in_the_planner_without_action_ids():
         async with client(mode="guide", target=None) as (ws, session):
             await send(ws, "media.frame.meta", seq=17, ocr=[line("Off scope", [93, 13, 22, 9])], display=37)
             frame = await session.ring.wait_for(lambda f: f.meta.get("display") == 37, timeout=1)
-            assert frame is not None and "screen_ocr" not in frame.meta
+            assert frame is not None and frame.meta.get("screen_ocr")
+            assert frame.meta["screen_ocr"][0].text == "Off scope"
 
         async with server_client(
             mode="dry-run", target_app="FixtureApp", capture="screen", platform="macos"
@@ -121,7 +122,8 @@ def test_private_frame_ocr_is_merged_in_the_planner_without_action_ids():
                 ocr=[line("Whole screen", [2, 2, 30, 10])],
             )
             frame = await session.ring.wait_for(lambda f: f.seq == 17 and f.meta.get("region"), timeout=1)
-            assert frame is not None and "screen_ocr" not in frame.meta
+            assert frame is not None and frame.meta.get("screen_ocr")
+            assert frame.meta["screen_ocr"][0].text == "Whole screen"
 
     asyncio.run(run())
 

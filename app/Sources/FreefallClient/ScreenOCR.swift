@@ -7,7 +7,7 @@ import Vision
 public enum ScreenTextRecognizer {
     public static func read(_ frame: CapturedFrame) throws -> [ScreenText] {
         let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .fast
+        request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
         request.recognitionLanguages = ["en-US", "ru-RU"]
         try VNImageRequestHandler(data: frame.jpeg).perform([request])
@@ -23,7 +23,7 @@ public enum ScreenTextRecognizer {
             return ScreenText(text: text, rect: [Int(box.minX), Int(box.minY), Int(box.width), Int(box.height)],
                               confidence: Double(candidate.confidence))
         }
-        return Array(rows.sorted { ($0.rect[1], $0.rect[0]) < ($1.rect[1], $1.rect[0]) }.prefix(32))
+        return Array(rows.sorted { ($0.rect[1], $0.rect[0]) < ($1.rect[1], $1.rect[0]) }.prefix(80))
     }
 }
 

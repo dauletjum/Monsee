@@ -1070,7 +1070,9 @@ final class AppState: ObservableObject {
         if quietSessions || firstLook {
             cfg = Self.withoutCapture(cfg, drawOnScreen: !quietSessions)
         }
-        cfg.screenContext = localOnly && cfg.isPrivate && cfg.captureEnabled
+        // Whole-screen Monsee still needs OCR. Otherwise the agent only sees a
+        // shrunk picture and misreads the text on every app, not just YouTube.
+        cfg.screenContext = localOnly && cfg.captureEnabled
         watchActiveScreenApp()
         let s = ClientSession(config: cfg, overlay: overlay)
         wire(s)
@@ -1251,7 +1253,7 @@ final class AppState: ObservableObject {
     private func runScreenDescribe(_ request: String) async {
         let jpeg: Data
         do {
-            jpeg = try await ScreenCapturer.currentDisplayJPEG(maxEdge: ScreenDescribe.wantsList(request) ? 1920 : 1280)
+            jpeg = try await ScreenCapturer.currentDisplayJPEG(maxEdge: 1920)
         } catch {
             describing = false
             showProblem(spoken("Экран сейчас недоступен.", "The screen is not available yet."))

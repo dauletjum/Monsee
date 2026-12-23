@@ -46,6 +46,68 @@ enum ScreenDescribe {
         return ["рекоменд", "лент", "справа", "recommend", "up next"].contains { t.contains($0) }
     }
 
+    /// Questions that ask to name or read text, not only the YouTube sidebar.
+    static func wantsExactRead(_ text: String) -> Bool {
+        let t = text.lowercased()
+        if isActionRequest(t) || wantsFeed(t) { return false }
+        return wantsList(t) || ["прочитай", "прочти", "read the", "read this", "what does it say"].contains { t.contains($0) }
+    }
+
+    static func transcriptNote(lines: [ScreenText], russian: Bool) -> String {
+        let rows = lines.prefix(70).map(\.text).filter { $0.count >= 2 }
+        guard !rows.isEmpty else { return "" }
+        let joined = rows.joined(separator: " | ")
+        if russian {
+            return "\nТекст, прочитанный с экрана. Если называешь надпись, копируй её отсюда слово в слово и не исправляй на похожие слова: \(joined)"
+        }
+        return "\nText read from the screen. When you name a label, copy it from here word for word: \(joined)"
+    }
+
+    /// A question to name or read the screen is answered from OCR, so the
+    /// small vision model does not rewrite the visible text.
+    static func ocrReadingAnswer(lines: [ScreenText], russian: Bool) -> String? {
+        let useful = lines.map(\.text).filter { text in
+            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.count >= 4 && !isFeedMeta(t) && t.lowercased() != "новое"
+        }
+        guard useful.count >= 3 else { return nil }
+        var seen = Set<String>()
+        var kept: [String] = []
+        for text in useful {
+            let id = text.lowercased()
+            if seen.insert(id).inserted { kept.append(text) }
+            if kept.count == 14 { break }
+        }
+        guard kept.count >= 3 else { return nil }
+        if russian { return "На экране читается: " + kept.joined(separator: ". ") + "." }
+        return "The screen reads: " + kept.joined(separator: ". ") + "."
+    }
+
+    /// If the model rewrote an on-screen line into similar but wrong words,
+    /// put the OCR line back.
+    static func groundAnswer(_ answer: String, lines: [ScreenText]) -> String {
+        var out = answer
+        for line in lines where line.text.count >= 14 {
+            if out.range(of: line.text, options: .caseInsensitive) != nil { continue }
+            let sentences = out.components(separatedBy: CharacterSet(charactersIn: ".!?\n"))
+            for sentence in sentences {
+                let piece = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard piece.count >= 10, similar(piece, line.text) else { continue }
+                out = out.replacingOccurrences(of: piece, with: line.text)
+                break
+            }
+        }
+        return out
+    }
+
+    static func similar(_ heard: String, _ seen: String) -> Bool {
+        let left = Set(heard.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0.count > 2 })
+        let right = Set(seen.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0.count > 2 })
+        guard left.count >= 2, right.count >= 2 else { return false }
+        let shared = left.intersection(right).count
+        return Double(shared) / Double(max(left.count, right.count)) >= 0.5 && heard.lowercased() != seen.lowercased()
+    }
+
     static func wantsRussian(_ text: String) -> Bool {
         if text.unicodeScalars.contains(where: { (0x0400...0x04FF).contains($0.value) }) { return true }
         return Locale.preferredLanguages.first?.hasPrefix("ru") == true
@@ -242,9 +304,12 @@ enum ScreenDescribe {
             await onSentence(spoken)
             return spoken
         }
-        let image = shrink(jpeg, maxEdge: wantsList(request) ? 1280 : maxEdge).base64EncodedString()
-        let ocr = lines.prefix(60).map(\.text).joined(separator: " | ")
-        let content = prompt(for: request) + (ocr.isEmpty ? "" : "\nТекст с экрана, копируй его точно: \(ocr)")
+        if wantsExactRead(request), let spoken = ocrReadingAnswer(lines: lines, russian: wantsRussian(request)) {
+            await onSentence(spoken)
+            return spoken
+        }
+        let image = shrink(jpeg, maxEdge: 1280).base64EncodedString()
+        let content = prompt(for: request) + transcriptNote(lines: lines, russian: wantsRussian(request))
         let body: [String: Any] = [
             "model": MonseeApp.model,
             "stream": true,
@@ -293,7 +358,7 @@ enum ScreenDescribe {
             }
         }
         let raw = cleaned(full)
-        let text = raw.contains("\n") ? uniqueLines(raw) : uniqueSentences(raw)
+        let text = groundAnswer(raw.contains("\n") ? uniqueLines(raw) : uniqueSentences(raw), lines: lines)
         if spoken.isEmpty {
             await onSentence(text)
         } else if text.lowercased().hasPrefix(spoken.lowercased()) {

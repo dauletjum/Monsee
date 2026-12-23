@@ -747,15 +747,15 @@ class Session:
                         f.meta.update(
                             {k: d[k] for k in ("display", "scale", "changed_rect", "region", "windows") if k in d}
                         )
+                        whole_screen = self.capture_mode == "screen"
+                        cropped_app = self.capture_mode == "app" and self.target_app and f.meta.get("region")
                         if (
                             (d.get("ocr_pending") is True or "ocr" in d)
-                            and self.capture_mode == "app"
-                            and self.target_app
+                            and (whole_screen or cropped_app)
                             and not self.local
                             and self.frame_hold(f) is None
-                            and f.meta.get("region")
                         ):
-                            f.meta["screen_app"] = self.target_app
+                            f.meta["screen_app"] = self.target_app or "screen"
                             if "ocr" in d:
                                 f.meta["screen_ocr"] = read_ocr(d["ocr"], f.width, f.height)
                                 f.meta.pop("ocr_pending", None)

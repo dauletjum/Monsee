@@ -69,4 +69,24 @@ import Testing
         #expect(!answer.contains("No Text To Speech"))
         #expect(answer.contains("Поиск"))
     }
+
+    @Test func aMisreadLineIsReplacedWithTheScreenText() {
+        let lines = [ScreenText(text: "Самая быстрорастущая страна региона", rect: [10, 10, 200, 16], confidence: 0.9)]
+        let fixed = ScreenDescribe.groundAnswer("Самая быстрая реакция страна региона.", lines: lines)
+        #expect(fixed.contains("быстрорастущая"))
+        #expect(!fixed.contains("быстрая реакция"))
+    }
+
+    @Test func readingAnyScreenUsesTheRecognizedText() {
+        #expect(ScreenDescribe.wantsExactRead("прочитай комментарии"))
+        #expect(!ScreenDescribe.wantsExactRead("назови какие видео в рекомендательной ленте"))
+        let lines = [
+            ScreenText(text: "Первый комментарий", rect: [1, 1, 80, 12], confidence: 0.9),
+            ScreenText(text: "Второй комментарий", rect: [1, 20, 80, 12], confidence: 0.9),
+            ScreenText(text: "Третий комментарий", rect: [1, 40, 80, 12], confidence: 0.9),
+        ]
+        let answer = ScreenDescribe.ocrReadingAnswer(lines: lines, russian: true) ?? ""
+        #expect(answer.contains("Первый комментарий"))
+        #expect(answer.contains("Третий комментарий"))
+    }
 }
