@@ -402,6 +402,30 @@ import Testing
         #expect(poster.log.allSatisfy { $0.1 == .system })
     }
 
+    @Test func aNamedClickNeverUsesTheApplicationCoveringItsTarget() {
+        let poster = RecordingPoster()
+        let executor = Executor(mode: .drive, poster: poster)
+        let target = ProcessIdentity(pid: 42, startSec: 1, startUsec: 0)
+        executor.targetAlive = { $0 == target }
+        var covered = true
+        let targetWindow = StackedWindow(x: 100, y: 100, w: 200, h: 100, isTarget: true)
+        let coveringWindow = StackedWindow(x: 120, y: 120, w: 60, h: 40, isTarget: false, owner: "Mail")
+        executor.clickStackForProcess = { pid in
+            #expect(pid == target.pid)
+            return covered ? [coveringWindow, targetWindow] : [targetWindow]
+        }
+        let mapping = Mapping(shotW: 1000, shotH: 1000,
+                              display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 1000, heightPt: 1000, scale: 1))
+        let command = Command.click(x: 150, y: 150, button: .left, count: 1)
+
+        let refused = executor.execute(command, mapping: mapping, clickTarget: target)
+        #expect(!refused.ok && refused.localNote == "Blocked by Mail")
+        #expect(poster.log.isEmpty)
+        covered = false
+        #expect(executor.execute(command, mapping: mapping, clickTarget: target).ok)
+        #expect(poster.log.map(\.0.kind) == [.mouseMove, .mouseDown, .mouseUp])
+    }
+
     /// Drive mode posts HID events, which land on whatever is under the
     /// point: in Private mode, a press off the target's windows posts nothing
     /// and returns an error line the planner can act on.

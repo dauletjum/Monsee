@@ -85,6 +85,30 @@ import FreefallCore
         #expect(pill.contains(".keyboardShortcut(.cancelAction)"))
     }
 
+    @Test func localConfirmationUsesTheSameSettleAndCancelRules() {
+        let (m, b) = model()
+        var local: [Bool] = []
+        m.requestConfirm(id: "file", summary: "Move the test file", countdown: 10) { local.append($0) }
+        b.t = 100.2
+        m.answerConfirm(true)
+        #expect(local.isEmpty)
+        m.set(state: .paused)
+        #expect(local == [false])
+        m.answerConfirm(true)
+        #expect(local == [false])
+        #expect(b.answers.count == 1 && b.answers[0] == ("c1", false))
+
+        m.requestConfirm(id: "new-file", summary: "Move the test file", countdown: 10) { local.append($0) }
+        b.t = 101
+        b.injected = "agent input"
+        m.answerConfirm(true)
+        #expect(local == [false])
+        b.injected = nil
+        m.answerConfirm(true)
+        #expect(local == [false, true])
+        #expect(b.answers.count == 1)
+    }
+
     // MARK: Freefall's own input
 
     @Test func theExecutorMarksTheTimeItActs() {

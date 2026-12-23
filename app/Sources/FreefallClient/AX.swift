@@ -199,7 +199,7 @@ public enum AXPermission {
 public enum Apps {
     public static func find(_ nameOrBundle: String) -> NSRunningApplication? {
         let q = nameOrBundle.lowercased()
-        let apps = NSWorkspace.shared.runningApplications
+        let apps = NSWorkspace.shared.runningApplications.filter { $0.processIdentifier > 0 && !$0.isTerminated }
         return apps.first { $0.bundleIdentifier?.lowercased() == q }
             ?? apps.first { $0.localizedName?.lowercased() == q }
             ?? apps.first { $0.executableURL?.lastPathComponent.lowercased() == q }

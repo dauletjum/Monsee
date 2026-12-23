@@ -37,7 +37,19 @@ enum ProductCheck {
           <p role="status" id="status">No conversation selected</p>
           <label for="draft">Message draft</label><textarea id="draft"></textarea>
           <p>No send control. This local file does not use a network.</p>
+          <nav aria-label="Archived conversations">
+            <button type="button" style="font: inherit" onclick="document.getElementById('status').textContent='Archive selected'">Shared Archive</button>
+            <button type="button" style="font: inherit" onclick="document.getElementById('status').textContent='Archive selected'">Shared Archive</button>
+          </nav>
+          <p id="scroll-status" role="status" style="position: fixed; top: 0; right: 1rem; background: white">Page offset: 0</p>
+          <div style="height: 160vh" aria-hidden="true"></div>
         </main>
+        <script>
+          const scrollStatus = document.getElementById('scroll-status');
+          addEventListener('scroll', () => {
+            scrollStatus.textContent = 'Page offset: ' + Math.round(scrollY);
+          });
+        </script>
         """
         do {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -99,6 +111,12 @@ enum ProductCheck {
         checks["confirmation_exposes_cancel"] = has(selfAX, "Cancel", role: "AXButton")
         state.ask("Cancel")
         checks["explicit_cancel_dismisses_confirmation"] = state.overlay.model.confirm == nil
+        state.overlay.model.requestConfirm(id: "fixture-stop", summary: "Confirm the test", countdown: 10)
+        state.ask("Stop")
+        checks["stop_dismisses_pending_confirmation"] = state.overlay.model.confirm == nil && state.label == .paused
+        state.resumeFromStop()
+        state.ask("  ")
+        checks["blank_typed_request_leaves_app_idle"] = state.label != .thinking && !state.describing
         state.voiceLanguage = "ru"
         checks["home_russian_talk_button"] = await until(2) { has(selfAX, "Говорить", role: "AXButton") }
         state.voiceLanguage = "en"
@@ -145,6 +163,12 @@ enum ProductCheck {
                         }
                         if let note = outcome.localNote { details["click_blocker"] = note }
                     }
+                    if command.line.hasPrefix("scroll ") {
+                        let wheel = outcome.planned.first { $0.kind == .scroll }?.dy ?? 0
+                        let direction = wheel > 0 || command.line.hasSuffix(" -480") ? "up" : "down"
+                        details["browser_scroll_\(direction)_dispatch"] = outcome.ok
+                            ? "posted" : outcome.error?.split(separator: ":").first.map(String.init) ?? "refused"
+                    }
                     commandDone(command, outcome)
                 }
                 let error = session.events.error
@@ -153,6 +177,7 @@ enum ProductCheck {
                     error(event)
                 }
             }
+            checks["safari_in_front_before_click"] = safari.isActive
             state.ask("Click \"Orchid Lab\"")
             checks["new_request_leaves_pause"] = state.label != .paused && state.session?.stopped == false
             let ended = await until(16) {
@@ -178,6 +203,56 @@ enum ProductCheck {
                     }
                 }
             }
+            func browserShows(_ label: String) -> Bool {
+                fixtureWindow().map { has($0, label) } ?? false
+            }
+            if posted && checks["safari_click_changes_conversation"] == true {
+                state.ask("Click \"Orchid\"")
+                checks["browser_partial_label_refused"] = await until(5) { state.answerIsProblem }
+                checks["browser_partial_label_does_not_change_conversation"] = browserShows("Orchid conversation open")
+
+                state.ask("Click \"Shared Archive\"")
+                checks["browser_duplicate_label_refused"] = await until(5) { state.answerIsProblem }
+                checks["browser_duplicate_label_does_not_change_conversation"] = browserShows("Orchid conversation open")
+
+                state.ask("Click \"Maple Lab\"")
+                checks["browser_second_exact_label_changes_conversation"] = await until(12) {
+                    browserShows("Maple conversation open")
+                }
+                func scrollOffset() -> Int? {
+                    guard let status = fixtureWindow()?.first(maxNodes: 500, where: {
+                        [$0.title, $0.label, $0.value ?? ""].contains(where: { $0.hasPrefix("Page offset: ") })
+                    }) else { return nil }
+                    return [status.title, status.label, status.value ?? ""].lazy
+                        .filter { $0.hasPrefix("Page offset: ") }
+                        .compactMap { Int($0.dropFirst("Page offset: ".count)) }.first
+                }
+                state.ask("Scroll down")
+                checks["browser_scroll_down_changes_page"] = await until(12) {
+                    (scrollOffset() ?? 0) > 0
+                }
+                _ = await until(15) { !state.describing }
+                let lower = scrollOffset()
+                details["browser_offset_after_down"] = lower.map(String.init)
+                // Each scroll starts with the synthetic browser window in front.
+                // A different app taking focus remains a legitimate refusal.
+                _ = safari.activate()
+                _ = fixtureWindow()?.perform(kAXRaiseAction)
+                checks["safari_refocus_before_scroll_up"] = await until(3) { safari.isActive }
+                state.ask("Scroll up")
+                checks["browser_scroll_up_reduces_offset"] = await until(12) {
+                    guard let lower, let current = scrollOffset() else { return false }
+                    return current < lower
+                }
+                details["browser_offset_after_up"] = scrollOffset().map(String.init)
+                if checks["browser_scroll_up_reduces_offset"] == false {
+                    details["browser_scroll_up_answer"] = state.answerIsProblem ? "error" : (state.answer == nil ? "pending" : "reported success")
+                }
+                state.ask("Describe this screen")
+                checks["description_after_actions_completes"] = await until(22) {
+                    !state.describing && !state.answerIsProblem && state.answer != nil
+                }
+            }
             state.stop()
             if let session = state.session,
                let pcm = try? await VoiceCheck.synthesize("Stop.", locale: Locale(identifier: "en-US")) {
@@ -188,17 +263,66 @@ enum ProductCheck {
                     route?(text, stop)
                 }
                 state.resumeFromStop()
-                session.beginTalk()
-                for (i, start) in stride(from: 0, to: pcm.count, by: 4_800).enumerated() {
-                    let end = min(start + 4_800, pcm.count)
-                    session.sendAudio(pcm.subdata(in: start..<end), seq: UInt32(i + 1))
-                }
-                session.endAudio()
+                sendPCM(pcm, to: session)
                 checks["local_voice_recognizes_stop"] = await until(15) { recognized }
                 checks["local_voice_stop_reaches_app"] = state.label == .paused && session.stopped
                 session.events.transcribed = route
             } else {
                 checks["local_voice_fixture"] = false
+            }
+        }
+        // Use the real whole-screen command path to open a standard folder.
+        // Read only the Finder window name and compare it locally.
+        state.captureMode = .screen
+        let finder = NSWorkspace.shared.runningApplications.first {
+            $0.bundleIdentifier == "com.apple.finder" && $0.processIdentifier > 0
+        }
+        let homeDownloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        let downloadsNames = [homeDownloads?.lastPathComponent, homeDownloads.flatMap { try? $0.resourceValues(forKeys: [.localizedNameKey]).localizedName }].compactMap { $0 }
+        var openAcknowledgement: Bool?
+        checks["whole_screen_session_after_private"] = await until(15) {
+            state.status == .connected && state.session?.lastScreenJPEG != nil
+        }
+        if let session = state.session, checks["whole_screen_session_after_private"] == true {
+            let commandDone = session.events.commandDone
+            session.events.commandDone = { command, outcome in
+                if command.line == "open \"Downloads\"" {
+                    openAcknowledgement = outcome.ok
+                    details["downloads_executor_error"] = outcome.error?.split(separator: ":").first.map(String.init)
+                }
+                commandDone(command, outcome)
+            }
+            state.ask("Open Downloads")
+            checks["monsee_downloads_reports_success"] = await until(17) {
+                state.answer?.hasPrefix("Opened Downloads.") == true
+            }
+            checks["monsee_downloads_executor_acknowledged"] = openAcknowledgement == true
+            checks["monsee_downloads_activates_finder"] = await until(4) {
+                finder?.isActive == true
+            }
+            checks["monsee_downloads_shows_folder"] = finder.map {
+                AXNode.application(pid: $0.processIdentifier).windows.contains { downloadsNames.contains($0.title) }
+            } ?? false
+            state.stop()
+            if let pcm = try? await VoiceCheck.synthesize("Открой загрузки.", locale: Locale(identifier: "ru-RU")) {
+                var recognized = false
+                let route = session.events.transcribed
+                session.events.transcribed = { text, stop in
+                    recognized = !stop && SpokenTask.direct(text) == .downloads
+                    route?(text, stop)
+                }
+                state.voiceLanguage = "ru"
+                openAcknowledgement = nil
+                state.resumeFromStop()
+                sendPCM(pcm, to: session)
+                checks["local_voice_recognizes_downloads"] = await until(15) { recognized }
+                checks["local_voice_downloads_reports_success"] = await until(17) {
+                    openAcknowledgement == true && state.answer?.hasPrefix("Открыл Загрузки.") == true
+                }
+                session.events.transcribed = route
+                state.stop()
+            } else {
+                checks["local_voice_downloads_fixture"] = false
             }
         }
         state.session?.close()
@@ -228,6 +352,15 @@ enum ProductCheck {
             checks["textedit_opens_test_document"] = false
         }
         return result()
+    }
+
+    private static func sendPCM(_ pcm: Data, to session: ClientSession) {
+        session.beginTalk()
+        for (i, start) in stride(from: 0, to: pcm.count, by: 4_800).enumerated() {
+            let end = min(start + 4_800, pcm.count)
+            session.sendAudio(pcm.subdata(in: start..<end), seq: UInt32(i + 1))
+        }
+        session.endAudio()
     }
 
     private static func open(_ item: URL, in bundle: String) async -> NSRunningApplication? {

@@ -108,6 +108,7 @@ public final class BuddyModel: ObservableObject {
     public var pillRect: CGRect?
     public var onStop: (() -> Void)?
     public var onConfirm: ((String, Bool) -> Void)?
+    private var localConfirmation: (id: String, reply: (Bool) -> Void)?
 
     var flight: Flight?
     var landing: [(Double, () -> Void)] = []
@@ -148,7 +149,7 @@ public final class BuddyModel: ObservableObject {
             // on the reply. Leaving the waiting state answers no.
             confirm = nil
             cancelPreview()  // the previewed line will not run
-            onConfirm?(c.id, false)
+            replyToConfirmation(c.id, approved: false)
         }
     }
 
@@ -189,7 +190,12 @@ public final class BuddyModel: ObservableObject {
         return injected
     }
 
-    public func requestConfirm(id: String, summary: String, countdown: Double) {
+    public func requestConfirm(id: String, summary: String, countdown: Double, localReply: ((Bool) -> Void)? = nil) {
+        if let previous = confirm, previous.id != id {
+            confirm = nil
+            replyToConfirmation(previous.id, approved: false)
+        }
+        localConfirmation = localReply.map { (id, $0) }
         confirm = Confirm(id: id, summary: summary, total: max(1, countdown), start: clock())
         set(state: .waiting, text: "Waiting for you")
         Announcer.shared.announce("\(MonseeApp.name) wants to \(summary.lowercased()) in \(Int(countdown)) seconds", high: true)
@@ -208,8 +214,17 @@ public final class BuddyModel: ObservableObject {
         }
         confirm = nil
         if !approved { cancelPreview() }  // declined or timed out: the previewed line will not run
-        onConfirm?(c.id, approved)
         set(state: approved ? .working : .idle)
+        replyToConfirmation(c.id, approved: approved)
+    }
+
+    private func replyToConfirmation(_ id: String, approved: Bool) {
+        if let local = localConfirmation, local.id == id {
+            localConfirmation = nil
+            local.reply(approved)
+        } else {
+            onConfirm?(id, approved)
+        }
     }
 
     public func hoverConfirm(_ inside: Bool) {

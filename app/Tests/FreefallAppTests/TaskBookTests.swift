@@ -96,3 +96,21 @@ private func step(_ id: String, _ line: String) -> Step {
     #expect(!tasks.contains { $0.id == "stale" })
     #expect(tasks.contains { $0.title == "B" && $0.state == "active" })
 }
+
+@MainActor
+@Test func successfulOpenAcknowledgementSurvivesStoppedTaskButScrollDoesNot() {
+    let command = #"open "Downloads""#
+    var tasks: [TaskRecord] = []
+    TaskBook.update(TaskUpdated(taskID: "1", state: "active", title: command), session: "s", mode: "drive", in: &tasks)
+    TaskBook.record(Step(id: "c1", line: command, text: "Opened folder", status: .done, via: "workspace"),
+                    session: "s", in: &tasks)
+    TaskBook.update(TaskUpdated(taskID: "1", state: "stopped", title: command), session: "s", mode: "drive", in: &tasks)
+
+    #expect(AppState.instantSucceeded(command: command, task: tasks[0]))
+    #expect(!AppState.instantSucceeded(command: "scroll 10 10 0 480", task: tasks[0]))
+    tasks[0].steps[0].ok = false
+    #expect(!AppState.instantSucceeded(command: command, task: tasks[0]))
+    tasks[0].steps[0].ok = true
+    tasks[0].steps[0].via = "dry-run"
+    #expect(!AppState.instantSucceeded(command: command, task: tasks[0]))
+}

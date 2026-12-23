@@ -336,6 +336,7 @@ public final class ClientSession {
         connection.onEvent = nil
         connection.onOpen = nil
         connection.onClose = nil
+        pendingClick = nil
         halt(nack: nil)
         appObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         appObservers.removeAll()
@@ -522,8 +523,11 @@ public final class ClientSession {
 
     /// `replay: true` (History's replay) asks the brain to start it as a
     /// model task: the title may be model text, so it is never remembered.
-    public func sendText(_ text: String, replay: Bool = false) {
+    private var pendingClick: (line: String, target: ProcessIdentity)?
+
+    public func sendText(_ text: String, replay: Bool = false, clickTarget: ProcessIdentity? = nil) {
         resumeInput()
+        pendingClick = clickTarget.map { (text, $0) }
         send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil))
     }
 
@@ -600,6 +604,7 @@ public final class ClientSession {
     }
 
     public func sendTranscript(_ text: String) {
+        pendingClick = nil
         send(EventType.inputTextAppend, InputTextAppend(text: text, spoken: true))
     }
 
@@ -1259,6 +1264,17 @@ public final class ClientSession {
         let cmd = queue.removeFirst()
         inFlight = cmd
         busy = true
+        let clickTarget: ProcessIdentity?
+        if let expected = pendingClick {
+            guard expected.line == cmd.line else {
+                finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
+                return
+            }
+            clickTarget = expected.target
+        } else {
+            clickTarget = nil
+        }
+
         // An Insert's `type` line, checked before any backend is picked.
         if insertPending, case .type? = CommandParser.parse(cmd.line)?.command {
             insertPending = false
@@ -1329,7 +1345,7 @@ public final class ClientSession {
             guard let self, self.generation == ticket else { return }
             backend.commandCurrent = { [weak self] in self?.generation == ticket }
             defer { backend.commandCurrent = { true } }
-            let out = backend.execute(command, mapping: mapping)
+            let out = backend.execute(command, mapping: mapping, clickTarget: clickTarget)
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
                 self.finish(cmd, out)
@@ -1425,6 +1441,7 @@ public final class ClientSession {
         let needsRelease = inputUnfinished
         let ids = ([inFlight] + queue.map { Optional($0) }).compactMap { $0?.cmd_id }
         queue.removeAll()
+        if scope != nil { pendingClick = nil }
         insertPending = false
         if scope == .escape {
             overlay?.model.answerConfirm(false)

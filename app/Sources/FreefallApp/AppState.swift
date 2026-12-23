@@ -729,14 +729,20 @@ final class AppState: ObservableObject {
 
     /// Frontmost regular app that is not Monsee, else the topmost other app window.
     static func activeScreenApp() -> String? {
+        guard let app = activeScreenApplication() else { return nil }
+        return app.localizedName ?? app.bundleIdentifier ?? String(app.processIdentifier)
+    }
+
+    private static func activeScreenApplication() -> NSRunningApplication? {
         let own = ProcessInfo.processInfo.processIdentifier
         let ownBundle = Bundle.main.bundleIdentifier
         func usable(_ app: NSRunningApplication) -> Bool {
-            app.processIdentifier != own && app.bundleIdentifier != ownBundle && !app.isTerminated
+            app.processIdentifier > 0 && app.processIdentifier != own
+                && app.bundleIdentifier != ownBundle && !app.isTerminated
                 && app.activationPolicy == .regular
         }
         if let front = NSWorkspace.shared.frontmostApplication, usable(front) {
-            return front.localizedName ?? front.bundleIdentifier ?? String(front.processIdentifier)
+            return front
         }
         guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return nil
@@ -745,7 +751,7 @@ final class AppState: ObservableObject {
             guard let layer = window[kCGWindowLayer as String] as? Int, layer == 0,
                   let pid = window[kCGWindowOwnerPID as String] as? pid_t, pid != own,
                   let app = NSRunningApplication(processIdentifier: pid), usable(app) else { continue }
-            return app.localizedName ?? app.bundleIdentifier ?? String(pid)
+            return app
         }
         return nil
     }
@@ -1247,18 +1253,6 @@ final class AppState: ObservableObject {
             speakNow(problem.full)
             return  // the draft stays, so the request can be sent again once it is fixed
         }
-        if let move = pendingMove {
-            pendingMove = nil
-            if !replay, SpokenTask.confirms(t) || SpokenTask.refuses(t) {
-                draft = ""
-                if SpokenTask.confirms(t), Date() < move.expires {
-                    beginLocalRequest { await $0.moveSelectedFile(move) }
-                } else {
-                    speakNow(spoken("Файл не перемещён.", "The file was not moved."))
-                }
-                return
-            }
-        }
         if !replay, SpokenTask.direct(t) != nil {
             startSpokenAction(t)
             draft = ""
@@ -1290,7 +1284,8 @@ final class AppState: ObservableObject {
 
     /// The brain refuses an action until a frame newer than the last stop arrives.
     @discardableResult
-    private func sendWhenScreenReady(_ text: String, replay: Bool, spokenInput: Bool = false) async -> Bool {
+    private func sendWhenScreenReady(_ text: String, replay: Bool, spokenInput: Bool = false,
+                                     clickTarget: ProcessIdentity? = nil) async -> Bool {
         let ready = await waitForFreshFrame()
         guard !Task.isCancelled else { return false }
         guard ready, let session, status == .connected, disclosureAccepted else {
@@ -1300,7 +1295,7 @@ final class AppState: ObservableObject {
         }
         resumeFromStop()
         if spokenInput { session.sendTranscript(text) }
-        else { session.sendText(text, replay: replay) }
+        else { session.sendText(text, replay: replay, clickTarget: clickTarget) }
         return true
     }
 
@@ -1361,6 +1356,9 @@ final class AppState: ObservableObject {
             await speakTaskOutcome(lead: spoken("Экран сейчас недоступен.", "The screen is not available yet."), problem: true, describe: false)
             return
         }
+        let clickTarget = Self.activeScreenApplication().flatMap { app in
+            session?.permitsScreenTarget(app) == true ? ProcessIdentity.of(app.processIdentifier) : nil
+        }
         let size = ScreenDescribe.imageSize(jpeg)
         let lines = await Task.detached(priority: .userInitiated) {
             ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008)
@@ -1370,8 +1368,12 @@ final class AppState: ObservableObject {
             await speakTaskOutcome(lead: spoken("Не удалось однозначно определить строку.", "I could not identify the row."), problem: true)
             return
         }
-        let ok = session?.screenMapping == mapping && !Task.isCancelled
-            ? await runInstant("click \(found.x) \(found.y)") : false
+        let ok: Bool
+        if let clickTarget, session?.screenMapping == mapping, !Task.isCancelled {
+            ok = await runInstant("click \(found.x) \(found.y)", clickTarget: clickTarget)
+        } else {
+            ok = false
+        }
         await speakTaskOutcome(
             lead: ok
                 ? spoken("Нажал: \(found.text).", "Clicked \(found.text).")
@@ -1429,22 +1431,23 @@ final class AppState: ObservableObject {
             )
             return
         }
-        let foreground = NSWorkspace.shared.frontmostApplication
+        let foreground = Self.activeScreenApplication()
         let pid = foreground.flatMap { app in session?.permitsScreenTarget(app) == true ? app.processIdentifier : nil }
+        let clickTarget = pid.flatMap(ProcessIdentity.of)
         let resolution = await Task.detached(priority: .userInitiated) {
             Self.namedTarget(label, pid: pid, mapping: mapping, jpeg: jpeg)
         }.value
         guard !Task.isCancelled else { return }
-        guard let found = resolution, session?.screenMapping == mapping,
+        guard let found = resolution, let clickTarget, session?.screenMapping == mapping,
               expectedApp == nil || pid == expectedApp,
-              NSWorkspace.shared.frontmostApplication?.processIdentifier == foreground?.processIdentifier else {
+              Self.activeScreenApplication()?.processIdentifier == foreground?.processIdentifier else {
             await speakTaskOutcome(
                 lead: spoken("Не нашёл единственную надпись с таким названием.", "I could not find a unique label with that name."),
                 problem: true
             )
             return
         }
-        let ok = await runInstant("click \(found.x) \(found.y)")
+        let ok = await runInstant("click \(found.x) \(found.y)", clickTarget: clickTarget)
         await speakTaskOutcome(
             lead: ok
                 ? spoken("Нажал: \(found.text).", "Clicked \(found.text).")
@@ -1455,27 +1458,28 @@ final class AppState: ObservableObject {
 
     nonisolated private static func namedTarget(_ label: String, pid: pid_t?, mapping: Mapping, jpeg: Data) -> ScreenLayout.Target? {
         if let pid {
-            let app = AXNode.application(pid: pid)
-            AXUIElementSetMessagingTimeout(app.element, 0.2)
-            if let raw = app.attr(kAXFocusedWindowAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() {
-                var pending = [AXNode(raw as! AXUIElement)]
-                var points: [(x: Int, y: Int)] = []
-                let deadline = ProcessInfo.processInfo.systemUptime + 0.45
-                var remaining = 120
+            if let window = focusedActionWindow(pid: pid) {
+                let bounds = window.frame
+                var pending = [window]
+                var target: (x: Int, y: Int, enabled: Bool)?
+                let deadline = ProcessInfo.processInfo.systemUptime + 0.65
+                var remaining = 1_200
                 while remaining > 0, ProcessInfo.processInfo.systemUptime < deadline, let node = pending.popLast() {
                     remaining -= 1
                     if ["AXButton", "AXLink", "AXMenuItem", "AXRow", "AXCheckBox", "AXRadioButton"].contains(node.role),
                        [node.title, node.label, node.value ?? ""].contains(where: {
                            $0.compare(label, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame
                        }),
-                       node.enabled, let frame = node.frame,
+                       let frame = node.frame, !frame.isEmpty,
+                       bounds?.contains(CGPoint(x: frame.midX, y: frame.midY)) != false,
                        let point = mapping.toShot(frame.midX, frame.midY) {
-                        points.append(point)
-                        if points.count > 1 { return nil } // do not pick one duplicate
+                        guard target == nil else { return nil }
+                        target = (point.x, point.y, node.enabled)
                     }
                     pending.append(contentsOf: node.children.reversed())
                 }
-                if pending.isEmpty, let target = points.first {
+                if let target {
+                    guard pending.isEmpty, target.enabled else { return nil }
                     return ScreenLayout.Target(text: label, x: target.x, y: target.y)
                 }
             }
@@ -1484,20 +1488,42 @@ final class AppState: ObservableObject {
         return ScreenLayout.exactTarget(lines: lines, label: label, width: mapping.shotW, height: mapping.shotH)
     }
 
+    nonisolated private static func focusedActionWindow(pid: pid_t) -> AXNode? {
+        let app = AXNode.application(pid: pid)
+        AXUIElementSetMessagingTimeout(app.element, 0.2)
+        guard let raw = app.attr(kAXFocusedWindowAttribute) ?? app.attr(kAXMainWindowAttribute),
+              CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+        return AXNode(raw as! AXUIElement)
+    }
+
+    private func scrollCommand(delta: Int) async -> (line: String, target: ProcessIdentity)? {
+        guard await sharpFrame() != nil, let mapping = session?.screenMapping,
+              let app = Self.activeScreenApplication(), session?.permitsScreenTarget(app) == true,
+              let target = ProcessIdentity.of(app.processIdentifier) else { return nil }
+        let center = await Task.detached(priority: .userInitiated) {
+            Self.focusedActionWindow(pid: target.pid)?.frame.flatMap { mapping.toShot($0.midX, $0.midY) }
+        }.value
+        guard let center, !Task.isCancelled, session?.screenMapping == mapping,
+              Self.activeScreenApplication()?.processIdentifier == target.pid else { return nil }
+        return ("scroll \(center.x) \(center.y) 0 \(delta)", target)
+    }
+
     private func runDirect(_ job: SpokenTask.Direct) async {
-        let size = session?.lastScreenJPEG.map(ScreenDescribe.imageSize) ?? (width: 1280, height: 800)
         let command: String
         let done: String
         let failed: String
+        var target: ProcessIdentity?
         switch job {
-        case .scrollDown:
-            command = "scroll \(size.width / 2) \(size.height / 2) 0 480"
-            done = spoken("Прокрутил вниз.", "Scrolled down.")
+        case .scrollDown, .scrollUp:
             failed = spoken("Не получилось прокрутить.", "Could not scroll.")
-        case .scrollUp:
-            command = "scroll \(size.width / 2) \(size.height / 2) 0 -480"
-            done = spoken("Прокрутил вверх.", "Scrolled up.")
-            failed = spoken("Не получилось прокрутить.", "Could not scroll.")
+            let down = job == .scrollDown
+            guard let scroll = await scrollCommand(delta: down ? 480 : -480) else {
+                await speakTaskOutcome(lead: failed, problem: true)
+                return
+            }
+            command = scroll.line
+            target = scroll.target
+            done = down ? spoken("Прокрутил вниз.", "Scrolled down.") : spoken("Прокрутил вверх.", "Scrolled up.")
         case .back:
             command = "press cmd+["
             done = spoken("Вернулся назад.", "Went back.")
@@ -1522,18 +1548,28 @@ final class AppState: ObservableObject {
                                                     "I cannot move the file. Select one regular file in Finder and check the control mode."), problem: true, describe: false)
                 return
             }
-            pendingMove = move
-            await speakTaskOutcome(
-                lead: spoken("Переместить «\(move.source.lastPathComponent)» в Документы? Скажите да или нет.",
-                             "Move “\(move.source.lastPathComponent)” to Documents? Say yes or no."),
-                problem: false, describe: false
-            )
+            let summary = spoken("Переместить «\(move.source.lastPathComponent)» в Документы?",
+                                 "Move “\(move.source.lastPathComponent)” to Documents?")
+            describing = false
+            label = .waiting
+            overlay.model.requestConfirm(id: UUID().uuidString, summary: summary,
+                                         countdown: max(1, move.expires.timeIntervalSinceNow)) { [weak self] approved in
+                guard let self else { return }
+                if approved {
+                    self.beginLocalRequest { await $0.moveSelectedFile(move) }
+                } else {
+                    self.label = .listening
+                    self.speakNow(self.spoken("Файл не перемещён.", "The file was not moved."))
+                }
+            }
+            speakNow(summary + " " + spoken("Скажите «подтверждаю» или «отмена».",
+                                             "Say confirm or cancel."))
             return
         case .whatChanged:
             await speakScreenChange()
             return
         }
-        let ok = await runInstant(command)
+        let ok = await runInstant(command, clickTarget: target)
         await speakTaskOutcome(lead: ok ? done : failed, problem: !ok)
     }
 
@@ -1668,26 +1704,43 @@ final class AppState: ObservableObject {
     }
 
     /// Send one instant command and wait until that task ends.
-    private func runInstant(_ command: String) async -> Bool {
+    private func runInstant(_ command: String, clickTarget: ProcessIdentity? = nil) async -> Bool {
         guard !Task.isCancelled else { return false }
         instantFailureHint = nil
         localCommands = [command]
         defer { if !Task.isCancelled { localCommands.remove(command) } }
-        return await sendInstant(command)
+        return await sendInstant(command, clickTarget: clickTarget)
     }
 
-    private func sendInstant(_ command: String) async -> Bool {
+    private func sendInstant(_ command: String, clickTarget: ProcessIdentity?) async -> Bool {
         let before = Set(tasks.filter { $0.title == command }.map(\.id))
-        guard await sendWhenScreenReady(command, replay: false) else { return false }
-        let finished = await waitUntil(timeout: 12) {
-            self.tasks.contains { task in
-                task.title == command && !before.contains(task.id) && (task.state == "done" || task.state == "stopped")
+        guard await sendWhenScreenReady(command, replay: false, clickTarget: clickTarget), let currentSession = session else { return false }
+        let prefix = TaskBook.run(session: brainSession, task: "")
+        func commandTask() -> TaskRecord? {
+            tasks.first {
+                $0.title == command && !before.contains($0.id) && $0.run?.hasPrefix(prefix) == true
             }
         }
-        if !finished, !Task.isCancelled { cancelPlanner() }
-        return !Task.isCancelled && finished && tasks.contains { task in
-            task.title == command && !before.contains(task.id) && task.state == "done"
+        let finished = await waitUntil(timeout: 12) {
+            guard self.session === currentSession, let task = commandTask() else { return false }
+            return task.state == "done" || task.state == "stopped"
         }
+        guard !Task.isCancelled, session === currentSession else { return false }
+        let task = commandTask()
+        if !finished { cancelPlanner() }
+        return Self.instantSucceeded(command: command, task: task)
+    }
+
+    static func instantSucceeded(command: String, task: TaskRecord?) -> Bool {
+        guard let task else { return false }
+        if command.hasPrefix("open "),
+           let step = task.steps.last(where: { $0.line == command }) {
+            // An NSWorkspace acknowledgement records the completed open.
+            // A later planner stop cannot undo it. Scrolls and other actions
+            // still depend on their normal task verification.
+            return step.ok && step.via != "dry-run"
+        }
+        return task.state == "done"
     }
 
     /// Say the result immediately. Screen context is interruptible by the next request.
@@ -1893,7 +1946,6 @@ final class AppState: ObservableObject {
 
     private func stop(clientAlreadyStopped: Bool) {
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
-        pendingMove = nil
         cancelLocalRequest()
         freshFrameAfter = Date()
         if listening {
@@ -2284,8 +2336,6 @@ final class AppState: ObservableObject {
     private var explainedTasks: Set<String> = []
     /// Last OCR lines, used by «что изменилось».
     private var lastScreenLines: [String] = []
-    /// A file move waits for a spoken yes.
-    private var pendingMove: FinderMove?
 
     func spoken(_ russian: String, _ english: String) -> String {
         if voiceLanguage == "ru" { return russian }

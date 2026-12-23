@@ -12,6 +12,13 @@ enum ScreenDescribe {
     static let maxTokens = 180
     static let listTokens = 420
 
+    private static let modelSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 60
+        return URLSession(configuration: config)
+    }()
+
     /// A question about what is on screen. Clicks, typing and opening stay with the agent.
     static func isRequest(_ text: String) -> Bool { isReadRequest(text) }
 
@@ -411,10 +418,7 @@ enum ScreenDescribe {
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
         urlRequest.timeoutInterval = 60
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 60
-        config.timeoutIntervalForResource = 60
-        let (bytes, response) = try await URLSession(configuration: config).bytes(for: urlRequest)
+        let (bytes, response) = try await modelSession.bytes(for: urlRequest)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
             throw URLError(.badServerResponse)
         }
@@ -634,7 +638,7 @@ enum ScreenDescribe {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         request.timeoutInterval = 40
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await modelSession.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200,
               let payload = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let message = payload["message"] as? [String: Any],

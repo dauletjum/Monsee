@@ -86,11 +86,15 @@ public final class Executor {
     /// target is not running. Replaceable in tests.
     public lazy var windowStack: () -> [StackedWindow]? = { [unowned self] in
         guard let name = self.targetApp, let pid = Apps.find(name)?.processIdentifier else { return nil }
+        return self.clickStackForProcess(pid)
+    }
+
+    lazy var clickStackForProcess: (pid_t) -> [StackedWindow] = { [unowned self] pid in
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return []
         }
         let own = OwnWindows.snapshot()
-        return Self.clickStack(info, target: pid, own: self.ownPID, ownClickThrough: own.clickThrough, ownTakingClicks: own.takingClicks)
+        return Self.clickStack(info, target: pid, own: ownPID, ownClickThrough: own.clickThrough, ownTakingClicks: own.takingClicks)
     }
 
     /// The windows a HID click can land on, front to back, from
@@ -263,8 +267,11 @@ public final class Executor {
     /// the confirmation pill.
     var injected = InjectedInput.shared
 
-    public func execute(_ cmd: Command, mapping: Mapping?) -> ExecOutcome {
+    public func execute(_ cmd: Command, mapping: Mapping?, clickTarget: ProcessIdentity? = nil) -> ExecOutcome {
         guard commandCurrent() else { return ExecOutcome(ok: false, error: "cancelled", via: "none") }
+        if clickTarget != nil, mode == .background {
+            return ExecOutcome(ok: false, error: "mode_unavailable", via: "none")
+        }
         injected.begin()
         defer { injected.end() }
         let selection = selectedAll
@@ -317,7 +324,14 @@ public final class Executor {
         case .drive:
             // A release without a point (`release_mouse`) always goes through.
             if activateBeforeClick, let cursor, planned.contains(where: { $0.kind == .mouseDown }) {
-                if let why = prepareClick(at: cursor) {
+                if let clickTarget {
+                    var refusal: OffTargetWindow?
+                    withOwnWindowsClickThrough(at: cursor) {
+                        refusal = pinnedClickRefusal(planned, target: clickTarget)
+                    }
+                    if let refusal { return clickRefusal(refusal, planned: planned, cursor: cursor) }
+                }
+                if let why = prepareClick(at: cursor, expectedPID: clickTarget?.pid) {
                     return ExecOutcome(ok: false, error: why, via: "none", planned: planned, cursor: cursor)
                 }
             }
@@ -353,6 +367,7 @@ public final class Executor {
             let t = clock.now()
             do {
                 try withOwnWindowsClickThrough(at: cursor) {
+                    if let clickTarget, let off = pinnedClickRefusal(planned, target: clickTarget) { throw off }
                     if let targetApp, restrictClicksToTarget,
                        planned.contains(where: { $0.kind == .mouseDown || $0.kind == .scroll || ($0.kind == .mouseUp && $0.x != nil) }) {
                         // Check the window stack *as it is at dispatch*, after
@@ -366,9 +381,7 @@ public final class Executor {
                     try postAll(planned, to: .system, keysTo: keysTo, beforeKey: keyGuard)
                 }
             } catch let denied as OffTargetWindow {
-                var out = ExecOutcome(ok: false, error: denied.error, via: "none", planned: planned, cursor: cursor)
-                out.localNote = denied.note
-                return out
+                return clickRefusal(denied, planned: planned, cursor: cursor)
             } catch is TargetLeftFront {
                 // Keys stop only on the pid path, so what went out went to the pid.
                 return ExecOutcome(ok: false, error: Self.targetChanged, via: keysTo != nil ? "pid-events" : "hid-events",
@@ -1043,9 +1056,27 @@ public final class Executor {
         let note: String?
     }
 
+    private func pinnedClickRefusal(_ planned: [OSEvent], target: ProcessIdentity) -> OffTargetWindow? {
+        guard targetAlive(target) else { return OffTargetWindow(error: "stale_target", note: nil) }
+        let stack = clickStackForProcess(target.pid)
+        guard let off = CaptureSource.offTarget(planned, stack: stack, pointer: pointerLocation()) else { return nil }
+        let message = Self.offTarget(app: "the target application", blocker: off.blocker)
+        return OffTargetWindow(error: message.error, note: message.localNote)
+    }
+
+    private func clickRefusal(_ reason: OffTargetWindow, planned: [OSEvent], cursor: CGPoint?) -> ExecOutcome {
+        var outcome = ExecOutcome(ok: false, error: reason.error, via: "none", planned: planned, cursor: cursor)
+        outcome.localNote = reason.note
+        return outcome
+    }
+
     /// Activate once, without retrying a click that may already have landed.
-    func prepareClick(at point: CGPoint) -> String? {
-        guard let pid = Apps.pidAt(point, excluding: [ownPID]) else { return nil }
+    func prepareClick(at point: CGPoint, expectedPID: pid_t? = nil) -> String? {
+        let owner = Apps.pidAt(point, excluding: [ownPID])
+        if let expectedPID, owner != expectedPID {
+            return "off_target_window: another application covers the target"
+        }
+        guard let pid = owner else { return nil }
         if restrictClicksToTarget, let targetApp, Apps.find(targetApp)?.processIdentifier != pid {
             return "off_target_window: another application covers the target"
         }

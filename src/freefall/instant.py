@@ -61,6 +61,7 @@ _SCROLL = re.compile(
     r"^scroll\s+(up|down)(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$",
     re.I,
 )
+_SCROLL_AT = re.compile(r"^scroll (\d{1,5}) (\d{1,5}) (-?\d{1,4}) (-?\d{1,4})$")
 _NUM = {"a": 1, "one": 1, "1": 1, "two": 2, "three": 3, "four": 4, "five": 5}
 _PAGE_SCROLL = re.compile(
     r"^(?:scroll|go|move)\s+(up|down)\s+(?:by\s+)?"
@@ -279,6 +280,11 @@ def match(
         return Intent("type", text=body)
 
     if verb == "open" and rest:
+        if (literal := _quoted(rest)) is not None:
+            name = literal.strip()
+            if 0 < len(name) <= MAX_OPEN_CHARS and _OPEN_NAME.fullmatch(name) and rest[0] not in name:
+                return Intent("open", text=name)
+            return None
         name = re.sub(r"^(the|my)\s+", "", rest, flags=re.I).strip()
         name = re.sub(r"\s(app|application)$", "", name, flags=re.I).strip()
         name = re.sub(r"\sfolder$", "", name, flags=re.I).strip()
@@ -293,6 +299,12 @@ def match(
         ):
             return None
         return Intent("open", text=name)
+
+    if m := _SCROLL_AT.fullmatch(low):
+        x, y, dx, dy = map(int, m.groups())
+        if (dx or dy) and max(abs(dx), abs(dy)) <= MAX_NOTCHES * NOTCH_PX:
+            return Intent("scroll", x=x, y=y, dx=dx, dy=dy)
+        return None
 
     m = _SCROLL.match(low)
     if m:
@@ -394,6 +406,10 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
     x, y = pointer if pointer is not None else (width // 2, height // 2)
     k = intent.kind
     if k == "scroll":
+        if intent.x is not None and intent.y is not None:
+            if not (0 <= intent.x < width and 0 <= intent.y < height):
+                raise InstantError("scroll point is outside the screen")
+            x, y = intent.x, intent.y
         dy = intent.dy
         if intent.pages:
             dy = int(math.copysign(max(NOTCH_PX, round(abs(intent.pages) * height * PAGE_FRACTION)), intent.pages))

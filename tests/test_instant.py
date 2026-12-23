@@ -610,3 +610,35 @@ def test_open_refusals_stay_instant_and_never_call_planner(
 
     asyncio.run(run())
     assert net.calls == []
+
+
+@pytest.mark.parametrize(
+    ("request_text", "expected"),
+    [
+        ('open "Downloads"', "Downloads"),
+        ('open "Discord"', "Discord"),
+        ('open "A Folder"', "A Folder"),
+        ('open "Example App"', "Example App"),
+        ('open "Notes" and type hello', None),
+        ('open "Notes" and type "hello"', None),
+        ("open 'Notes' and type 'hello'", None),
+        ('open ""', None),
+    ],
+)
+def test_literal_open_does_not_require_a_planner(request_text, expected):
+    result = instant.match(request_text)
+    if expected is None:
+        assert result is None
+    else:
+        assert result == instant.Intent("open", text=expected)
+        assert instant.plan(result, 640, 400) == [f'open "{expected}"']
+
+
+@pytest.mark.parametrize("delta", [-480, 480])
+def test_scroll_at_proven_point_keeps_direction_and_point(delta):
+    text = f"scroll 23 40 0 {delta}"
+    intent = instant.match(text)
+    assert instant.plan(intent, 640, 400) == [text]
+    with pytest.raises(instant.InstantError, match="outside the screen"):
+        instant.plan(intent, 20, 400)
+    assert instant.match(text + " and open Downloads") is None

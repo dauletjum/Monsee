@@ -7,7 +7,11 @@ struct MonseeHomeView: View {
     @ObservedObject var state: AppState
     var openSettings: () -> Void = {}
     var maximumHeight: CGFloat?
-    @FocusState private var askFocused: Bool
+    private enum Control: Hashable {
+        case talk, stop, describe, cancel, confirm, command, send, repeatAnswer, speech, settings, quit
+    }
+
+    @FocusState private var focus: Control?
     @State private var confirmation: BuddyModel.Confirm?
 
     var body: some View {
@@ -27,7 +31,19 @@ struct MonseeHomeView: View {
         .frame(width: 420)
         .frame(maxHeight: maximumHeight)
         .background(P.surface)
-        .onReceive(state.overlay.model.$confirm) { confirmation = $0 }
+        .defaultFocus($focus, .command)
+        .task {
+            if confirmation == nil { focus = .command }
+        }
+        .onReceive(state.overlay.model.$confirm) { next in
+            let previous = confirmation
+            confirmation = next
+            if let next, next.id != previous?.id {
+                focus = .cancel
+            } else if next == nil, focus == .cancel || focus == .confirm {
+                focus = .command
+            }
+        }
     }
 
     private var header: some View {
@@ -43,23 +59,43 @@ struct MonseeHomeView: View {
             Text(modelLine)
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(P.ink2)
+            Text(shortcutHint)
+                .font(.system(size: 13))
+                .foregroundStyle(P.ink2)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Monsee. \(statusLine). \(modelLine)")
+        .accessibilityLabel("Monsee. \(statusLine). \(modelLine). \(shortcutHint)")
         .onAppear { state.refreshModelStatus() }
     }
 
+    private func keyboardButton<Label: View>(
+        _ control: Control,
+        enabled: Bool = true,
+        action: @escaping () -> Void,
+        @ViewBuilder label: () -> Label
+    ) -> some View {
+        Button(action: action, label: label)
+            .focusable(enabled)
+            .focused($focus, equals: control)
+            .onKeyPress(keys: [.space, .return], phases: .down) { _ in
+                guard enabled, focus == control else { return .ignored }
+                action()
+                return .handled
+            }
+            .disabled(!enabled)
+    }
+
     private var speakToggle: some View {
-        Button {
+        keyboardButton(.speech) {
             state.voiceOn.toggle()
-            state.speakNow(state.voiceOn ? state.spoken("Речь включена", "Speech on") : state.spoken("Речь выключена", "Speech off"))
+            if state.voiceOn { state.speakNow(state.spoken("Речь включена", "Speech on")) }
         } label: {
             Text(state.voiceOn ? state.spoken("Речь включена", "Speech on") : state.spoken("Речь выключена", "Speech off"))
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(state.voiceOn ? .white : P.ink)
                 .frame(maxWidth: .infinity)
                 .frame(height: 48)
-                .background(RoundedRectangle(cornerRadius: 12).fill(state.voiceOn ? P.canopy : P.surfaceSunken))
+                .background(RoundedRectangle(cornerRadius: 12).fill(state.voiceOn ? OB.action : P.surfaceSunken))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(state.spoken("Озвучивание ответов", "Spoken answers"))
@@ -69,7 +105,7 @@ struct MonseeHomeView: View {
     }
 
     private var describeButton: some View {
-        Button {
+        keyboardButton(.describe) {
             state.ask(state.spoken("Опиши экран", "Describe this screen"))
         } label: {
             Text(state.spoken("Опиши экран", "Describe screen"))
@@ -77,7 +113,7 @@ struct MonseeHomeView: View {
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
                 .frame(height: 56)
-                .background(RoundedRectangle(cornerRadius: 14).fill(P.canopyDeep))
+                .background(RoundedRectangle(cornerRadius: 14).fill(OB.action))
         }
         .buttonStyle(.plain)
         .accessibilityHint(state.spoken("Рассказывает, что сейчас на экране.", "Speaks what is on the screen."))
@@ -85,7 +121,7 @@ struct MonseeHomeView: View {
 
     private var actionRow: some View {
         HStack(spacing: 10) {
-            Button {
+            keyboardButton(.talk) {
                 state.listening ? state.stopListening() : state.startListening()
             } label: {
                 Text(state.listening ? state.spoken("Хватит слушать", "Stop listening") : state.spoken("Говорить", "Talk"))
@@ -100,7 +136,7 @@ struct MonseeHomeView: View {
                 ? state.spoken("Завершает запись и отправляет команду.", "Finishes recording and sends the request.")
                 : state.spoken("Начинает запись. Нажмите снова, чтобы отправить команду.", "Starts recording. Activate it again to send the request."))
 
-            Button {
+            keyboardButton(.stop) {
                 if state.label == .paused { state.resumeFromStop() } else { state.stop() }
             } label: {
                 Text(state.label == .paused ? state.spoken("Продолжить", "Continue") : state.spoken("Стоп", "Stop"))
@@ -108,7 +144,7 @@ struct MonseeHomeView: View {
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
                     .frame(height: 48)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(state.label == .paused ? P.canopy : P.cutaway))
+                    .background(RoundedRectangle(cornerRadius: 12).fill(state.label == .paused ? OB.action : Color(nsColor: NSColor(hex: 0xA51C39))))
             }
             .buttonStyle(.plain)
             .accessibilityHint(state.label == .paused
@@ -124,11 +160,15 @@ struct MonseeHomeView: View {
                 .accessibilityAddTraits(.isHeader)
             Text(confirmation.summary).fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button(state.spoken("Отмена", "Cancel")) {
+                keyboardButton(.cancel) {
                     if state.overlay.model.confirm?.id == confirmation.id { state.overlay.model.answerConfirm(false) }
+                } label: {
+                    Text(state.spoken("Отмена", "Cancel"))
                 }
-                Button(state.spoken("Подтвердить", "Confirm")) {
+                keyboardButton(.confirm) {
                     if state.overlay.model.confirm?.id == confirmation.id { state.overlay.model.answerConfirm(true) }
+                } label: {
+                    Text(state.spoken("Подтвердить", "Confirm"))
                 }
             }
         }
@@ -148,11 +188,14 @@ struct MonseeHomeView: View {
                 .foregroundStyle(P.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
-            Button(state.spoken("Повторить ответ", "Repeat answer")) { state.repeatLastAnswer() }
+            keyboardButton(.repeatAnswer, enabled: state.spokenAnswer != nil) {
+                state.repeatLastAnswer()
+            } label: {
+                Text(state.spoken("Повторить ответ", "Repeat answer"))
+            }
                 .buttonStyle(.plain)
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(P.ink)
-                .disabled(state.spokenAnswer == nil)
                 .accessibilityHint(state.spoken("Зачитывает последний ответ Monsee.", "Speaks the last Monsee answer again."))
         }
     }
@@ -163,30 +206,46 @@ struct MonseeHomeView: View {
             .textFieldStyle(.plain)
             .font(.system(size: 17))
             .foregroundStyle(P.ink)
-            .focused($askFocused)
+            .focused($focus, equals: .command)
             .onSubmit { state.ask(state.draft) }
             .padding(.horizontal, 14)
             .frame(height: 48)
             .background(RoundedRectangle(cornerRadius: 12).fill(P.surfaceSunken))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(askFocused ? P.canopy : P.hairline, lineWidth: askFocused ? 2 : 1))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(focus == .command ? P.canopy : P.hairline, lineWidth: focus == .command ? 2 : 1))
             .accessibilityLabel(state.spoken("Спроси или дай команду", "Ask a question or give a command"))
-            Button(state.spoken("Отправить", "Send")) { state.ask(state.draft) }
-                .disabled(state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            keyboardButton(.send, enabled: !state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                state.ask(state.draft)
+                focus = .command
+            } label: {
+                Text(state.spoken("Отправить", "Send"))
+            }
         }
     }
 
     private var footer: some View {
         HStack {
-            Button(state.spoken("Настройки", "Settings"), action: openSettings)
+            keyboardButton(.settings, action: openSettings) {
+                Text(state.spoken("Настройки", "Settings"))
+            }
                 .buttonStyle(.plain)
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(P.ink)
             Spacer()
-            Button(state.spoken("Выйти", "Quit")) { NSApp.terminate(nil) }
+            keyboardButton(.quit) {
+                NSApp.terminate(nil)
+            } label: {
+                Text(state.spoken("Выйти", "Quit"))
+            }
                 .buttonStyle(.plain)
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(P.ink)
         }
+    }
+
+    private var shortcutHint: String {
+        let talk = state.companion.talk.display
+        return state.spoken("Удерживайте \(talk), чтобы говорить. Дважды Esc — стоп.",
+                            "Hold \(talk) to talk. Press Escape twice to stop.")
     }
 
     private var statusLine: String {
