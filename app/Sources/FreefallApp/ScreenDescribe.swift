@@ -20,9 +20,9 @@ enum ScreenDescribe {
         if isActionRequest(t) { return false }
         let asks = [
             "screen", "describe", "what is on", "what's on", "what videos", "which videos",
-            "list the", "name the", "read the",
-            "экран", "опиши", "что сейчас", "что происходит", "прочитай", "назови",
-            "какие видео", "какой список", "рекоменд", "лент", "перечисл",
+            "list the", "name the", "read the", "what ", "who ", "which ", "comments", "contacts",
+            "экран", "опиши", "что сейчас", "что происходит", "что написан", "прочитай", "назови",
+            "какие", "кто ", "какой список", "рекоменд", "лент", "перечисл", "комментар", "контакт",
         ]
         return asks.contains { t.contains($0) }
     }
@@ -43,17 +43,21 @@ enum ScreenDescribe {
 
     static func wantsFeed(_ text: String) -> Bool {
         let t = text.lowercased()
-        return ["рекоменд", "лент", "справа", "recommend", "up next"].contains { t.contains($0) }
+        return ["рекоменд", "лент", "recommend", "up next", "видео", "video"].contains { t.contains($0) }
     }
 
-    /// Questions that ask to name or read text, not only the YouTube sidebar.
+    /// Any question that asks to name, list, or read visible text.
     static func wantsExactRead(_ text: String) -> Bool {
         let t = text.lowercased()
-        if isActionRequest(t) || wantsFeed(t) { return false }
-        return wantsList(t) || ["прочитай", "прочти", "read the", "read this", "what does it say"].contains { t.contains($0) }
+        if isActionRequest(t) { return false }
+        if wantsList(t) || wantsFeed(t) { return true }
+        return ["прочитай", "прочти", "read the", "read this", "what does it say", "слева", "справа", "left", "right", "контакт", "comment"].contains { t.contains($0) }
     }
 
-    static func transcriptNote(lines: [ScreenText], russian: Bool) -> String {
+    static func transcriptNote(lines: [ScreenText], russian: Bool, imageWidth: Int = 0, imageHeight: Int = 0) -> String {
+        let blocks = ScreenLayout.blocks(from: lines, width: imageWidth, height: imageHeight)
+        let layout = ScreenLayout.layoutNote(blocks: blocks, width: imageWidth, height: imageHeight, russian: russian)
+        if !layout.isEmpty { return layout }
         let rows = lines.prefix(70).map(\.text).filter { $0.count >= 2 }
         guard !rows.isEmpty else { return "" }
         let joined = rows.joined(separator: " | ")
@@ -63,70 +67,64 @@ enum ScreenDescribe {
         return "\nText read from the screen. When you name a label, copy it from here word for word: \(joined)"
     }
 
-    /// A question to name or read the screen is answered from OCR, so the
-    /// small vision model does not rewrite the visible text.
-    static func ocrReadingAnswer(lines: [ScreenText], request: String, imageWidth: Int, imageHeight: Int, russian: Bool) -> String? {
-        let asked = request.lowercased()
-        let wantsLeft = ["слева", "левой", "left", "контакт", "contact", "друз"].contains { asked.contains($0) }
-        let wantsRight = ["справа", "правой", "right"].contains { asked.contains($0) }
-        let wantsContacts = ["контакт", "contact", "друз", "личн"].contains { asked.contains($0) }
-        let region = lines.filter { line in
-            guard line.rect.count >= 4, imageWidth > 0, imageHeight > 0 else { return true }
-            let midX = line.rect[0] + line.rect[2] / 2
-            let top = line.rect[1]
-            if top < Int(Double(imageHeight) * 0.045) { return false }
-            if wantsLeft { return midX < Int(Double(imageWidth) * 0.34) }
-            if wantsRight { return midX > Int(Double(imageWidth) * 0.66) }
-            return true
+    static func wantsNames(_ text: String) -> Bool {
+        let t = text.lowercased()
+        return ["контакт", "contact", "друз", "участник", "имена", "кто в", "people", "names", "chats"].contains { t.contains($0) }
+    }
+
+    /// Answer from the layout of the screen. A side in the question is optional.
+    static func answerFromScreen(lines: [ScreenText], request: String, imageWidth: Int, imageHeight: Int, russian: Bool) -> String? {
+        let blocks = ScreenLayout.blocks(from: lines, width: imageWidth, height: imageHeight)
+        guard let block = ScreenLayout.choose(blocks: blocks, request: request, width: imageWidth, height: imageHeight) else { return nil }
+        if wantsFeed(request), let feed = feedAnswer(lines: block.lines, imageWidth: imageWidth, imageHeight: imageHeight, russian: russian) {
+            return feed
         }
-        let useful = region.map(\.text).filter { text in
-            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard t.count >= 2, !isFeedMeta(t), !isScreenChrome(t) else { return false }
-            if wantsContacts { return isContactName(t) }
-            return t.count >= 3
-        }
-        guard useful.count >= 2 else { return nil }
+        let namesOnly = wantsNames(request)
         var seen = Set<String>()
         var kept: [String] = []
-        for text in useful {
+        for line in block.lines {
+            let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard text.count >= 2, !isFeedMeta(text), !isScreenChrome(text) else { continue }
+            if namesOnly, !isShortLabel(text) { continue }
             let id = text.lowercased()
             if seen.insert(id).inserted { kept.append(text) }
             if kept.count == 24 { break }
         }
         guard kept.count >= 2 else { return nil }
-        if wantsContacts {
-            if russian { return "Слева контакты: " + kept.joined(separator: ", ") + "." }
-            return "Contacts on the left: " + kept.joined(separator: ", ") + "."
+        let body = kept.joined(separator: namesOnly ? ", " : ". ")
+        let place = spokenPlace(block, width: imageWidth, height: imageHeight, russian: russian, named: ScreenLayout.sideHint(in: request) != nil)
+        if russian { return "\(place): \(body)." }
+        return "\(place): \(body)."
+    }
+
+    static func spokenPlace(_ block: ScreenLayout.Block, width: Int, height: Int, russian: Bool, named: Bool) -> String {
+        if !named {
+            return russian ? "На экране" : "On the screen"
         }
-        if wantsLeft {
-            if russian { return "Слева читается: " + kept.joined(separator: ". ") + "." }
-            return "On the left: " + kept.joined(separator: ". ") + "."
-        }
-        if russian { return "На экране читается: " + kept.joined(separator: ". ") + "." }
-        return "The screen reads: " + kept.joined(separator: ". ") + "."
+        if block.midX < width / 2 { return russian ? "Слева" : "On the left" }
+        if block.midX >= width / 2 { return russian ? "Справа" : "On the right" }
+        return russian ? "На экране" : "On the screen"
+    }
+
+    static func ocrReadingAnswer(lines: [ScreenText], request: String, imageWidth: Int, imageHeight: Int, russian: Bool) -> String? {
+        answerFromScreen(lines: lines, request: request, imageWidth: imageWidth, imageHeight: imageHeight, russian: russian)
     }
 
     static func isScreenChrome(_ text: String) -> Bool {
         let t = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        let menu = ["discord", "file", "edit", "view", "window", "help", "файл", "правка", "вид", "окно", "справка"]
+        let menu = ["file", "edit", "view", "window", "help", "файл", "правка", "вид", "окно", "справка"]
         if menu.contains(t) { return true }
-        if t.contains("stays on this mac") || t.contains("найти или начать") || t.hasPrefix("искать") { return true }
-        if t.contains("декабр") || t.contains("2026") { return true }
+        if t.contains("декабр") || t.range(of: #"^\d{1,2}:\d{2}"#, options: .regularExpression) != nil { return true }
         return false
     }
 
-    /// A contact row is a short name. Status lines under it are longer or are times.
-    static func isContactName(_ text: String) -> Bool {
+    /// A name or short label. A lowercase phrase of several words is usually a status, not a name.
+    static func isShortLabel(_ text: String) -> Bool {
         let t = text.trimmingCharacters(in: CharacterSet(charactersIn: "•· ").union(.whitespacesAndNewlines))
-        if t.count < 2 || t.count > 32 || t.contains("  ") || t.contains("@") { return false }
-        let lower = t.lowercased()
-        let skip = ["друзья", "nitro", "магазин", "задания", "личные сообщения", "direct messages", "в сети", "не беспокоить", "написать"]
-        if skip.contains(where: { lower == $0 || lower.hasPrefix($0) }) { return false }
-        if lower.contains("назад") || lower.contains("играет") || lower.contains("слушает") { return false }
-        if t.range(of: #"^\d{1,2}:\d{2}"#, options: .regularExpression) != nil { return false }
+        if t.count < 2 || t.count > 36 || t.contains("@") { return false }
         let words = t.split(separator: " ")
-        if words.count >= 3, t == t.lowercased() { return false }
-        if words.count == 2, t == t.lowercased() { return false }
+        if words.count > 4 { return false }
+        if words.count >= 2, t == t.lowercased() { return false }
         return t.contains(where: \.isLetter)
     }
 
@@ -170,8 +168,8 @@ enum ScreenDescribe {
             if wantsList(request) {
                 return """
                 Ответь на вопрос пользователя по этому экрану. Вопрос: \(asked)
-                Сначала коротко скажи по-русски, какую область ты читаешь. \
-                Затем назови все пункты, которые видно в этой области, по одному в строке. \
+                Сначала коротко скажи по-русски, какой блок экрана ты читаешь. \
+                Затем назови все пункты из этого блока, по одному в строке. \
                 Для каждого пункта скажи название и автора, только если они читаются на экране. \
                 Если автора не видно, не называй его. Не пропускай видимые пункты. \
                 Когда список закончился, остановись и не начинай его снова. \
@@ -190,7 +188,7 @@ enum ScreenDescribe {
         if wantsList(request) {
             return """
             Answer the user's question from this screen. Question: \(asked)
-            Name every item visible in the area they asked about. \
+            Name every item visible in the block they asked about. \
             For each item, give the title and the author only when both can be read. \
             If the author is not visible, do not invent one. Do not skip visible items and do not repeat one sentence. \
             Do not invent anything. Answer in English.
@@ -238,15 +236,13 @@ enum ScreenDescribe {
 
     static func imageWidth(_ jpeg: Data) -> Int { imageSize(jpeg).width }
 
-    /// Build the recommendation list from OCR lines on the right side of the screen.
-    static func feedAnswer(lines: [ScreenText], imageWidth: Int, russian: Bool) -> String? {
+    /// Build a card list from OCR lines. The cards may sit in any column.
+    static func feedAnswer(lines: [ScreenText], imageWidth: Int, imageHeight: Int = 0, russian: Bool) -> String? {
         guard imageWidth > 0 else { return nil }
-        let right = lines.filter { line in
-            guard line.rect.count >= 4 else { return false }
-            // Titles sit to the right of the thumbnails. The thumbnail badges stay out.
-            return line.rect[0] > Int(Double(imageWidth) * 0.82)
-        }
-        let items = feedItems(right)
+        let height = imageHeight > 0 ? imageHeight : ((lines.compactMap { $0.rect.count >= 4 ? $0.rect[1] + $0.rect[3] : nil }.max() ?? 0) + 40)
+        let blocks = ScreenLayout.blocks(from: lines, width: imageWidth, height: max(height, 1))
+        let cardLines = blocks.first(where: { $0.kind == .cards })?.lines ?? lines
+        let items = feedItems(cardLines)
         guard items.count >= 2 else { return nil }
         if russian {
             let body = items.enumerated().map { index, item in
@@ -255,7 +251,7 @@ enum ScreenDescribe {
                 }
                 return "\(index + 1). \(item.title)."
             }.joined(separator: " ")
-            return "Справа в рекомендациях: \(body)"
+            return "На экране: \(body)"
         }
         let body = items.enumerated().map { index, item in
             if let author = item.author {
@@ -263,7 +259,7 @@ enum ScreenDescribe {
             }
             return "\(index + 1). \(item.title)."
         }.joined(separator: " ")
-        return "On the right, the recommendations are: \(body)"
+        return "On the screen: \(body)"
     }
 
     struct FeedItem: Equatable {
@@ -347,16 +343,13 @@ enum ScreenDescribe {
     /// is called on the main actor as each sentence finishes.
     static func stream(jpeg: Data, request: String, onSentence: @escaping @MainActor (String) -> Void) async throws -> String {
         let lines = readLines(jpeg)
-        if wantsFeed(request), let spoken = feedAnswer(lines: lines, imageWidth: imageWidth(jpeg), russian: wantsRussian(request)) {
-            await onSentence(spoken)
-            return spoken
-        }
-        if wantsExactRead(request), let spoken = ocrReadingAnswer(lines: lines, request: request, imageWidth: imageWidth(jpeg), imageHeight: imageSize(jpeg).height, russian: wantsRussian(request)) {
+        let size = imageSize(jpeg)
+        if wantsExactRead(request), let spoken = answerFromScreen(lines: lines, request: request, imageWidth: size.width, imageHeight: size.height, russian: wantsRussian(request)) {
             await onSentence(spoken)
             return spoken
         }
         let image = shrink(jpeg, maxEdge: 1280).base64EncodedString()
-        let content = prompt(for: request) + transcriptNote(lines: lines, russian: wantsRussian(request))
+        let content = prompt(for: request) + transcriptNote(lines: lines, russian: wantsRussian(request), imageWidth: size.width, imageHeight: size.height)
         let body: [String: Any] = [
             "model": MonseeApp.model,
             "stream": true,

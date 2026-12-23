@@ -79,7 +79,8 @@ import Testing
 
     @Test func readingAnyScreenUsesTheRecognizedText() {
         #expect(ScreenDescribe.wantsExactRead("прочитай комментарии"))
-        #expect(!ScreenDescribe.wantsExactRead("назови какие видео в рекомендательной ленте"))
+        #expect(ScreenDescribe.wantsExactRead("назови какие видео в рекомендательной ленте"))
+        #expect(ScreenDescribe.isReadRequest("какие контакты"))
         let lines = [
             ScreenText(text: "Первый комментарий", rect: [40, 80, 80, 12], confidence: 0.9),
             ScreenText(text: "Второй комментарий", rect: [40, 110, 80, 12], confidence: 0.9),
@@ -114,5 +115,71 @@ import Testing
         #expect(!answer.contains("Edit View"))
         #expect(!answer.contains("mima v komnate"))
         #expect(!answer.contains("Сообщение справа"))
+    }
+
+    @Test func contactsAreFoundEvenWhenTheQuestionDoesNotNameASide() {
+        let lines = [
+            ScreenText(text: "Discord", rect: [20, 8, 60, 16], confidence: 0.9),
+            ScreenText(text: "Aidar", rect: [140, 220, 50, 16], confidence: 0.9),
+            ScreenText(text: "Tostan", rect: [140, 280, 50, 16], confidence: 0.9),
+            ScreenText(text: "Gyarados", rect: [140, 320, 70, 16], confidence: 0.9),
+            ScreenText(text: "Сообщение в чате про встречу", rect: [620, 220, 220, 16], confidence: 0.9),
+            ScreenText(text: "Второй длинный текст сообщения", rect: [620, 260, 220, 16], confidence: 0.9),
+        ]
+        let answer = ScreenDescribe.answerFromScreen(
+            lines: lines,
+            request: "назови контакты",
+            imageWidth: 1200,
+            imageHeight: 800,
+            russian: true
+        ) ?? ""
+        #expect(answer.contains("Aidar"))
+        #expect(answer.contains("Gyarados"))
+        #expect(!answer.contains("Сообщение в чате"))
+        #expect(!answer.contains("Discord"))
+    }
+
+    @Test func videosAreFoundEvenWhenTheQuestionDoesNotSayRight() {
+        let lines = [
+            ScreenText(text: "Текущий ролик на странице", rect: [280, 120, 240, 20], confidence: 0.9),
+            ScreenText(text: "Minecraft Speedrunner", rect: [1040, 70, 160, 18], confidence: 0.9),
+            ScreenText(text: "HIMOTCH •", rect: [1040, 96, 80, 14], confidence: 0.9),
+            ScreenText(text: "1,4 млн просмотров", rect: [1040, 114, 120, 12], confidence: 0.9),
+            ScreenText(text: "Самая быстрорастущая страна", rect: [1040, 170, 180, 18], confidence: 0.9),
+            ScreenText(text: "Поиск •", rect: [1040, 196, 70, 14], confidence: 0.9),
+            ScreenText(text: "4 млн просмотров", rect: [1040, 214, 110, 12], confidence: 0.9),
+        ]
+        let answer = ScreenDescribe.answerFromScreen(
+            lines: lines,
+            request: "назови видео",
+            imageWidth: 1280,
+            imageHeight: 800,
+            russian: true
+        ) ?? ""
+        #expect(answer.contains("Minecraft Speedrunner"))
+        #expect(answer.contains("HIMOTCH"))
+        #expect(answer.contains("быстрорастущая"))
+        #expect(!answer.contains("Текущий ролик"))
+    }
+
+    @Test func commentsAreReadFromTheLongerTextBlock() {
+        let lines = [
+            ScreenText(text: "Aidar", rect: [80, 180, 50, 16], confidence: 0.9),
+            ScreenText(text: "Tostan", rect: [80, 220, 50, 16], confidence: 0.9),
+            ScreenText(text: "Gyarados", rect: [80, 260, 70, 16], confidence: 0.9),
+            ScreenText(text: "Первый комментарий про ролик", rect: [420, 180, 220, 16], confidence: 0.9),
+            ScreenText(text: "Второй комментарий длиннее первого", rect: [420, 220, 240, 16], confidence: 0.9),
+            ScreenText(text: "Третий комментарий тоже на экране", rect: [420, 260, 230, 16], confidence: 0.9),
+        ]
+        let answer = ScreenDescribe.answerFromScreen(
+            lines: lines,
+            request: "прочитай комментарии",
+            imageWidth: 1200,
+            imageHeight: 800,
+            russian: true
+        ) ?? ""
+        #expect(answer.contains("Первый комментарий"))
+        #expect(answer.contains("Третий комментарий"))
+        #expect(!answer.contains("Aidar"))
     }
 }
