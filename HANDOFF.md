@@ -12,8 +12,9 @@
 | Машина | Mac пользователя, Apple silicon, macOS, zsh |
 | Часовой пояс | Asia/Bishkek, UTC+6 |
 | Рабочая ветка | `handoff/redesign-wip` |
-| Проверенный SHA | `6b298fa2cc8327baa3f5f55df7dd7ae7e1fe6c8e` |
-| Удалённая ветка | `origin/handoff/redesign-wip` совпадает с этим SHA |
+| Проверенный SHA кода | `6b298fa2cc8327baa3f5f55df7dd7ae7e1fe6c8e` |
+| SHA этой передачи | `fae170f12366270ba4c43b5ad68502467fe53933` плюс следующий коммит, если эта строка ещё указывает на предыдущий SHA. Сверяй `git rev-parse HEAD`. |
+| Удалённая ветка | После push `origin/handoff/redesign-wip` должен совпасть с локальным HEAD |
 | `origin/main` | `fd06256acdf3131f2e8031b4b43cb9c635098e99` — только короткий README и логотип Monsee поверх стабильной сборки |
 | Стабильная контрольная точка | `checkpoint-04-performance` на `main` (`e48b75bbc8024932dd1db519a67c364c1d6aa07b`) |
 | Redesign в `main` | Не влит |
@@ -31,7 +32,7 @@ git log -8 --oneline
 git rev-parse origin/handoff/redesign-wip
 ```
 
-Если SHA не `6b298fa2cc8327baa3f5f55df7dd7ae7e1fe6c8e`, сначала выясни, что изменилось. Не откатывай чужие коммиты.
+Если HEAD не потомок `6b298fa2cc8327baa3f5f55df7dd7ae7e1fe6c8e`, сначала выясни, что изменилось. Не откатывай чужие коммиты. Код последней живой проверки — `6b298fa`. Коммиты передачи меняют только `HANDOFF.md`, `TASKS.md` и `DEVELOPMENT.md`.
 
 ## 2. Что такое продукт
 
@@ -267,7 +268,8 @@ open -n -W app/build/Monsee.app --args --check-product "$PWD/.scratch/product-ch
 
 Рабочая папка: /Users/daulet/Documents/Codex/2026-12-22/new-chat-2/outputs/Monsee
 Ветка: handoff/redesign-wip
-Базовый SHA: 6b298fa2cc8327baa3f5f55df7dd7ae7e1fe6c8e
+Базовый SHA кода: 6b298fa2cc8327baa3f5f55df7dd7ae7e1fe6c8e
+Сверь фактический HEAD: в нём уже может быть коммит этой передачи.
 
 Сначала прочитай AGENTS.md, HANDOFF.md, TASKS.md и нужную часть DEVELOPMENT.md.
 Сверь git status --short --branch, git rev-parse HEAD и origin/handoff/redesign-wip.
