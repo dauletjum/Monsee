@@ -73,6 +73,7 @@ _ANOTHER_PAGE = re.compile(r"^(?:another|one\s+more|next)\s+(?:full\s+)?(?:page|
 _TAB = re.compile(r"^(?:(?:go|switch)\s+to\s+)?(?:the\s+)?(next|previous|prev)\s+tab$", re.I)
 _ZOOM = re.compile(r"^zoom\s+(in|out)$", re.I)
 _CLICK = re.compile(r"^(?:(double|right)[\s-]+)?click(?:\s+(?:here|there|it|that))?$", re.I)
+_CLICK_AT = re.compile(r"^click\s+(\d{1,5})\s+(\d{1,5})$", re.I)
 # Common app shortcuts, English and Spanish, by exact phrasing only: anything
 # longer ("find Jev on this page", "go back to the inbox") goes to the model.
 # Each is one key chord, so nothing is typed and no text field is involved.
@@ -174,6 +175,8 @@ class Intent:
     dy: int = 0
     button: str = "left"
     count: int = 1
+    x: int | None = None
+    y: int | None = None
     scale: float = 1.0  # repeat: 1 = again, 0.5 = a little more
     pages: float = 0.0  # scroll: signed pages (down > 0); plan() turns it into pixels of the frame
 
@@ -348,6 +351,10 @@ def match(
             return None
         return Intent("press", keys=tuple(keys))
 
+    m = _CLICK_AT.match(low)
+    if m:
+        return Intent("click", x=int(m.group(1)), y=int(m.group(2)))
+
     m = _CLICK.match(low)
     if m:
         modifier = m.group(1)
@@ -404,6 +411,10 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
             raise InstantError(f"open address exceeds {MAX_LINK_CHARS} characters")
         return ["open " + quote(intent.text)]
     if k == "click":
+        if intent.x is not None and intent.y is not None:
+            if not (0 <= intent.x < width and 0 <= intent.y < height):
+                raise InstantError("click point is outside the screen")
+            return [f"click {intent.x} {intent.y}"]
         if pointer is None:
             raise InstantError(
                 "Point at what to click, then hold the talk keys and say “click”: "

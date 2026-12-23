@@ -13,6 +13,9 @@ import Testing
         #expect(!ScreenDescribe.isReadRequest("нажми на первое рекомендованное видео"))
         #expect(!ScreenDescribe.isReadRequest("click the first recommended video"))
         #expect(ScreenDescribe.isActionRequest("нажми на первое рекомендованное видео"))
+        #expect(ScreenDescribe.isActionRequest("ты можешь нажать на третий контакт"))
+        #expect(!ScreenDescribe.isReadRequest("Слушай, ты можешь нажать на третий контакт, который мне написал в дискорде."))
+        #expect(ScreenDescribe.listClickIndex("нажать на третий контакт") == 3)
     }
 
     @Test func describeStillReadsTheScreen() {
@@ -190,5 +193,25 @@ import Testing
         #expect(answer.contains("Первый комментарий"))
         #expect(answer.contains("Третий комментарий"))
         #expect(!answer.contains("Aidar"))
+    }
+
+    @Test func theThirdListRowIsTheClickTarget() {
+        let lines = [
+            ScreenText(text: "Друзья", rect: [40, 80, 60, 16], confidence: 0.9),
+            ScreenText(text: "Магазин", rect: [40, 110, 60, 16], confidence: 0.9),
+            ScreenText(text: "Aidar", rect: [48, 180, 50, 16], confidence: 0.9),
+            ScreenText(text: "скелетон", rect: [48, 220, 70, 16], confidence: 0.9),
+            ScreenText(text: "Tostan", rect: [48, 260, 50, 16], confidence: 0.9),
+            ScreenText(text: "Gyarados", rect: [48, 300, 70, 16], confidence: 0.9),
+            ScreenText(text: "Сообщение в чате", rect: [520, 200, 140, 16], confidence: 0.9),
+        ]
+        let target = ScreenLayout.listTarget(
+            lines: lines,
+            request: "нажать на третий контакт",
+            width: 1200,
+            height: 800,
+            index: 3
+        )
+        #expect(target?.text == "Tostan")
     }
 }

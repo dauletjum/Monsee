@@ -1198,6 +1198,11 @@ final class AppState: ObservableObject {
             draft = ""
             return
         }
+        if ScreenDescribe.listClickIndex(t) != nil {
+            startListClick(t)
+            draft = ""
+            return
+        }
         draft = ""
         Task { @MainActor [weak self] in
             await self?.sendWhenScreenReady(t, replay: replay)
@@ -1248,6 +1253,49 @@ final class AppState: ObservableObject {
         describeTask = Task { @MainActor [weak self] in
             await self?.runScreenDescribe(request)
         }
+    }
+
+    /// Click the Nth repeating row. The small model does not have to guess the point.
+    func startListClick(_ request: String) {
+        describeTask?.cancel()
+        session?.userStop()
+        session?.resumeInput()
+        describing = true
+        answer = nil
+        label = .thinking
+        describeTask = Task { @MainActor [weak self] in
+            await self?.runListClick(request)
+        }
+    }
+
+    private func runListClick(_ request: String) async {
+        guard let index = ScreenDescribe.listClickIndex(request) else {
+            describing = false
+            await sendWhenScreenReady(request, replay: false)
+            return
+        }
+        let jpeg: Data
+        if let live = session?.lastScreenJPEG {
+            jpeg = live
+        } else if let fresh = try? await ScreenCapturer.currentDisplayJPEG(maxEdge: 1280) {
+            jpeg = fresh
+        } else {
+            describing = false
+            showProblem(spoken("Экран сейчас недоступен.", "The screen is not available yet."))
+            return
+        }
+        let size = ScreenDescribe.imageSize(jpeg)
+        let lines = ScreenDescribe.readLines(jpeg)
+        guard let target = ScreenLayout.listTarget(lines: lines, request: request, width: size.width, height: size.height, index: index) else {
+            describing = false
+            await sendWhenScreenReady(request, replay: false)
+            return
+        }
+        describing = false
+        let said = spoken("Нажимаю: \(target.text)", "Clicking \(target.text)")
+        answer = said
+        speakNow(said)
+        await sendWhenScreenReady("click \(target.x) \(target.y)", replay: false)
     }
 
     private func runScreenDescribe(_ request: String) async {
@@ -1806,8 +1854,14 @@ final class AppState: ObservableObject {
     private var answeredReadTask: String?
 
     private func takeOverReadRequest(_ t: TaskUpdated) {
-        guard localOnly, t.state == "active", t.startedByUser, ScreenDescribe.isReadRequest(t.title) else { return }
+        guard localOnly, t.state == "active", t.startedByUser else { return }
         guard answeredReadTask != t.task_id else { return }
+        if ScreenDescribe.listClickIndex(t.title) != nil {
+            answeredReadTask = t.task_id
+            startListClick(t.title)
+            return
+        }
+        guard ScreenDescribe.isReadRequest(t.title) else { return }
         answeredReadTask = t.task_id
         startScreenDescribe(t.title)
     }

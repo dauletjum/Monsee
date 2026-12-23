@@ -136,6 +136,60 @@ enum ScreenLayout {
         return pool.max(by: { proseScore($0) < proseScore($1) })
     }
 
+    struct Target: Equatable {
+        var text: String
+        var x: Int
+        var y: Int
+    }
+
+    /// The Nth repeating row in the list the request is about. `-1` means the last row.
+    static func listTarget(lines: [ScreenText], request: String, width: Int, height: Int, index: Int) -> Target? {
+        let blocks = blocks(from: lines, width: width, height: height)
+        guard let block = choose(blocks: blocks, request: request, width: width, height: height) else { return nil }
+        let rows = repeatingRows(block.lines)
+        guard !rows.isEmpty else { return nil }
+        let row: [ScreenText]
+        if index == -1 { row = rows[rows.count - 1] }
+        else if index >= 1, index <= rows.count { row = rows[index - 1] }
+        else { return nil }
+        guard let line = row.first(where: { ScreenDescribe.isShortLabel($0.text) }) ?? row.first, line.rect.count >= 4 else { return nil }
+        return Target(text: line.text, x: line.rect[0] + line.rect[2] / 2, y: line.rect[1] + line.rect[3] / 2)
+    }
+
+    /// Rows that share a left edge and a steady vertical step. Menus above the list stay out.
+    static func repeatingRows(_ lines: [ScreenText]) -> [[ScreenText]] {
+        let ordered = lines.filter { $0.rect.count >= 4 }.sorted { ($0.rect[1], $0.rect[0]) < ($1.rect[1], $1.rect[0]) }
+        var rows: [[ScreenText]] = []
+        for line in ordered {
+            if var last = rows.last, let anchor = last.first, abs(line.rect[1] - anchor.rect[1]) <= max(10, anchor.rect[3]) {
+                last.append(line)
+                rows[rows.count - 1] = last
+            } else {
+                rows.append([line])
+            }
+        }
+        let items = rows.filter { row in
+            row.contains { ScreenDescribe.isShortLabel($0.text) && !ScreenDescribe.isScreenChrome($0.text) && !ScreenDescribe.isFeedMeta($0.text) }
+        }
+        guard items.count >= 3 else { return items }
+        var best: [[ScreenText]] = []
+        var current: [[ScreenText]] = [items[0]]
+        for row in items.dropFirst() {
+            let prev = current[current.count - 1][0]
+            let here = row[0]
+            let gap = here.rect[1] - (prev.rect[1] + prev.rect[3])
+            let aligned = abs(here.rect[0] - prev.rect[0]) <= 48
+            if aligned, gap >= 4, gap <= 40 {
+                current.append(row)
+            } else {
+                if current.count > best.count { best = current }
+                current = [row]
+            }
+        }
+        if current.count > best.count { best = current }
+        return best.count >= 3 ? best : items
+    }
+
     static func layoutNote(blocks: [Block], width: Int, height: Int, russian: Bool) -> String {
         guard !blocks.isEmpty else { return "" }
         let parts = blocks.enumerated().map { index, block -> String in

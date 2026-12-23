@@ -55,6 +55,7 @@ from ws_test_server import APP_OWNER_TOKEN, owner_fields, socket_dir, ws_connect
         ("press command shift t", "press", dict(keys=("cmd", "shift", "t"))),
         ("press return", "press", dict(keys=("return",))),
         ("click", "click", dict(count=1, button="left")),
+        ("click 153 361", "click", dict(x=153, y=361)),
         ("double click", "click", dict(count=2)),
         ("double\tclick", "click", dict(count=2)),
         ("right-click here", "click", dict(button="right")),

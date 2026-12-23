@@ -31,7 +31,8 @@ enum ScreenDescribe {
         let t = text.lowercased()
         let acts = [
             "click", "press", "tap", "type ", "open ", "scroll",
-            "нажми", "кликн", "открой", "введи", "напиши", "прокрут", "перейди",
+            "нажми", "нажать", "нажмите", "кликн", "кликнуть", "открой", "открыть",
+            "введи", "напиши", "прокрут", "перейди", "выбери", "выбрать", "ткни", "тыкни",
         ]
         return acts.contains { t.contains($0) }
     }
@@ -65,6 +66,24 @@ enum ScreenDescribe {
             return "\nТекст, прочитанный с экрана. Если называешь надпись, копируй её отсюда слово в слово и не исправляй на похожие слова: \(joined)"
         }
         return "\nText read from the screen. When you name a label, copy it from here word for word: \(joined)"
+    }
+
+    /// A click on the Nth item, or on the last one. Nil when the request is not that.
+    static func listClickIndex(_ text: String) -> Int? {
+        guard isActionRequest(text) else { return nil }
+        let t = text.lowercased()
+        let ordinals: [(String, Int)] = [
+            ("десят", 10), ("девят", 9), ("восьм", 8), ("седьм", 7), ("шест", 6),
+            ("пят", 5), ("четвер", 4), ("трет", 3), ("втор", 2), ("перв", 1),
+            ("tenth", 10), ("ninth", 9), ("eighth", 8), ("seventh", 7), ("sixth", 6),
+            ("fifth", 5), ("fourth", 4), ("third", 3), ("second", 2), ("first", 1),
+        ]
+        for (stem, index) in ordinals where t.contains(stem) { return index }
+        if let match = t.range(of: #"\b([1-9]|10)\b"#, options: .regularExpression) {
+            return Int(t[match])
+        }
+        if ["последн", " last"].contains(where: { t.contains($0) }) { return -1 }
+        return nil
     }
 
     static func wantsNames(_ text: String) -> Bool {
