@@ -31,7 +31,6 @@ The main window has Describe screen, Talk, Stop, Speech on/off, and the last ans
 | Describe | One local vision call. The first sentence is spoken before the full answer finishes. |
 | After a command | Monsee says what it did or what failed, then describes the screen with the same request as Describe screen. |
 | Stop | The Stop button, or Esc twice. |
-| Dev model | Separate from the app. Do not run `qwen3-coder:30b` together with the vision model. |
 
 ## Build
 
