@@ -1258,8 +1258,11 @@ final class AppState: ObservableObject {
     /// Click the Nth repeating row. The small model does not have to guess the point.
     func startListClick(_ request: String) {
         describeTask?.cancel()
+        // Stop the planner, then immediately leave the stopped state. A bare
+        // userStop leaves the session paused and the click never runs.
         session?.userStop()
         session?.resumeInput()
+        resumeFromStop()
         describing = true
         answer = nil
         label = .thinking
@@ -1288,6 +1291,9 @@ final class AppState: ObservableObject {
         let lines = ScreenDescribe.readLines(jpeg)
         guard let target = ScreenLayout.listTarget(lines: lines, request: request, width: size.width, height: size.height, index: index) else {
             describing = false
+            // Hand this wording to the brain once. Taking it over again would
+            // stop and restart the same request in a loop.
+            brainOwnsRequest = request
             await sendWhenScreenReady(request, replay: false)
             return
         }
@@ -1852,10 +1858,14 @@ final class AppState: ObservableObject {
     /// Spoken read requests arrive as brain tasks. Answer them from one screen
     /// picture, before the agent starts clicking and repeating one line.
     private var answeredReadTask: String?
+    /// The last spoken request already handed to the brain after a local miss.
+    private var brainOwnsRequest: String?
 
     private func takeOverReadRequest(_ t: TaskUpdated) {
         guard localOnly, t.state == "active", t.startedByUser else { return }
         guard answeredReadTask != t.task_id else { return }
+        if brainOwnsRequest == t.title { return }
+        if brainOwnsRequest != nil, brainOwnsRequest != t.title { brainOwnsRequest = nil }
         if ScreenDescribe.listClickIndex(t.title) != nil {
             answeredReadTask = t.task_id
             startListClick(t.title)

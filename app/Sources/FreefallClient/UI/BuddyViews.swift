@@ -146,14 +146,7 @@ struct MonseePointer: View {
                 .fill(fill)
                 .overlay(PointerShape().stroke(.black.opacity(0.88), lineWidth: 5.2))
                 .overlay(PointerShape().stroke(edge, lineWidth: 2.2))
-            if paused {
-                HStack(spacing: 3) {
-                    RoundedRectangle(cornerRadius: 1).frame(width: 3.2, height: 11)
-                    RoundedRectangle(cornerRadius: 1).frame(width: 3.2, height: 11)
-                }
-                .foregroundStyle(Theme.Palette.holdDeep)
-                .offset(x: 18, y: 20)
-            } else if state == .thinking && !Theme.Motion.reduce {
+            if state == .thinking && !Theme.Motion.reduce {
                 Circle()
                     .trim(from: 0, to: 0.28)
                     .stroke(edge, style: StrokeStyle(lineWidth: 2.4, lineCap: .round))

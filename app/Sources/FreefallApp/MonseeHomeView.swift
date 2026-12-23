@@ -89,18 +89,18 @@ struct MonseeHomeView: View {
             .accessibilityLabel(state.listening ? "Stop listening" : "Talk")
 
             Button {
-                state.stop()
+                if state.label == .paused { state.resumeFromStop() } else { state.stop() }
             } label: {
-                Text(state.spoken("Стоп", "Stop"))
+                Text(state.label == .paused ? state.spoken("Продолжить", "Continue") : state.spoken("Стоп", "Stop"))
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
                     .frame(height: 48)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(P.cutaway))
+                    .background(RoundedRectangle(cornerRadius: 12).fill(state.label == .paused ? P.canopy : P.cutaway))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Emergency stop")
-            .accessibilityHint("Stops speech, listening and the current task.")
+            .accessibilityLabel(state.label == .paused ? "Continue" : "Emergency stop")
+            .accessibilityHint(state.label == .paused ? "Leaves pause so the next command can run." : "Stops speech, listening and the current task.")
         }
     }
 
