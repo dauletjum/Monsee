@@ -167,7 +167,7 @@ enum ScreenLayout {
             "open", "click", "press", "link", "button", "please", "the", "this", "that",
             "select", "choose", "navigate", "member", "name", "user", "with", "discord",
             "пользовател", "участник", "именем", "найди", "найти", "дискорд", "контакт",
-            "беседу", "открой", "чат",
+            "беседу", "открой", "чат", "дискорде",
         ]
         let words = request.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
             .filter { $0.count >= 4 && !stop.contains($0) }

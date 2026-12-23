@@ -266,6 +266,31 @@ import Testing
         #expect(scaled.y == fifth!.y / 2)
     }
 
+    @Test func shortCommandsStayOffTheModel() {
+        #expect(SpokenTask.direct("прокрути вниз") == .scrollDown)
+        #expect(SpokenTask.direct("вернись назад") == .back)
+        #expect(SpokenTask.direct("открой загрузки") == .downloads)
+        #expect(SpokenTask.direct("закрой окно") == .closeWindow)
+        #expect(SpokenTask.direct("повтори ответ") == .repeatAnswer)
+    }
+
+    @Test func openingDirectMessagesClicksThatLabel() {
+        let lines = [
+            ScreenText(text: "Найти или начать беседу", rect: [40, 40, 220, 18], confidence: 0.9),
+            ScreenText(text: "Личные сообщения", rect: [40, 180, 160, 18], confidence: 0.9),
+            ScreenText(text: "Someone of the Cosmos", rect: [80, 420, 180, 16], confidence: 0.9),
+        ]
+        let target = ScreenLayout.namedTarget(
+            lines: lines,
+            request: "Слушай, открой личные сообщения в дискорде.",
+            width: 1200,
+            height: 800
+        )
+        #expect(target?.text == "Личные сообщения")
+        #expect(SpokenTask.opensAppOnly("Слушай, открой дискорд.") == true)
+        #expect(SpokenTask.opensAppOnly("Слушай, открой личные сообщения в дискорде.") == false)
+    }
+
     @Test func aSpokenCosmosNameFindsTheVisibleContact() {
         let lines = [
             ScreenText(text: "Найти или начать беседу", rect: [40, 40, 220, 18], confidence: 0.9),

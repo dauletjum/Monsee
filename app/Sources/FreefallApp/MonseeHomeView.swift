@@ -35,9 +35,13 @@ struct MonseeHomeView: View {
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(P.ink)
                 .accessibilityAddTraits(.isHeader)
+            Text(modelLine)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(P.ink2)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Monsee. \(statusLine)")
+        .accessibilityLabel("Monsee. \(statusLine). \(modelLine)")
+        .onAppear { state.refreshModelStatus() }
     }
 
     private var speakToggle: some View {
@@ -114,6 +118,11 @@ struct MonseeHomeView: View {
                 .foregroundStyle(P.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
+            Button(state.spoken("Повторить ответ", "Repeat answer")) { state.repeatLastAnswer() }
+                .buttonStyle(.plain)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(P.ink)
+                .accessibilityHint("Speaks the last answer again.")
         }
         .accessibilityElement(children: .combine)
     }
@@ -157,6 +166,14 @@ struct MonseeHomeView: View {
             if label == .paused { return state.spoken("Остановлено. Можно снова говорить или описать экран.", "Stopped. Talk or describe to continue.") }
             if label == .idle { return state.spoken("Готов", "Ready") }
             return label.word
+        }
+    }
+
+    private var modelLine: String {
+        switch state.modelReady {
+        case true: return state.spoken("Модель готова", "Model ready")
+        case false: return state.spoken("Модель недоступна", "Model unavailable")
+        case nil: return state.spoken("Проверяю модель", "Checking the model")
         }
     }
 }

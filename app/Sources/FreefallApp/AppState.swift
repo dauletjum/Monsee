@@ -262,6 +262,8 @@ final class AppState: ObservableObject {
     @Published var voiceEngine: SpeechSettings.Engine { didSet { defaults.set(voiceEngine.rawValue, forKey: "voiceEngine"); speechChanged() } }
     @Published var voiceName: String { didSet { defaults.set(voiceName, forKey: "voiceName"); speechChanged() } }
     @Published var voiceRate: Double { didSet { defaults.set(voiceRate, forKey: "voiceRate"); speechChanged() } }
+    @Published var voiceVolume: Double { didSet { defaults.set(voiceVolume, forKey: "voiceVolume"); speechChanged() } }
+    @Published var modelReady: Bool?
 
     /// The Live model's voice plays only with Speak replies on (opt-in, off by
     /// default) and never in a quiet session.
@@ -269,13 +271,34 @@ final class AppState: ObservableObject {
 
     var speechSettings: SpeechSettings {
         SpeechSettings(enabled: voiceOn, engine: localOnly ? (PiperSpeech.available ? .piper : .system) : voiceEngine,
-                       voice: voiceName.isEmpty ? nil : voiceName, rate: voiceRate)
+                       voice: voiceName.isEmpty ? nil : voiceName, rate: voiceRate, volume: voiceVolume)
     }
 
     /// The running session keeps its engine; swap it for the new settings.
     func speechChanged() {
         session?.speakLive = liveVoice
         session?.setSpeech(speechSettings, key: { KeychainStore.read(account: "OPENAI_API_KEY") })
+        testVoice?.stop()
+        testVoice = nil
+    }
+
+    func refreshModelStatus() {
+        AppState.pulledOllamaModels(baseURL: localBaseURL) { [weak self] models in
+            DispatchQueue.main.async { self?.modelReady = models.contains(MonseeApp.model) }
+        }
+    }
+
+    func cue(_ name: String) {
+        NSSound(named: name)?.play()
+    }
+
+    func repeatLastAnswer() {
+        let last = answer?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !last.isEmpty else {
+            speakNow(spoken("Пока нечего повторять.", "There is nothing to repeat yet."))
+            return
+        }
+        speakNow(last)
     }
 
     /// "Play a test reply" (onboarding and Settings > Voice): one fixed line in
@@ -298,10 +321,12 @@ final class AppState: ObservableObject {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard voiceOn, !t.isEmpty else { return }
         session?.stopSpeaking()
+        if testVoice == nil {
+            var s = speechSettings
+            s.enabled = true
+            testVoice = Speech.make(s, openAIKey: { nil })
+        }
         testVoice?.stop()
-        var s = speechSettings
-        s.enabled = true
-        testVoice = Speech.make(s, openAIKey: { nil })
         testVoice?.speak(t)
     }
 
@@ -572,6 +597,7 @@ final class AppState: ObservableObject {
             : (SpeechSettings.Engine(rawValue: d.string(forKey: "voiceEngine") ?? "") ?? .system)
         voiceName = d.string(forKey: "voiceName") ?? ""
         voiceRate = d.object(forKey: "voiceRate") as? Double ?? 0.5
+        voiceVolume = d.object(forKey: "voiceVolume") as? Double ?? 1
         pointerTolerance = PointerTolerance(rawValue: d.string(forKey: "pointerTolerance") ?? "") ?? .standard
         tasks = HistoryStore.load()
         if localOnly {
@@ -1207,7 +1233,7 @@ final class AppState: ObservableObject {
             draft = ""
             return
         }
-        if SpokenTask.browser(t) != nil || ScreenDescribe.isActionRequest(t) {
+        if SpokenTask.direct(t) != nil || SpokenTask.browser(t) != nil || ScreenDescribe.isActionRequest(t) {
             startSpokenAction(t)
             draft = ""
             return
@@ -1267,11 +1293,7 @@ final class AppState: ObservableObject {
     /// Click the Nth repeating row. The small model does not have to guess the point.
     func startListClick(_ request: String) {
         describeTask?.cancel()
-        // Stop the planner, then immediately leave the stopped state. A bare
-        // userStop leaves the session paused and the click never runs.
-        session?.userStop()
-        session?.resumeInput()
-        resumeFromStop()
+        cancelPlanner()
         describing = true
         answer = nil
         label = .thinking
@@ -1329,9 +1351,7 @@ final class AppState: ObservableObject {
     /// Open the browser, a link, a search, or the label the user named.
     func startSpokenAction(_ request: String) {
         describeTask?.cancel()
-        session?.userStop()
-        session?.resumeInput()
-        resumeFromStop()
+        cancelPlanner()
         describing = true
         answer = nil
         label = .thinking
@@ -1341,6 +1361,10 @@ final class AppState: ObservableObject {
     }
 
     private func runSpokenAction(_ request: String) async {
+        if let direct = SpokenTask.direct(request) {
+            await runDirect(direct)
+            return
+        }
         if let browser = SpokenTask.browser(request) {
             await runBrowser(browser)
             return
@@ -1351,12 +1375,25 @@ final class AppState: ObservableObject {
             return
         }
         if let app = SpokenTask.appToOpen(request) {
-            _ = await runInstant("open \"\(app)\"")
-            try? await Task.sleep(for: .milliseconds(1200))
+            let opened = await runInstant("open \"\(app)\"")
+            try? await Task.sleep(for: .milliseconds(800))
+            if SpokenTask.opensAppOnly(request) {
+                describing = false
+                await speakTaskOutcome(
+                    lead: opened
+                        ? spoken("Открыл Discord.", "Opened Discord.")
+                        : spoken("Не получилось открыть Discord.", "Could not open Discord."),
+                    problem: !opened
+                )
+                return
+            }
         }
         guard let jpeg = await sharpFrame() else {
             describing = false
-            showProblem(spoken("Экран сейчас недоступен.", "The screen is not available yet."))
+            await speakTaskOutcome(
+                lead: spoken("Экран сейчас недоступен.", "The screen is not available yet."),
+                problem: true
+            )
             return
         }
         let size = ScreenDescribe.imageSize(jpeg)
@@ -1367,7 +1404,7 @@ final class AppState: ObservableObject {
             describing = false
             if SpokenTask.appToOpen(request) != nil {
                 await speakTaskOutcome(
-                    lead: spoken("Не нашёл этот контакт на экране.", "I could not find that contact on the screen."),
+                    lead: spoken("Не нашёл эту надпись на экране.", "I could not find that label on the screen."),
                     problem: true
                 )
                 return
@@ -1387,6 +1424,48 @@ final class AppState: ObservableObject {
                 : spoken("Не получилось нажать: \(target.text).", "Could not click \(target.text)."),
             problem: !ok
         )
+    }
+
+    private func runDirect(_ job: SpokenTask.Direct) async {
+        describing = false
+        if job == .repeatAnswer {
+            let last = answer?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            await speakTaskOutcome(
+                lead: last.isEmpty ? spoken("Пока нечего повторять.", "There is nothing to repeat yet.") : last,
+                problem: last.isEmpty
+            )
+            return
+        }
+        let size = session?.lastScreenJPEG.map(ScreenDescribe.imageSize) ?? (width: 1280, height: 800)
+        let command: String
+        let done: String
+        let failed: String
+        switch job {
+        case .scrollDown:
+            command = "scroll \(size.width / 2) \(size.height / 2) 0 480"
+            done = spoken("Прокрутил вниз.", "Scrolled down.")
+            failed = spoken("Не получилось прокрутить.", "Could not scroll.")
+        case .scrollUp:
+            command = "scroll \(size.width / 2) \(size.height / 2) 0 -480"
+            done = spoken("Прокрутил вверх.", "Scrolled up.")
+            failed = spoken("Не получилось прокрутить.", "Could not scroll.")
+        case .back:
+            command = "press cmd+["
+            done = spoken("Вернулся назад.", "Went back.")
+            failed = spoken("Не получилось вернуться назад.", "Could not go back.")
+        case .downloads:
+            command = "open \"Downloads\""
+            done = spoken("Открыл Загрузки.", "Opened Downloads.")
+            failed = spoken("Не получилось открыть Загрузки.", "Could not open Downloads.")
+        case .closeWindow:
+            command = "press cmd+w"
+            done = spoken("Закрыл окно.", "Closed the window.")
+            failed = spoken("Окно не закрыто.", "The window was not closed.")
+        case .repeatAnswer:
+            return
+        }
+        let ok = await runInstant(command)
+        await speakTaskOutcome(lead: ok ? done : failed, problem: !ok)
     }
 
     private func runBrowser(_ job: SpokenTask.Browser) async {
@@ -1419,40 +1498,42 @@ final class AppState: ObservableObject {
         return session?.lastScreenJPEG
     }
 
+    /// Stop the planner without leaving the session paused.
+    private func cancelPlanner() {
+        session?.userStop()
+        session?.resumeInput()
+        resumeFromStop()
+    }
+
     /// Send one instant command and wait until that task ends.
     private func runInstant(_ command: String) async -> Bool {
         localCommands.insert(command)
-        await sendWhenScreenReady(command, replay: false)
-        let finished = await waitUntil(timeout: 25) {
-            self.tasks.contains { $0.title == command && ($0.state == "done" || $0.state == "stopped") }
-        }
-        let state = tasks.first { $0.title == command }?.state
-        return finished && state == "done"
+        if await sendInstant(command) { return true }
+        // A stop meant for the previous planner task can cancel this command. Try once more.
+        session?.resumeInput()
+        return await sendInstant(command)
     }
 
-    /// After an action, say what happened, then describe the screen the same way as Describe.
+    private func sendInstant(_ command: String) async -> Bool {
+        let before = Set(tasks.filter { $0.title == command }.map(\.id))
+        session?.resumeInput()
+        await sendWhenScreenReady(command, replay: false)
+        let finished = await waitUntil(timeout: 12) {
+            self.tasks.contains { task in
+                task.title == command && !before.contains(task.id) && (task.state == "done" || task.state == "stopped")
+            }
+        }
+        return finished && tasks.contains { task in
+            task.title == command && !before.contains(task.id) && task.state == "done"
+        }
+    }
+
+    /// Say the short result and return to listening. A second full description
+    /// made the next command wait and could leave the session paused.
     private func speakTaskOutcome(lead: String, problem: Bool) async {
         if problem { showProblem(lead) } else { showAnswer(lead) }
-        let russian = spoken("да", "no") == "да"
-        let request = problem
-            ? ScreenDescribe.afterFailedCommand(russian: russian)
-            : spoken("Опиши экран", "Describe this screen")
-        do {
-            let jpeg = try await ScreenCapturer.currentDisplayJPEG(maxEdge: 1920)
-            let full = try await ScreenDescribe.stream(jpeg: jpeg, request: request) { [weak self] sentence in
-                await MainActor.run { self?.showSpokenAnswer(sentence) }
-            }
-            guard !Task.isCancelled else { return }
-            let clean = full.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !clean.isEmpty, let current = answer, !current.contains(clean) {
-                answer = current + " " + clean
-            }
-            answerIsProblem = problem
-        } catch is CancellationError {
-            return
-        } catch {
-            // The lead already said what happened. A failed description should not hide that.
-        }
+        describing = false
+        resumeFromStop()
         label = .listening
     }
 
@@ -1648,13 +1729,14 @@ final class AppState: ObservableObject {
         label = .paused
         overlay.model.set(state: .paused, text: "Stopped")
         cancelFirstLook("Stopped before it finished.")
+        cue("Pop")
         speakNow(spoken("Остановлено", "Stopped"))
     }
 
     /// Leave pause so the next command, Talk or Describe can run.
     func resumeFromStop() {
         session?.resumeInput()
-        if label == .paused {
+        if label == .paused || session?.stopped == true {
             label = .listening
             overlay.model.set(state: .listening, text: "")
         }
@@ -1835,6 +1917,7 @@ final class AppState: ObservableObject {
         }
         if session == nil || status != .connected { connect() }
         resumeFromStop()
+        cue("Tink")
         mic.deviceID = chosenMicrophone
         session?.beginTalk()
         beginAudioCapture(requiresLive: false)
@@ -2027,7 +2110,7 @@ final class AppState: ObservableObject {
             startListClick(t.title)
             return
         }
-        if SpokenTask.browser(t.title) != nil || (ScreenDescribe.isActionRequest(t.title) && ScreenDescribe.listClickIndex(t.title) == nil) {
+        if SpokenTask.direct(t.title) != nil || SpokenTask.browser(t.title) != nil || (ScreenDescribe.isActionRequest(t.title) && ScreenDescribe.listClickIndex(t.title) == nil) {
             answeredReadTask = t.task_id
             startSpokenAction(t.title)
             return

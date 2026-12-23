@@ -9,11 +9,46 @@ enum SpokenTask {
         case search(String)
     }
 
-    /// An app the request asks to open before looking for a contact.
+    enum Direct: Equatable {
+        case scrollDown
+        case scrollUp
+        case back
+        case downloads
+        case closeWindow
+        case repeatAnswer
+    }
+
+    /// Short commands that should not wait for the model.
+    static func direct(_ text: String) -> Direct? {
+        let t = text.lowercased()
+        if ["повтори", "repeat", "say that again", "ещё раз", "еще раз"].contains(where: { t.contains($0) }) {
+            return .repeatAnswer
+        }
+        if t.contains("прокрути вниз") || t.contains("прокрутить вниз") || t.contains("scroll down") { return .scrollDown }
+        if t.contains("прокрути вверх") || t.contains("прокрутить вверх") || t.contains("scroll up") { return .scrollUp }
+        if t.contains("вернись назад") || t.contains("go back") || t == "назад" || t.hasSuffix(" назад") { return .back }
+        if t.contains("загрузк") || t.contains("downloads") { return .downloads }
+        if t.contains("закрой окно") || t.contains("close the window") || t.contains("close window") { return .closeWindow }
+        return nil
+    }
+
+    /// An app the request asks to open before looking for a visible label.
     static func appToOpen(_ text: String) -> String? {
         let t = text.lowercased()
         if t.contains("дискорд") || t.contains("discord") { return "Discord" }
         return nil
+    }
+
+    /// True when the request only asks to open the app, with no label to click.
+    static func opensAppOnly(_ text: String) -> Bool {
+        guard appToOpen(text) != nil else { return false }
+        let stop: Set<String> = [
+            "слушай", "открой", "открыть", "дискорд", "дискорде", "discord", "пожалуйста",
+            "open", "please", "the",
+        ]
+        let words = text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+            .filter { $0.count >= 4 && !stop.contains($0) }
+        return words.isEmpty
     }
 
     static func browser(_ text: String) -> Browser? {

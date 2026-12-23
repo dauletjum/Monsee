@@ -504,6 +504,15 @@ struct SettingsView: View {
                     Text("Fast").font(T.caption).foregroundStyle(P.ink3)
                 }
                 .disabled(!state.voiceOn)
+                HStack {
+                    Text("Volume").accessibilityHidden(true)
+                    Spacer()
+                    Text("Quiet").font(T.caption).foregroundStyle(P.ink3)
+                    Slider(value: $state.voiceVolume, in: 0...1).frame(width: 150)
+                        .accessibilityLabel("Speech volume")
+                    Text("Loud").font(T.caption).foregroundStyle(P.ink3)
+                }
+                .disabled(!state.voiceOn)
                 LabeledContent("Test") {
                     Button("Play a test reply") { state.playTestReply() }
                         .accessibilityHint("Speaks one sample line in the chosen voice. No microphone needed.")

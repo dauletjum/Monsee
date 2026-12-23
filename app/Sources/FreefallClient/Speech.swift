@@ -36,12 +36,15 @@ public struct SpeechSettings: Equatable, Sendable {
     public var voice: String?
     /// 0...1, 0.5 is normal speed.
     public var rate: Double = 0.5
+    /// 0...1. Applied to the spoken reply.
+    public var volume: Double = 1
 
-    public init(enabled: Bool = false, engine: Engine = .system, voice: String? = nil, rate: Double = 0.5) {
+    public init(enabled: Bool = false, engine: Engine = .system, voice: String? = nil, rate: Double = 0.5, volume: Double = 1) {
         self.enabled = enabled
         self.engine = engine
         self.voice = voice
         self.rate = rate
+        self.volume = volume
     }
 
     public static let cloudVoices = ["alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer"]
@@ -52,10 +55,10 @@ public enum Speech {
     /// voice needs an OpenAI key; without one the on-device voice speaks.
     public static func make(_ s: SpeechSettings, openAIKey: () -> String?) -> SpeechEngine? {
         guard s.enabled else { return nil }
-        let fallback = SystemSpeech(voice: s.engine == .system ? s.voice : nil, rate: s.rate)
+        let fallback = SystemSpeech(voice: s.engine == .system ? s.voice : nil, rate: s.rate, volume: s.volume)
         let local: SpeechEngine
         if (s.engine == .piper || (MonseeApp.active && s.engine == .system)) && PiperSpeech.available {
-            local = PiperSpeech(rate: s.rate, fallback: fallback)
+            local = PiperSpeech(rate: s.rate, volume: s.volume, fallback: fallback)
         } else {
             local = fallback
         }
@@ -75,12 +78,14 @@ public final class SystemSpeech: SpeechEngine {
     public var isSpeaking: Bool { synth.isSpeaking }
     let voice: AVSpeechSynthesisVoice?
     let rate: Float
+    let volume: Float
 
-    public init(voice: String? = nil, rate: Double = 0.5) {
+    public init(voice: String? = nil, rate: Double = 0.5, volume: Double = 1) {
         self.voice = voice.flatMap { AVSpeechSynthesisVoice(identifier: $0) }
         // AVSpeechUtterance's own scale: 0...1, default 0.5.
         let lo = Double(AVSpeechUtteranceMinimumSpeechRate), hi = Double(AVSpeechUtteranceMaximumSpeechRate)
         self.rate = Float(lo + (hi - lo) * min(1, max(0, rate)))
+        self.volume = Float(min(1, max(0, volume)))
     }
 
     /// The utterance `speak` plays for a line; nil for a blank one.
@@ -90,6 +95,7 @@ public final class SystemSpeech: SpeechEngine {
         let u = AVSpeechUtterance(string: t)
         u.voice = voice ?? Self.voice(for: t)
         u.rate = rate
+        u.volume = volume
         return u
     }
 
@@ -133,6 +139,7 @@ public final class PiperSpeech: NSObject, SpeechEngine, AVAudioPlayerDelegate {
         return worker != nil || player?.isPlaying == true
     }
     let rate: Double
+    let volume: Float
     let fallback: SpeechEngine
     private let lock = NSLock()
     private var queue: [String] = []
@@ -158,8 +165,9 @@ public final class PiperSpeech: NSObject, SpeechEngine, AVAudioPlayerDelegate {
         }
     }
 
-    public init(rate: Double = 0.5, fallback: SpeechEngine = SystemSpeech()) {
+    public init(rate: Double = 0.5, volume: Double = 1, fallback: SpeechEngine = SystemSpeech()) {
         self.rate = rate
+        self.volume = Float(min(1, max(0, volume)))
         self.fallback = fallback
         super.init()
     }
@@ -253,6 +261,7 @@ public final class PiperSpeech: NSObject, SpeechEngine, AVAudioPlayerDelegate {
                     done.resume()
                     return
                 }
+                audio.volume = volume
                 player = audio
                 playDone = done
                 lock.unlock()
