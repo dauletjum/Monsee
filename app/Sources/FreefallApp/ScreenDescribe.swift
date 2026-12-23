@@ -87,25 +87,6 @@ enum ScreenDescribe {
         return nil
     }
 
-    /// A short spoken picture of the screen after an action. OCR only, so it starts quickly.
-    static func briefScreen(lines: [ScreenText], russian: Bool) -> String {
-        var seen = Set<String>()
-        var kept: [String] = []
-        for line in lines {
-            let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard text.count >= 3, !isScreenChrome(text), !isFeedMeta(text) else { continue }
-            let id = text.lowercased()
-            guard seen.insert(id).inserted else { continue }
-            kept.append(text)
-            if kept.count == 8 { break }
-        }
-        guard !kept.isEmpty else {
-            return russian ? "Текст на экране сейчас не прочитался." : "I could not read the screen just now."
-        }
-        let body = kept.joined(separator: ", ")
-        return russian ? "Сейчас на экране: \(body)." : "On the screen now: \(body)."
-    }
-
     static func wantsNames(_ text: String) -> Bool {
         let t = text.lowercased()
         return ["контакт", "contact", "друз", "участник", "имена", "кто в", "people", "names", "chats"].contains { t.contains($0) }
@@ -222,7 +203,7 @@ enum ScreenDescribe {
             Затем только главный текст. Не перечисляй все кнопки, комментарии, часы и значки. \
             Названия и видимый текст копируй точно, не заменяй похожими словами. \
             Пиши грамотными русскими предложениями. Ничего не выдумывай. Отвечай по-русски.
-            """
+            """ + failedCommandNote(request, russian: true)
         }
         if wantsList(request) {
             return """
@@ -238,7 +219,23 @@ enum ScreenDescribe {
         The first sentence is the main fact: the front window and what is in it. \
         Then only the main text. Do not list every button, comment, clock or icon. \
         Do not invent anything. Answer in English.
-        """
+        """ + failedCommandNote(request, russian: false)
+    }
+
+    /// The same screen description, after a command failed. The model apologizes, then describes.
+    static func afterFailedCommand(russian: Bool) -> String {
+        russian
+            ? "Опиши экран. Предыдущая команда не выполнилась."
+            : "Describe this screen. The previous command failed."
+    }
+
+    private static func failedCommandNote(_ request: String, russian: Bool) -> String {
+        let asked = request.lowercased()
+        guard asked.contains("не выполнилась") || asked.contains("previous command failed") else { return "" }
+        if russian {
+            return " Предыдущая команда не выполнилась. Сначала коротко извинись и скажи, что не получилось. Затем опиши экран."
+        }
+        return " The previous command failed. First apologize briefly and say it did not work. Then describe the screen."
     }
 
     /// Accurate OCR of the captured frame. Titles and channel names are copied

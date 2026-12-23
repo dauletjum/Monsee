@@ -1415,14 +1415,29 @@ final class AppState: ObservableObject {
         return finished && state == "done"
     }
 
-    /// After an action, say what happened and what is on the screen now.
+    /// After an action, say what happened, then describe the screen the same way as Describe.
     private func speakTaskOutcome(lead: String, problem: Bool) async {
-        var text = lead
-        if let jpeg = try? await ScreenCapturer.currentDisplayJPEG(maxEdge: 1920) {
-            let lines = ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008)
-            text += " " + ScreenDescribe.briefScreen(lines: lines, russian: spoken("да", "no") == "да")
+        if problem { showProblem(lead) } else { showAnswer(lead) }
+        let russian = spoken("да", "no") == "да"
+        let request = problem
+            ? ScreenDescribe.afterFailedCommand(russian: russian)
+            : spoken("Опиши экран", "Describe this screen")
+        do {
+            let jpeg = try await ScreenCapturer.currentDisplayJPEG(maxEdge: 1920)
+            let full = try await ScreenDescribe.stream(jpeg: jpeg, request: request) { [weak self] sentence in
+                self?.showSpokenAnswer(sentence)
+            }
+            guard !Task.isCancelled else { return }
+            let clean = full.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !clean.isEmpty, let current = answer, !current.contains(clean) {
+                answer = current + " " + clean
+            }
+            answerIsProblem = problem
+        } catch is CancellationError {
+            return
+        } catch {
+            // The lead already said what happened. A failed description should not hide that.
         }
-        if problem { showProblem(text) } else { showAnswer(text) }
         label = .listening
     }
 

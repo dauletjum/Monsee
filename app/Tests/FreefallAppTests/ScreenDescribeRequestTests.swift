@@ -23,6 +23,17 @@ import Testing
         #expect(!ScreenDescribe.wantsList("опиши, что происходит на экране"))
     }
 
+    @Test func aFailedCommandUsesTheSameDescribePromptAndApologizes() {
+        let normal = ScreenDescribe.prompt(for: "Опиши экран")
+        let failed = ScreenDescribe.prompt(for: ScreenDescribe.afterFailedCommand(russian: true))
+        #expect(normal.contains("Коротко скажи, что сейчас на экране"))
+        #expect(failed.contains("Коротко скажи, что сейчас на экране"))
+        #expect(!normal.contains("извинись"))
+        #expect(failed.contains("извинись"))
+        #expect(!ScreenDescribe.wantsList(ScreenDescribe.afterFailedCommand(russian: true)))
+        #expect(!ScreenDescribe.wantsExactRead(ScreenDescribe.afterFailedCommand(russian: true)))
+    }
+
     @Test func aListPromptAsksForEveryVisibleItem() {
         let prompt = ScreenDescribe.prompt(for: "назови какие видео в ленте")
         #expect(prompt.contains("назови все пункты") || prompt.contains("Назови все пункты") || prompt.contains("по одному в строке"))
