@@ -649,7 +649,7 @@ class Session:
         tags dropped, a stop word stops, anything else is the user's task)."""
         await self.listen(b"", transcript=text)
 
-    async def listen(self, pcm, early=None, transcript: str | None = None):
+    async def listen(self, pcm, early=None, transcript: str | None = None, *, route_transcript=False):
         try:
             failure = None
             text = transcript
@@ -674,9 +674,14 @@ class Session:
                 # a task runs (a new task would only be refused as busy).
                 failure = "Heard stop. Could not stop the task."
                 await self.stop()
+                if route_transcript:
+                    await self.emit("speech.transcribed", text=text, stop=True)
                 return
             if not self.guard_tripped():
-                await self.start(text, user=True)  # spoken by the user
+                if route_transcript:
+                    await self.emit("speech.transcribed", text=text)
+                else:
+                    await self.start(text, user=True)  # spoken by the user
         except MissingSTTKey as exc:
             await self.audio_error(
                 _fit(
@@ -804,7 +809,10 @@ class Session:
                 # were released (instant commands).
                 self.request_pointer = _point(d.get("pointer"))
                 early, self.early = self.early, None
-                self.transcription = asyncio.create_task(self.listen(bytes(self.audio), early))
+                options = {"route_transcript": True} if (
+                    d.get("route_transcript") is True and "route_transcript" in self.capabilities
+                ) else {}
+                self.transcription = asyncio.create_task(self.listen(bytes(self.audio), early, **options))
                 self.audio.clear()
             case "input.text.append":
                 replay = d.get("replay", False)

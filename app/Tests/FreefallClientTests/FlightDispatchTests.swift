@@ -225,8 +225,11 @@ import Testing
         s.work.async { gate.wait() }
         s.queue = [WireCommand(cmdID: "c1", line: "click 900 500", frameSeq: 1, mode: "dry-run")]
         s.pump()
-        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(50)) { gate.signal() }
-        s.userStop()  // waits on the executor queue, so the queued click runs after the stop
+        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(500)) { gate.signal() }
+        let start = ProcessInfo.processInfo.systemUptime
+        s.userStop()
+        #expect(ProcessInfo.processInfo.systemUptime - start < 0.25)
+        gate.signal()
         overlay.model.advance(pointer: .zero, now: BuddyModel.now + 2)  // the flight lands
         try await Task.sleep(nanoseconds: 100_000_000)
         #expect(done == 0 && s.inFlight == nil && s.queue.isEmpty)

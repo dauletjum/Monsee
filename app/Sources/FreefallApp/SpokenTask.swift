@@ -55,70 +55,90 @@ enum SpokenTask {
     }
 
     static func confirms(_ text: String) -> Bool {
-        ["да", "yes", "подтверждаю", "перемести"].contains(bare(text))
+        ["да", "yes", "подтверждаю", "confirm"].contains(bare(text))
     }
 
     static func refuses(_ text: String) -> Bool {
-        ["нет", "no", "отмена", "не надо"].contains(bare(text))
+        ["нет", "no", "отмена", "не надо", "cancel"].contains(bare(text))
     }
 
-    /// An app the request asks to open or use. A passing mention is not enough.
+    static func isStop(_ text: String) -> Bool {
+        ["stop", "стоп", "остановись", "отмени задачу", "cancel task"].contains(bare(text))
+    }
+
+    /// Only dispatch a single literal action. A URL or an app name quoted in
+    /// a question is evidence for the planner, not authorization to open it.
+    static func single(_ text: String) -> Bool {
+        text.range(of: #"[;\r\n]|\b(and|then|then also|after that|и|затем|потом|после этого|а также)\b"#,
+                   options: [.regularExpression, .caseInsensitive]) == nil
+    }
+
+    private static func parts(_ text: String, _ pattern: String) -> [String]? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+              let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)) else { return nil }
+        return (1..<match.numberOfRanges).map {
+            Range(match.range(at: $0), in: trimmed).map { String(trimmed[$0]) } ?? ""
+        }
+    }
+
+    private static let lead = #"^(?:(?:monsee|монси|hey|слушай|please|пожалуйста)[,\s]+)*"#
+    private static let quoted = #"[«“"]([^«»“”"\r\n\\]+)[»”"]"#
+
+    /// Exact labels only, optionally scoped to a named application.
+    static func namedClick(_ text: String) -> String? {
+        if let match = parts(text, lead + #"(?:click|tap|нажми|нажать)\s+(?:the\s+|кнопку\s+|ссылку\s+)?"# + quoted + #"[.!]?$"#) {
+            return match[0]
+        }
+        if let match = appAndLabel(text) { return match.label }
+        guard single(text), let match = parts(text, lead + #"(?:click|tap|нажми|нажать)\s+(?:the\s+|кнопку\s+|ссылку\s+)?([^.!?«»"“”]+)[.!]?$"#) else {
+            return nil
+        }
+        let label = match[0].trimmingCharacters(in: .whitespaces)
+        if label.range(of: #"^\d+\s+\d+$"#, options: .regularExpression) != nil { return nil }
+        return label.isEmpty || ["here", "there", "сюда", "здесь", "туда"].contains(label.lowercased()) ? nil : label
+    }
+
+    private static func appAndLabel(_ text: String) -> (app: String, label: String)? {
+        guard let match = parts(text, lead + #"(?:open|открой)\s+"# + quoted + #"\s+(?:and|и)\s+(?:click|select|нажми|выбери)\s+"# + quoted + #"[.!]?$"#),
+              !match[0].contains("/") else { return nil }
+        return (match[0], match[1])
+    }
+
     static func appToOpen(_ text: String) -> String? {
-        let t = text.lowercased()
-        guard t.contains("дискорд") || t.contains("discord") else { return nil }
-        let asks = ["открой", "открыть", "найди", "нажми", "open", "find", "click", "личн", "direct message"]
-        return asks.contains { t.contains($0) } ? "Discord" : nil
-    }
-
-    /// True when the request only asks to open the app, with no label to click.
-    static func opensAppOnly(_ text: String) -> Bool {
-        guard appToOpen(text) != nil else { return false }
-        let stop: Set<String> = [
-            "слушай", "открой", "открыть", "дискорд", "дискорде", "discord", "пожалуйста",
-            "open", "please", "the",
-        ]
-        let words = text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
-            .filter { $0.count >= 4 && !stop.contains($0) }
-        return words.isEmpty
+        if let match = appAndLabel(text) { return match.app }
+        if let app = parts(text, lead + #"(?:open app|открой приложение)\s+"# + quoted + #"[.!]?$"#)?.first,
+           !app.contains("/") { return app }
+        return ["открой дискорд": "Discord", "open discord": "Discord",
+                "открой файндер": "Finder", "открой finder": "Finder", "open finder": "Finder"][bare(text)]
     }
 
     static func browser(_ text: String) -> Browser? {
-        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let t = raw.lowercased()
-        if let url = firstURL(in: raw) { return .openURL(url) }
-        if let query = searchQuery(in: t) { return .search(query) }
-        let wantsBrowser = ["браузер", "safari", "сафари", "browser"].contains { t.contains($0) }
-        let wantsOpen = ["открой", "открыть", "open"].contains { t.contains($0) }
-        let secondStep = ["найди", "нажми", "загугли", "ссылк", "search", "click", "find", " и "]
-        if wantsBrowser && wantsOpen && !secondStep.contains(where: { t.contains($0) }) { return .openBrowser }
-        return nil
-    }
-
-    static func firstURL(in text: String) -> String? {
-        let pattern = #"https?://[^\s]+"#
-        guard let match = text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else { return nil }
-        let url = String(text[match]).trimmingCharacters(in: CharacterSet(charactersIn: ".,;:)"))
-        if url.lowercased().hasPrefix("http://") || url.lowercased().hasPrefix("https://") { return url }
+        let url = parts(text, lead + #"(?:(?:open|visit|открой|перейди по ссылке)\s+)?(https?://[^\s"'«»“”\\]+)$"#)?.first
+        if let url, let components = URLComponents(string: url), components.host?.isEmpty == false,
+           components.user == nil, components.password == nil {
+            return .openURL(url)
+        }
+        if let query = searchQuery(in: text) { return .search(query) }
+        if ["открой браузер", "открыть браузер", "open browser", "open the browser",
+            "open safari", "открой safari", "открой сафари"].contains(bare(text)) { return .openBrowser }
         return nil
     }
 
     static func searchQuery(in text: String) -> String? {
-        let markers = ["загугли", "загуглить", "google", "найди в интернете", "найди информацию", "find information", "search for"]
-        guard let marker = markers.first(where: { text.contains($0) }) else { return nil }
-        guard let range = text.range(of: marker) else { return nil }
-        var query = String(text[range.upperBound...])
-        for junk in ["что-нибудь", "что нибудь", "про ", "about ", "пожалуйста"] {
-            query = query.replacingOccurrences(of: junk, with: " ")
-        }
-        query = query.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let verb = #"(?:загугли(?:ть)?|google|найди в интернете|найди информацию(?: о| про)?|find information(?: about)?|search for)\s+"#
+        if let query = parts(text, lead + verb + quoted + #"[.!]?$"#)?.first { return query }
+        guard single(text), let query = parts(text, lead + verb + #"([^;"«»“”\r\n]+)$"#)?.first else { return nil }
         return query.count >= 2 ? query : nil
     }
 
     static func searchURL(_ query: String) -> String? {
-        var allowed = CharacterSet.urlQueryAllowed
-        allowed.remove(charactersIn: "&+=")
-        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
-        return "https://www.google.com/search?q=\(encoded)"
+        var url = URLComponents()
+        url.scheme = "https"
+        url.host = "www.google.com"
+        url.path = "/search"
+        url.queryItems = [URLQueryItem(name: "q", value: query)]
+        return url.string?.replacingOccurrences(of: "+", with: "%2B")
     }
 
     /// What to say when a task stops. The English brain note is not enough for a blind user.

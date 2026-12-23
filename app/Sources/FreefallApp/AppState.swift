@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import AVFoundation
 import Combine
 import FreefallClient
@@ -180,7 +181,7 @@ final class AppState: ObservableObject {
     @Published var confirmRisky: Bool { didSet { defaults.set(confirmRisky, forKey: "confirmRisky"); captureChanged(oldValue != confirmRisky) } }
     @Published var countdown: Int {
         didSet {
-            let clamped = min(10, max(1, countdown))
+            let clamped = min(confirmationLimit, max(1, countdown))
             if clamped != countdown {
                 countdown = clamped
                 return
@@ -189,6 +190,7 @@ final class AppState: ObservableObject {
             session?.confirmCountdown = Double(countdown)
         }
     }
+    var confirmationLimit: Int { localOnly ? 30 : 10 }
     @Published var showBuddy: Bool { didSet { defaults.set(showBuddy, forKey: "showBuddy"); overlay.model.visible = showBuddy } }
     @Published var followCursor: Bool { didSet { defaults.set(followCursor, forKey: "followCursor"); overlay.model.followPointer = followCursor } }
     @Published var speed: Double { didSet { defaults.set(speed, forKey: "speed") } }
@@ -277,7 +279,7 @@ final class AppState: ObservableObject {
     /// The running session keeps its engine; swap it for the new settings.
     func speechChanged() {
         session?.speakLive = liveVoice
-        session?.setSpeech(speechSettings, key: { KeychainStore.read(account: "OPENAI_API_KEY") })
+        session?.setSpeech(localOnly ? nil : speechSettings, key: { KeychainStore.read(account: "OPENAI_API_KEY") })
         testVoice?.stop()
         testVoice = nil
     }
@@ -526,15 +528,8 @@ final class AppState: ObservableObject {
         } else {
             companion = CompanionSettings.load(from: d)
         }
-        var savedMode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .background
-        // Guide never clicks. Background posts clicks to an app without moving
-        // the real pointer, and Safari ignores those on a YouTube page.
-        // Monsee drives the real pointer so a spoken click actually lands.
-        if localOnly, savedMode != .drive {
-            savedMode = .drive
-            d.set(InputMode.drive.rawValue, forKey: "mode")
-        }
-        mode = savedMode
+        // Drive is Monsee's default; a saved choice or revoked consent wins.
+        mode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? (localOnly ? .drive : .background)
         brainURL = localOnly ? MonseeApp.brainURL : (d.string(forKey: "brainURL") ?? Freefall.defaultBrainURL)
         if localOnly {
             provider = "Local"
@@ -566,11 +561,10 @@ final class AppState: ObservableObject {
             d.set(first.model, forKey: "model")
             d.set(true, forKey: "providerPickedForMe")
         }
-        driveConsent = localOnly || d.bool(forKey: "driveConsent")
-        if localOnly { d.set(true, forKey: "driveConsent") }
+        driveConsent = d.object(forKey: "driveConsent") as? Bool ?? localOnly
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
-        let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
-        countdown = min(10, max(1, storedCountdown))
+        let storedCountdown = d.object(forKey: "countdown") as? Int ?? (localOnly ? 20 : 3)
+        countdown = min(localOnly ? 30 : 10, max(1, storedCountdown))
         showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
         followCursor = d.object(forKey: "followCursor") as? Bool ?? true
         speed = d.object(forKey: "speed") as? Double ?? 0.5
@@ -1078,7 +1072,7 @@ final class AppState: ObservableObject {
             cfg.targetApp = captureMode == .app ? sharedApp : nil  // Private mode: input and capture stay in that app
             followedScreenApp = cfg.targetApp
         }
-        cfg.confirmations = confirmRisky
+        cfg.confirmations = localOnly || confirmRisky
         cfg.confirmCountdown = Double(countdown)
         cfg.captureEnabled = disclosureAccepted
         cfg.pointerTolerance = pointerTolerance
@@ -1087,7 +1081,7 @@ final class AppState: ObservableObject {
         cfg.drawingsVisible = drawingsVisible
         overlay.drawing.setVisibleToModel(drawingsVisible)
         cfg.speakLive = liveVoice
-        cfg.speech = speechSettings
+        cfg.speech = localOnly ? nil : speechSettings
         // Read only when the cloud voice is picked; it stays in this process.
         cfg.speechKey = { KeychainStore.read(account: "OPENAI_API_KEY") }
         // Push to talk's last path: Apple's speech, on this Mac only.
@@ -1170,8 +1164,22 @@ final class AppState: ObservableObject {
             if !l.on && self.live { self.endLive(notify: false) }
         }
         s.events.say = { [weak self] text in
+            guard self?.session?.stopped != true, self?.describing != true else { return }
             self?.demoSaid = text
             self?.showAnswer(text)
+        }
+        if localOnly {
+            s.events.transcribed = { [weak self, weak s] text, stop in
+                guard let self, let s, self.session === s else { return }
+                if stop || SpokenTask.isStop(text) { self.stop() }
+                else { self.ask(text, fromSpeech: true) }
+            }
+        }
+        s.events.emergencyStop = { [weak self] in self?.stop(clientAlreadyStopped: true) }
+        s.events.confirmation = { [weak self] summary in
+            guard let self, self.localOnly else { return }
+            self.speakNow(self.spoken("Нужно подтверждение: \(summary). Скажите «подтверждаю» или «отмена».",
+                                      "Confirmation needed: \(summary). Say confirm or cancel."))
         }
         s.events.label = { [weak self] l in
             guard let self, self.describing != true else { return }
@@ -1194,6 +1202,7 @@ final class AppState: ObservableObject {
         s.events.task = { [weak self] t in self?.taskUpdated(t) }
         s.events.commandDone = { [weak self] c, out in
             if c.line.hasPrefix("type ") { self?.insertFinished(ok: out.ok, dryRun: c.mode == InputMode.dryRun.rawValue) }
+            if self?.localCommands.contains(c.line) == true, !out.ok { self?.instantFailureHint = out.localNote }
             self?.commandDone(c, out)
         }
         s.events.error = { [weak self] e in
@@ -1214,85 +1223,109 @@ final class AppState: ObservableObject {
     /// `replay`: History's "Replay in Dry-run". The title may have been written
     /// by the model or the Live model, so the brain starts it as a model task
     /// (origin "model") and it never becomes a remembered task or preference.
-    func ask(_ text: String, replay: Bool = false) {
+    func ask(_ text: String, replay: Bool = false, fromSpeech: Bool = false) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
+        if !replay, SpokenTask.isStop(t) { stop(); draft = ""; return }
+        if !replay, overlay.model.confirm != nil {
+            if SpokenTask.confirms(t) || SpokenTask.refuses(t) {
+                overlay.model.answerConfirm(SpokenTask.confirms(t))
+                draft = ""
+                return
+            }
+            overlay.model.answerConfirm(false)
+        }
+        if !replay, SpokenTask.direct(t) == .repeatAnswer { repeatLastAnswer(); draft = ""; return }
+        if !disclosureAccepted {
+            needsDisclosure = true
+            showDisclosure()
+            return  // keep what the user typed, without sharing it before consent
+        }
         // Name a missing permission now, instead of sending a request no frame can follow.
         if let problem = checkReadiness(for: .typed) {
             notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
             speakNow(problem.full)
             return  // the draft stays, so the request can be sent again once it is fixed
         }
-        if pendingMove {
-            draft = ""
-            if SpokenTask.confirms(t) {
-                pendingMove = false
-                Task { @MainActor [weak self] in await self?.moveSelectedFile() }
-            } else {
-                pendingMove = false
-                speakNow(spoken("Не перемещаю файл.", "The file was not moved."))
+        if let move = pendingMove {
+            pendingMove = nil
+            if !replay, SpokenTask.confirms(t) || SpokenTask.refuses(t) {
+                draft = ""
+                if SpokenTask.confirms(t), Date() < move.expires {
+                    beginLocalRequest { await $0.moveSelectedFile(move) }
+                } else {
+                    speakNow(spoken("Файл не перемещён.", "The file was not moved."))
+                }
+                return
             }
-            return
         }
-        if SpokenTask.direct(t) != nil {
+        if !replay, SpokenTask.direct(t) != nil {
             startSpokenAction(t)
             draft = ""
             return
         }
-        if ScreenDescribe.isReadRequest(t) {
+        if !replay, ScreenDescribe.isReadRequest(t) {
             startScreenDescribe(t)
             draft = ""
             return
         }
-        if ScreenDescribe.listClickIndex(t) != nil {
+        if !replay, ScreenDescribe.listClickIndex(t) != nil {
             startListClick(t)
             draft = ""
             return
         }
-        if SpokenTask.browser(t) != nil || ScreenDescribe.isActionRequest(t) {
+        if !replay, SpokenTask.browser(t) != nil || SpokenTask.namedClick(t) != nil || SpokenTask.appToOpen(t) != nil {
             startSpokenAction(t)
             draft = ""
             return
         }
         draft = ""
-        Task { @MainActor [weak self] in
-            await self?.sendWhenScreenReady(t, replay: replay)
+        let interrupt = describing || label == .thinking || label == .working || label == .waiting
+        cancelLocalRequest()
+        if interrupt { cancelPlanner() }
+        describeTask = Task { @MainActor [weak self] in
+            await self?.sendWhenScreenReady(t, replay: replay, spokenInput: fromSpeech)
         }
     }
 
     /// The brain refuses an action until a frame newer than the last stop arrives.
-    private func sendWhenScreenReady(_ text: String, replay: Bool) async {
+    @discardableResult
+    private func sendWhenScreenReady(_ text: String, replay: Bool, spokenInput: Bool = false) async -> Bool {
         let ready = await waitForFreshFrame()
+        guard !Task.isCancelled else { return false }
         guard ready, let session, status == .connected, disclosureAccepted else {
-            if !ready {
-                showProblem("Экран сейчас не передаётся. Подождите секунду и повторите команду.")
-            } else {
-                pendingText.append(PendingText(text: text, replay: replay))
-                if status != .connecting { connect() }
-            }
-            return
+            if !ready { showProblem(spoken("Экран сейчас не передаётся. Проверьте доступ и повторите команду.",
+                                           "No screen is being shared. Check access and try again.")) }
+            return false
         }
         resumeFromStop()
-        session.sendText(text, replay: replay)
+        if spokenInput { session.sendTranscript(text) }
+        else { session.sendText(text, replay: replay) }
+        return true
     }
 
     private func waitForFreshFrame() async -> Bool {
         func recent() -> Bool {
             guard let at = session?.lastScreenFrameAt else { return false }
-            return Date().timeIntervalSince(at) < 1.5
+            return at > freshFrameAfter && Date().timeIntervalSince(at) < 1.5
         }
         if status == .connected, recent() { return true }
         if status != .connected, status != .connecting { connect() }
         return await waitUntil(timeout: 8) { self.status == .connected && recent() }
     }
 
-    /// Describe the current screen with one vision call and speak the full answer.
-    func startScreenDescribe(_ request: String) {
+    private func cancelLocalRequest() {
         describeTask?.cancel()
-        if session?.stopped == true || ((label == .thinking || label == .working) && !describing) {
-            session?.userStop()
-        }
-        session?.resumeInput()
+        describeTask = nil
+        describing = false
+        instantFailureHint = nil
+    }
+
+    private func beginLocalRequest(_ run: @escaping @MainActor (AppState) async -> Void) {
+        let interrupt = describing || label == .thinking || label == .working || label == .waiting
+        cancelLocalRequest()
+        if interrupt { cancelPlanner() }
+        resumeFromStop()
         session?.stopSpeaking()
         testVoice?.stop()
         describing = true
@@ -1302,20 +1335,19 @@ final class AppState: ObservableObject {
         label = .thinking
         overlay.model.set(state: .thinking, text: spoken("Смотрю", "Looking"))
         describeTask = Task { @MainActor [weak self] in
-            await self?.runScreenDescribe(request)
+            guard let self else { return }
+            await run(self)
         }
+    }
+
+    /// Describe the current screen with one vision call and speak the full answer.
+    func startScreenDescribe(_ request: String) {
+        beginLocalRequest { await $0.runScreenDescribe(request) }
     }
 
     /// Click the Nth repeating row. The small model does not have to guess the point.
     func startListClick(_ request: String) {
-        describeTask?.cancel()
-        cancelPlanner()
-        describing = true
-        answer = nil
-        label = .thinking
-        describeTask = Task { @MainActor [weak self] in
-            await self?.runListClick(request)
-        }
+        beginLocalRequest { await $0.runListClick(request) }
     }
 
     private func runListClick(_ request: String) async {
@@ -1324,56 +1356,33 @@ final class AppState: ObservableObject {
             await sendWhenScreenReady(request, replay: false)
             return
         }
-        // The session frame is capped at 1280 px, and small list names drop out of OCR there.
-        // Read a sharper frame, then map the point back onto the frame the click uses.
-        let jpeg: Data
-        if let sharp = try? await ScreenCapturer.currentDisplayJPEG(maxEdge: 2560) {
-            jpeg = sharp
-        } else if let live = session?.lastScreenJPEG {
-            jpeg = live
-        } else {
-            describing = false
-            showProblem(spoken("Экран сейчас недоступен.", "The screen is not available yet."))
+        // Use the guarded frame and its own click mapping, not a second capture.
+        guard let jpeg = await sharpFrame(), let mapping = session?.screenMapping else {
+            await speakTaskOutcome(lead: spoken("Экран сейчас недоступен.", "The screen is not available yet."), problem: true, describe: false)
             return
         }
         let size = ScreenDescribe.imageSize(jpeg)
         let lines = await Task.detached(priority: .userInitiated) {
             ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008)
         }.value
+        guard !Task.isCancelled else { return }
         guard let found = ScreenLayout.listTarget(lines: lines, request: request, width: size.width, height: size.height, index: index) else {
-            describing = false
-            // Hand this wording to the brain once. Taking it over again would
-            // stop and restart the same request in a loop.
-            brainOwnsRequest = request
-            await sendWhenScreenReady(request, replay: false)
+            await speakTaskOutcome(lead: spoken("Не удалось однозначно определить строку.", "I could not identify the row."), problem: true)
             return
         }
-        let frame = session?.lastScreenJPEG.map(ScreenDescribe.imageSize) ?? size
-        let target = ScreenLayout.scale(found, fromWidth: size.width, fromHeight: size.height, toWidth: frame.width, toHeight: frame.height)
-        describing = false
-        let said = spoken("Нажимаю: \(target.text)", "Clicking \(target.text)")
-        answer = said
-        speakNow(said)
-        let command = "click \(target.x) \(target.y)"
-        let ok = await runInstant(command)
+        let ok = session?.screenMapping == mapping && !Task.isCancelled
+            ? await runInstant("click \(found.x) \(found.y)") : false
         await speakTaskOutcome(
             lead: ok
-                ? spoken("Нажал: \(target.text).", "Clicked \(target.text).")
-                : spoken("Не получилось нажать: \(target.text).", "Could not click \(target.text)."),
+                ? spoken("Нажал: \(found.text).", "Clicked \(found.text).")
+                : spoken("Не получилось нажать: \(found.text).", "Could not click \(found.text)."),
             problem: !ok
         )
     }
 
     /// Open the browser, a link, a search, or the label the user named.
     func startSpokenAction(_ request: String) {
-        describeTask?.cancel()
-        cancelPlanner()
-        describing = true
-        answer = nil
-        label = .thinking
-        describeTask = Task { @MainActor [weak self] in
-            await self?.runSpokenAction(request)
-        }
+        beginLocalRequest { await $0.runSpokenAction(request) }
     }
 
     private func runSpokenAction(_ request: String) async {
@@ -1385,73 +1394,82 @@ final class AppState: ObservableObject {
             await runBrowser(browser)
             return
         }
-        guard ScreenDescribe.isActionRequest(request) else {
-            describing = false
-            await sendWhenScreenReady(request, replay: false)
-            return
-        }
         if let app = SpokenTask.appToOpen(request) {
             let opened = await runInstant("open \"\(app)\"")
-            try? await Task.sleep(for: .milliseconds(800))
-            if SpokenTask.opensAppOnly(request) {
-                describing = false
+            if SpokenTask.namedClick(request) == nil || !opened {
                 await speakTaskOutcome(
                     lead: opened
-                        ? spoken("Открыл Discord.", "Opened Discord.")
-                        : spoken("Не получилось открыть Discord.", "Could not open Discord."),
+                        ? spoken("Открыл \(app).", "Opened \(app).")
+                        : spoken("Не получилось открыть \(app).", "Could not open \(app)."),
                     problem: !opened
                 )
                 return
             }
+            freshFrameAfter = Date()
         }
-        guard let jpeg = await sharpFrame() else {
-            describing = false
+        guard let label = SpokenTask.namedClick(request),
+              let jpeg = await sharpFrame(), let mapping = session?.screenMapping else {
             await speakTaskOutcome(
                 lead: spoken("Экран сейчас недоступен.", "The screen is not available yet."),
+                problem: true, describe: false
+            )
+            return
+        }
+        let foreground = NSWorkspace.shared.frontmostApplication
+        let pid = foreground.flatMap { app in session?.permitsScreenTarget(app) == true ? app.processIdentifier : nil }
+        let resolution = await Task.detached(priority: .userInitiated) {
+            Self.namedTarget(label, pid: pid, mapping: mapping, jpeg: jpeg)
+        }.value
+        guard !Task.isCancelled else { return }
+        guard let found = resolution, session?.screenMapping == mapping,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == foreground?.processIdentifier else {
+            await speakTaskOutcome(
+                lead: spoken("Не нашёл единственную надпись с таким названием.", "I could not find a unique label with that name."),
                 problem: true
             )
             return
         }
-        let size = ScreenDescribe.imageSize(jpeg)
-        let lines = await Task.detached(priority: .userInitiated) {
-            ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008)
-        }.value
-        guard let found = ScreenLayout.namedTarget(lines: lines, request: request, width: size.width, height: size.height) else {
-            describing = false
-            if SpokenTask.appToOpen(request) != nil {
-                await speakTaskOutcome(
-                    lead: spoken("Не нашёл эту надпись на экране.", "I could not find that label on the screen."),
-                    problem: true
-                )
-                return
-            }
-            brainOwnsRequest = request
-            await sendWhenScreenReady(request, replay: false)
-            return
-        }
-        let frame = session?.lastScreenJPEG.map(ScreenDescribe.imageSize) ?? size
-        let target = ScreenLayout.scale(found, fromWidth: size.width, fromHeight: size.height, toWidth: frame.width, toHeight: frame.height)
-        describing = false
-        speakNow(spoken("Нажимаю: \(target.text)", "Clicking \(target.text)"))
-        let ok = await runInstant("click \(target.x) \(target.y)")
+        let ok = await runInstant("click \(found.x) \(found.y)")
         await speakTaskOutcome(
             lead: ok
-                ? spoken("Нажал: \(target.text).", "Clicked \(target.text).")
-                : spoken("Не получилось нажать: \(target.text).", "Could not click \(target.text)."),
+                ? spoken("Нажал: \(found.text).", "Clicked \(found.text).")
+                : spoken("Не получилось нажать: \(found.text).", "Could not click \(found.text)."),
             problem: !ok
         )
     }
 
-    private func runDirect(_ job: SpokenTask.Direct) async {
-        describing = false
-        if job == .repeatAnswer {
-            let last = answer?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            await speakTaskOutcome(
-                lead: last.isEmpty ? spoken("Пока нечего повторять.", "There is nothing to repeat yet.") : last,
-                problem: last.isEmpty
-            )
-            return
+    nonisolated private static func namedTarget(_ label: String, pid: pid_t?, mapping: Mapping, jpeg: Data) -> ScreenLayout.Target? {
+        if let pid {
+            let app = AXNode.application(pid: pid)
+            AXUIElementSetMessagingTimeout(app.element, 0.2)
+            if let raw = app.attr(kAXFocusedWindowAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() {
+                var pending = [AXNode(raw as! AXUIElement)]
+                var points: [(x: Int, y: Int)] = []
+                let deadline = ProcessInfo.processInfo.systemUptime + 0.45
+                var remaining = 120
+                while remaining > 0, ProcessInfo.processInfo.systemUptime < deadline, let node = pending.popLast() {
+                    remaining -= 1
+                    if ["AXButton", "AXLink", "AXMenuItem", "AXRow", "AXCheckBox", "AXRadioButton"].contains(node.role),
+                       [node.title, node.label, node.value ?? ""].contains(where: {
+                           $0.compare(label, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame
+                       }),
+                       node.enabled, let frame = node.frame,
+                       let point = mapping.toShot(frame.midX, frame.midY) {
+                        points.append(point)
+                        if points.count > 1 { return nil } // do not pick one duplicate
+                    }
+                    pending.append(contentsOf: node.children.reversed())
+                }
+                if pending.isEmpty, let target = points.first {
+                    return ScreenLayout.Target(text: label, x: target.x, y: target.y)
+                }
+            }
         }
+        let lines = ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008)
+        return ScreenLayout.exactTarget(lines: lines, label: label, width: mapping.shotW, height: mapping.shotH)
+    }
+
+    private func runDirect(_ job: SpokenTask.Direct) async {
         let size = session?.lastScreenJPEG.map(ScreenDescribe.imageSize) ?? (width: 1280, height: 800)
         let command: String
         let done: String
@@ -1483,10 +1501,17 @@ final class AppState: ObservableObject {
             await translateSelection()
             return
         case .moveToDocuments:
-            pendingMove = true
+            guard effectiveMode == .drive, captureMode == .screen,
+                  let move = await Task.detached(operation: { Self.finderMove() }).value, !Task.isCancelled else {
+                await speakTaskOutcome(lead: spoken("Не могу переместить файл. Выберите один обычный файл в Finder и проверьте режим управления.",
+                                                    "I cannot move the file. Select one regular file in Finder and check the control mode."), problem: true, describe: false)
+                return
+            }
+            pendingMove = move
             await speakTaskOutcome(
-                lead: spoken("Переместить выбранный файл в Документы? Скажите да или нет.", "Move the selected file to Documents? Say yes or no."),
-                problem: false
+                lead: spoken("Переместить «\(move.source.lastPathComponent)» в Документы? Скажите да или нет.",
+                             "Move “\(move.source.lastPathComponent)” to Documents? Say yes or no."),
+                problem: false, describe: false
             )
             return
         case .whatChanged:
@@ -1498,41 +1523,65 @@ final class AppState: ObservableObject {
     }
 
     private func translateSelection() async {
-        _ = await runInstant("press cmd+c")
-        try? await Task.sleep(for: .milliseconds(250))
+        let stamp = NSPasteboard.general.changeCount
+        let copied = await runInstant("press cmd+c")
+        guard !Task.isCancelled else { return }
+        let updated = copied ? await waitUntil(timeout: 0.6) { NSPasteboard.general.changeCount != stamp } : false
         let text = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !text.isEmpty else {
+        guard updated, !text.isEmpty else {
             await speakTaskOutcome(lead: spoken("Нет выделенного текста.", "There is no selected text."), problem: true)
             return
         }
         do {
             let translated = try await ScreenDescribe.translate(text, russian: spoken("да", "no") == "да")
-            await speakTaskOutcome(lead: translated, problem: false)
+            await speakTaskOutcome(lead: translated, problem: false, describe: false)
         } catch {
             await speakTaskOutcome(lead: spoken("Не получилось перевести текст.", "Could not translate the text."), problem: true)
         }
     }
 
-    private func moveSelectedFile() async {
-        guard let source = Self.finderSelection() else {
-            await speakTaskOutcome(lead: spoken("В Finder не выбран файл.", "No file is selected in Finder."), problem: true)
+    private struct FinderMove: Sendable {
+        let source: URL
+        let destination: URL
+        let identity: Data
+        let expires: Date
+    }
+
+    private func moveSelectedFile(_ move: FinderMove) async {
+        guard effectiveMode == .drive, captureMode == .screen,
+              let current = await Task.detached(operation: { Self.finderMove() }).value,
+              current.source == move.source, current.identity == move.identity,
+              !Task.isCancelled, Date() < move.expires else {
+            await speakTaskOutcome(lead: spoken("Выбор изменился или подтверждение истекло. Файл не перемещён.",
+                                                "The selection changed or the confirmation expired. No file was moved."), problem: true, describe: false)
             return
         }
-        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let destination = documents.appendingPathComponent(source.lastPathComponent)
         do {
-            try FileManager.default.moveItem(at: source, to: destination)
+            try FileManager.default.moveItem(at: move.source, to: move.destination)
             await speakTaskOutcome(lead: spoken("Переместил файл в Документы.", "Moved the file to Documents."), problem: false)
         } catch {
             await speakTaskOutcome(lead: spoken("Не получилось переместить файл.", "Could not move the file."), problem: true)
         }
     }
 
-    private static func finderSelection() -> URL? {
-        let script = NSAppleScript(source: "tell application \"Finder\" to if (count of selection) is 1 then return POSIX path of (item 1 of selection as alias)")
+    nonisolated private static func finderMove() -> FinderMove? {
+        guard !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").isEmpty else { return nil }
+        let script = NSAppleScript(source: """
+        with timeout of 2 seconds
+            tell application "Finder" to if (count of selection) is 1 then return URL of (item 1 of selection)
+        end timeout
+        """)
         var error: NSDictionary?
-        guard let path = script?.executeAndReturnError(&error).stringValue, !path.isEmpty else { return nil }
-        return URL(fileURLWithPath: path)
+        guard let path = script?.executeAndReturnError(&error).stringValue,
+              let source = URL(string: path), source.isFileURL,
+              let values = try? source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileResourceIdentifierKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true,
+              let id = values.fileResourceIdentifier,
+              let identity = try? NSKeyedArchiver.archivedData(withRootObject: id, requiringSecureCoding: true),
+              let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return nil }
+        let destination = documents.appendingPathComponent(source.lastPathComponent)
+        guard !FileManager.default.fileExists(atPath: destination.path) else { return nil }
+        return FinderMove(source: source, destination: destination, identity: identity, expires: Date().addingTimeInterval(30))
     }
 
     private func speakScreenChange() async {
@@ -1543,6 +1592,7 @@ final class AppState: ObservableObject {
         let lines = await Task.detached(priority: .userInitiated) {
             ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008).map(\.text)
         }.value
+        guard !Task.isCancelled else { return }
         let previous = lastScreenLines
         lastScreenLines = lines
         guard !previous.isEmpty else {
@@ -1561,11 +1611,10 @@ final class AppState: ObservableObject {
         var parts: [String] = []
         if !added.isEmpty { parts.append((russian ? "Появилось: " : "Appeared: ") + added.joined(separator: ", ")) }
         if !removed.isEmpty { parts.append((russian ? "Пропало: " : "Gone: ") + removed.joined(separator: ", ")) }
-        await speakTaskOutcome(lead: parts.joined(separator: " "), problem: false)
+        await speakTaskOutcome(lead: parts.joined(separator: " "), problem: false, describe: false)
     }
 
     private func runBrowser(_ job: SpokenTask.Browser) async {
-        describing = false
         let ok: Bool
         let lead: String
         switch job {
@@ -1590,91 +1639,100 @@ final class AppState: ObservableObject {
     }
 
     private func sharpFrame() async -> Data? {
-        if let sharp = try? await ScreenCapturer.currentDisplayJPEG(maxEdge: 2560) { return sharp }
+        guard await waitForFreshFrame(), !Task.isCancelled else { return nil }
+        // The live frame already applies Private mode, display mapping and
+        // secure-field masking. A second unguarded full-screen capture does not.
         return session?.lastScreenJPEG
     }
 
     /// Stop the planner without leaving the session paused.
     private func cancelPlanner() {
+        freshFrameAfter = Date()
         session?.userStop()
-        session?.resumeInput()
         resumeFromStop()
     }
 
     /// Send one instant command and wait until that task ends.
     private func runInstant(_ command: String) async -> Bool {
-        localCommands.insert(command)
-        if await sendInstant(command) { return true }
-        // A stop meant for the previous planner task can cancel this command. Try once more.
-        session?.resumeInput()
+        guard !Task.isCancelled else { return false }
+        instantFailureHint = nil
+        localCommands = [command]
+        defer { if !Task.isCancelled { localCommands.remove(command) } }
         return await sendInstant(command)
     }
 
     private func sendInstant(_ command: String) async -> Bool {
         let before = Set(tasks.filter { $0.title == command }.map(\.id))
-        session?.resumeInput()
-        await sendWhenScreenReady(command, replay: false)
+        guard await sendWhenScreenReady(command, replay: false) else { return false }
         let finished = await waitUntil(timeout: 12) {
             self.tasks.contains { task in
                 task.title == command && !before.contains(task.id) && (task.state == "done" || task.state == "stopped")
             }
         }
-        return finished && tasks.contains { task in
+        if !finished, !Task.isCancelled { cancelPlanner() }
+        return !Task.isCancelled && finished && tasks.contains { task in
             task.title == command && !before.contains(task.id) && task.state == "done"
         }
     }
 
-    /// Say the short result and return to listening. A second full description
-    /// made the next command wait and could leave the session paused.
-    private func speakTaskOutcome(lead: String, problem: Bool) async {
-        if problem { showProblem(lead) } else { showAnswer(lead) }
+    /// Say the result immediately. Screen context is interruptible by the next request.
+    private func speakTaskOutcome(lead: String, problem: Bool, describe: Bool = true) async {
+        guard !Task.isCancelled, session?.stopped != true else { return }
+        let detail = problem ? instantFailureHint : nil
+        instantFailureHint = nil
+        let result = detail.map { note in
+            let prefix = "Blocked by "
+            let blocker = note.hasPrefix(prefix) ? String(note.dropFirst(prefix.count)) : nil
+            return lead + " " + (blocker.map {
+                spoken("Действие перекрывает окно: \($0).", "The action was blocked by \($0).")
+            } ?? note)
+        } ?? lead
+        answer = result
+        answerNote = nil
+        answerIsProblem = problem
+        speakNow(result)
+        if describe {
+            freshFrameAfter = Date()
+            let request = problem ? ScreenDescribe.afterFailedCommand(russian: spoken("да", "no") == "да")
+                : spoken("Опиши экран", "Describe this screen")
+            await runScreenDescribe(request, afterOutcome: true)
+            return
+        }
         describing = false
-        resumeFromStop()
         label = .listening
     }
 
-    private func runScreenDescribe(_ request: String) async {
-        let jpeg: Data
-        do {
-            jpeg = try await ScreenCapturer.currentDisplayJPEG(maxEdge: 1920)
-        } catch {
+    private func runScreenDescribe(_ request: String, afterOutcome: Bool = false) async {
+        guard let jpeg = await sharpFrame() else {
+            guard !Task.isCancelled else { return }
             describing = false
-            showProblem(spoken("Экран сейчас недоступен.", "The screen is not available yet."))
+            if !afterOutcome { showProblem(spoken("Экран сейчас недоступен. Проверьте доступ к записи экрана.", "The screen is unavailable. Check Screen Recording access.")) }
             label = .listening
             return
         }
         guard !Task.isCancelled else { return }
         do {
+            let lead = afterOutcome ? answer : nil
+            let problem = answerIsProblem
             let full = try await ScreenDescribe.stream(jpeg: jpeg, request: request) { [weak self] sentence in
-                await MainActor.run { self?.showSpokenAnswer(sentence) }
+                guard !Task.isCancelled, let self else { return }
+                self.showSpokenAnswer(sentence)
+                self.answerIsProblem = problem
             }
             guard !Task.isCancelled else { return }
-            // The card keeps the cleaned answer. If the stream already queued a
-            // repeated phrase, stop that voice and say only the cleaned answer.
-            let live = answer ?? ""
-            let clean = full.trimmingCharacters(in: .whitespacesAndNewlines)
-            answer = full
+            answer = [lead, full].compactMap { $0 }.joined(separator: " ")
             answerNote = nil
-            answerIsProblem = false
-            if clean.isEmpty {
-                showAnswer(full)
-            } else if ScreenDescribe.repeatsPhrase(live) || live.count > clean.count + 40 {
-                speakNow(clean)
-            }
+            answerIsProblem = problem
         } catch is CancellationError {
-            describing = false
-            session?.resumeInput()
             return
         } catch {
             guard !Task.isCancelled else { return }
             describing = false
-            session?.resumeInput()
-            showProblem(spoken("Не получилось прочитать экран.", "Could not describe the screen."))
+            if !afterOutcome { showProblem(spoken("Не получилось прочитать экран.", "Could not describe the screen.")) }
             label = .error
             return
         }
         describing = false
-        session?.resumeInput()
         label = .listening
         overlay.model.set(state: .listening, text: "")
     }
@@ -1686,7 +1744,7 @@ final class AppState: ObservableObject {
             if ready() { return true }
             try? await Task.sleep(for: .milliseconds(50))
         }
-        return ready()
+        return !Task.isCancelled && ready()
     }
 
     // MARK: - First-run dry run
@@ -1816,12 +1874,20 @@ final class AppState: ObservableObject {
         connect()
     }
 
-    func stop() {
+    func stop() { stop(clientAlreadyStopped: false) }
+
+    private func stop(clientAlreadyStopped: Bool) {
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
-        describeTask?.cancel()
-        describeTask = nil
-        describing = false
-        session?.userStop()
+        pendingMove = nil
+        cancelLocalRequest()
+        freshFrameAfter = Date()
+        if listening {
+            endAudioCapture()
+            mic.stop()
+            listening = false
+        }
+        if !clientAlreadyStopped { session?.userStop() }
+        testVoice?.stop()
         label = .paused
         overlay.model.set(state: .paused, text: "Stopped")
         cancelFirstLook("Stopped before it finished.")
@@ -1831,8 +1897,9 @@ final class AppState: ObservableObject {
 
     /// Leave pause so the next command, Talk or Describe can run.
     func resumeFromStop() {
+        let paused = label == .paused || session?.stopped == true
         session?.resumeInput()
-        if label == .paused || session?.stopped == true {
+        if paused {
             label = .listening
             overlay.model.set(state: .listening, text: "")
         }
@@ -2002,7 +2069,6 @@ final class AppState: ObservableObject {
 
     /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
     func startListening() {
-        session?.stopSpeaking()  // the talk shortcut silences Freefall at once
         guard !listening, !live else { return }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
         // A denied microphone records silence: say so instead of showing Listening.
@@ -2011,7 +2077,17 @@ final class AppState: ObservableObject {
             speakNow(problem.full)
             return
         }
-        if session == nil || status != .connected { connect() }
+        let interrupt = describing || label == .thinking || label == .working
+        cancelLocalRequest()
+        if interrupt, overlay.model.confirm == nil { cancelPlanner() }
+        session?.stopSpeaking()
+        testVoice?.stop()
+        guard session != nil, status == .connected else {
+            if status != .connecting { connect() }
+            speakNow(spoken("Подключаюсь. Попробуйте снова, когда Monsee будет готов.",
+                            "Connecting. Try again when Monsee is ready."))
+            return
+        }
         resumeFromStop()
         cue("Tink")
         mic.deviceID = chosenMicrophone
@@ -2021,7 +2097,6 @@ final class AppState: ObservableObject {
             try mic.start()
             listening = true
             overlay.model.set(state: .listening)
-            speakNow(spoken("Слушаю", "Listening"))
         } catch {
             endAudioCapture()
             overlay.model.showError("Microphone unavailable")
@@ -2186,39 +2261,16 @@ final class AppState: ObservableObject {
 
     // MARK: - Task bookkeeping
 
-    /// Spoken read requests arrive as brain tasks. Answer them from one screen
-    /// picture, before the agent starts clicking and repeating one line.
-    private var answeredReadTask: String?
-    /// The last spoken request already handed to the brain after a local miss.
-    private var brainOwnsRequest: String?
+    private var freshFrameAfter = Date.distantPast
     /// Instant commands this app sent, so their end does not get a second explanation.
     private var localCommands: Set<String> = []
+    private var instantFailureHint: String?
     /// Tasks whose outcome was already spoken.
     private var explainedTasks: Set<String> = []
     /// Last OCR lines, used by «что изменилось».
     private var lastScreenLines: [String] = []
     /// A file move waits for a spoken yes.
-    private var pendingMove = false
-
-    private func takeOverReadRequest(_ t: TaskUpdated) {
-        guard localOnly, t.state == "active", t.startedByUser else { return }
-        guard answeredReadTask != t.task_id else { return }
-        if brainOwnsRequest == t.title { return }
-        if brainOwnsRequest != nil, brainOwnsRequest != t.title { brainOwnsRequest = nil }
-        if ScreenDescribe.listClickIndex(t.title) != nil {
-            answeredReadTask = t.task_id
-            startListClick(t.title)
-            return
-        }
-        if SpokenTask.direct(t.title) != nil || SpokenTask.browser(t.title) != nil || (ScreenDescribe.isActionRequest(t.title) && ScreenDescribe.listClickIndex(t.title) == nil) {
-            answeredReadTask = t.task_id
-            startSpokenAction(t.title)
-            return
-        }
-        guard ScreenDescribe.isReadRequest(t.title) else { return }
-        answeredReadTask = t.task_id
-        startScreenDescribe(t.title)
-    }
+    private var pendingMove: FinderMove?
 
     func spoken(_ russian: String, _ english: String) -> String {
         if voiceLanguage == "ru" { return russian }
@@ -2227,7 +2279,6 @@ final class AppState: ObservableObject {
     }
 
     func taskUpdated(_ t: TaskUpdated) {
-        takeOverReadRequest(t)
         TaskBook.update(t, session: brainSession, mode: effectiveMode.rawValue, in: &tasks)
         explainFinishedTask(t)
         // Task ids restart with each brain session; this set is cleared on connect.
@@ -2243,9 +2294,8 @@ final class AppState: ObservableObject {
     private func explainFinishedTask(_ t: TaskUpdated) {
         guard localOnly, t.startedByUser, t.state == "done" || t.state == "stopped" else { return }
         guard explainedTasks.insert(t.task_id).inserted else { return }
-        guard !localCommands.contains(t.title), brainOwnsRequest != t.title || t.state == "stopped" else { return }
-        guard answeredReadTask != t.task_id else { return }
-        if label == .paused || session?.stopped == true { return }
+        guard !localCommands.contains(t.title), !describing else { return }
+        if label == .paused || session?.stopped == true || listening { return }
         let record = tasks.first { $0.id == t.task_id }
         let steps = (record?.steps ?? []).filter(\.ok).map(\.text)
         let russian = spoken("да", "no") == "да"
@@ -2256,7 +2306,9 @@ final class AppState: ObservableObject {
         // A plain spoken answer already said the result. Still add the screen after an action.
         let action = ScreenDescribe.isActionRequest(t.title) || failed
         guard action else { return }
-        Task { @MainActor [weak self] in
+        cancelLocalRequest()
+        describing = true
+        describeTask = Task { @MainActor [weak self] in
             await self?.speakTaskOutcome(lead: lead, problem: failed)
         }
     }

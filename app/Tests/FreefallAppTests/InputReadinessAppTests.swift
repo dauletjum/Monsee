@@ -92,6 +92,20 @@ private func readinessState(_ p: InputReadiness.Permissions, mic: CountingMic = 
     #expect(recorded().last?.microphone == .denied)
 }
 
+@MainActor @Test func monseeDoesNotReenableDriveAfterRestart() {
+    let suite = "monsee.tests.drive-\(UUID().uuidString)"
+    let store = UserDefaults(suiteName: suite)!
+    defer { store.removePersistentDomain(forName: suite) }
+    let first = AppState(store: store, localOnly: true)
+    #expect(first.countdown == 20)
+    first.countdown = 30
+    first.driveConsent = false
+    let second = AppState(store: store, localOnly: true)
+    #expect(second.countdown == 30)
+    #expect(!second.driveConsent)
+    #expect(second.effectiveMode != .drive)
+}
+
 @MainActor @Test func typingStillWorksWithTheMicrophoneOff() {
     let (s, _) = readinessState(.init(screenRecording: true, accessibility: true, microphone: .denied))
     s.draft = "scroll down"

@@ -1,4 +1,5 @@
 import AVFoundation
+import Darwin
 import Foundation
 import FreefallCore
 
@@ -142,6 +143,7 @@ public final class PiperSpeech: NSObject, SpeechEngine, AVAudioPlayerDelegate {
     let volume: Float
     let fallback: SpeechEngine
     private let lock = NSLock()
+    private let workerIO = NSLock()
     private var queue: [String] = []
     private var worker: Task<Void, Never>?
     private var generation = 0
@@ -202,17 +204,27 @@ public final class PiperSpeech: NSObject, SpeechEngine, AVAudioPlayerDelegate {
     }
 
     public func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        finishPlay()
+        finishPlay(player)
     }
 
     public func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
-        finishPlay()
+        finishPlay(player)
     }
 
     /// Write one line to a WAV. Used by the debug voice check.
     public func synthesize(_ text: String, to url: URL) throws {
-        try ensureWorker()
-        try request(text: text, out: url)
+        // Stop can replace the playback task while a synthesis request is
+        // still running. Only one caller can own the worker's stdin/stdout.
+        workerIO.lock()
+        defer { workerIO.unlock() }
+        try Task.checkCancellation()
+        do {
+            try ensureWorker()
+            try request(text: text, out: url)
+        } catch {
+            stopWorker()
+            throw error
+        }
     }
 
     private func drain(_ gen: Int) async {
@@ -227,8 +239,9 @@ public final class PiperSpeech: NSObject, SpeechEngine, AVAudioPlayerDelegate {
                 }
                 await play(wav, gen: gen)
             } catch {
-                guard current(gen) else { return }
-                fallback.speak(text)
+                await MainActor.run {
+                    if self.current(gen) { self.fallback.speak(text) }
+                }
             }
             try? FileManager.default.removeItem(at: wav)
         }
@@ -250,7 +263,7 @@ public final class PiperSpeech: NSObject, SpeechEngine, AVAudioPlayerDelegate {
         return gen == generation && !Task.isCancelled
     }
 
-    private func play(_ url: URL, gen: Int) async {
+    @MainActor private func play(_ url: URL, gen: Int) async {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             do {
                 let audio = try AVAudioPlayer(contentsOf: url)
@@ -265,15 +278,16 @@ public final class PiperSpeech: NSObject, SpeechEngine, AVAudioPlayerDelegate {
                 player = audio
                 playDone = done
                 lock.unlock()
-                if !audio.play() { finishPlay() }
+                if !audio.play() { finishPlay(audio) }
             } catch {
                 done.resume()
             }
         }
     }
 
-    private func finishPlay() {
+    private func finishPlay(_ finished: AVAudioPlayer) {
         lock.lock()
+        guard player === finished else { lock.unlock(); return }
         player = nil
         let done = playDone
         playDone = nil
@@ -297,11 +311,13 @@ public final class PiperSpeech: NSObject, SpeechEngine, AVAudioPlayerDelegate {
         task.executableURL = URL(fileURLWithPath: cmd.executable)
         task.arguments = cmd.arguments
         let inPipe = Pipe(), outPipe = Pipe()
+        // A disappearing child is a recoverable bad pipe, not SIGPIPE in Monsee.
+        _ = fcntl(inPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         task.standardInput = inPipe
         task.standardOutput = outPipe
         task.standardError = FileHandle.nullDevice
         try task.run()
-        let ready = Self.readLine(outPipe.fileHandleForReading)
+        let ready = Self.readLine(outPipe.fileHandleForReading, timeout: 5)
         guard ready == "READY" else {
             task.terminate()
             throw PiperError.worker(ready ?? "no ready")
@@ -323,30 +339,33 @@ public final class PiperSpeech: NSObject, SpeechEngine, AVAudioPlayerDelegate {
         var data = try JSONSerialization.data(withJSONObject: body)
         data.append(0x0A)
         try input.write(contentsOf: data)
-        let reply = Self.readLine(output) ?? ""
+        let reply = Self.readLine(output, timeout: 8) ?? ""
         guard reply == "OK" else { throw PiperError.worker(reply) }
     }
 
     private func stopWorker() {
         lock.lock()
         let task = process
-        let input = stdin
         process = nil
         stdin = nil
         stdout = nil
         lock.unlock()
-        try? input?.write(contentsOf: Data("QUIT\n".utf8))
-        task?.terminate()
+        if task?.isRunning == true { task?.terminate() }
     }
 
-    private static func readLine(_ handle: FileHandle) -> String? {
+    private static func readLine(_ handle: FileHandle, timeout: TimeInterval) -> String? {
         var data = Data()
-        while true {
-            let chunk = handle.readData(ofLength: 1)
-            if chunk.isEmpty { return data.isEmpty ? nil : String(data: data, encoding: .utf8) }
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        while data.count < 4096 {
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0 else { return nil }
+            var fd = pollfd(fd: handle.fileDescriptor, events: Int16(POLLIN), revents: 0)
+            guard poll(&fd, 1, Int32((remaining * 1000).rounded(.up))) > 0,
+                  let chunk = try? handle.read(upToCount: 1), !chunk.isEmpty else { return nil }
             if chunk[0] == 0x0A { return String(data: data, encoding: .utf8) }
             data.append(chunk)
         }
+        return nil
     }
 
     enum PiperError: Error { case missing, worker(String) }

@@ -158,75 +158,20 @@ enum ScreenLayout {
         return Target(text: line.text, x: line.rect[0] + line.rect[2] / 2, y: line.rect[1] + line.rect[3] / 2)
     }
 
-    /// A click on the visible label the request names, such as a link. Nil when no label matches.
-    static func namedTarget(lines: [ScreenText], request: String, width: Int, height: Int) -> Target? {
-        guard ScreenDescribe.isActionRequest(request) else { return nil }
-        let stop: Set<String> = [
-            "открой", "открыть", "нажми", "нажать", "ссылку", "ссылка", "кнопку", "пожалуйста",
-            "слушай", "браузере", "браузер", "снизу", "сверху", "слева", "справа", "главное",
-            "open", "click", "press", "link", "button", "please", "the", "this", "that",
-            "select", "choose", "navigate", "member", "name", "user", "with", "discord",
-            "пользовател", "участник", "именем", "найди", "найти", "дискорд", "контакт",
-            "беседу", "открой", "чат", "дискорде",
-        ]
-        let words = request.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
-            .filter { $0.count >= 4 && !stop.contains($0) }
-        guard !words.isEmpty else { return nil }
-        let hits = lines.filter { line in
-            guard line.rect.count >= 4 else { return false }
-            let text = line.text.lowercased()
-            if isSearchPrompt(text) { return false }
-            return words.contains { matchesName(text, word: $0) }
+    static func exactTarget(lines: [ScreenText], label: String, width: Int, height: Int) -> Target? {
+        func key(_ text: String) -> String {
+            text.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
+                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
         }
-        guard !hits.isEmpty else { return nil }
-        // Prefer the line that matches the most of the requested name.
-        // "Discord" alone must not beat "Someone of the Cosmos".
-        let bestScore = hits.map { line in words.filter { matchesName(line.text.lowercased(), word: $0) }.count }.max() ?? 0
-        let strongest = hits.filter { line in words.filter { matchesName(line.text.lowercased(), word: $0) }.count == bestScore }
-        let asked = request.lowercased()
-        let pool: [ScreenText]
-        if asked.contains("снизу") || asked.contains("нижн") || asked.contains("bottom") {
-            let low = strongest.filter { $0.rect[1] > height / 2 }
-            pool = low.isEmpty ? strongest : low
-        } else if asked.contains("сверху") || asked.contains("верхн") || asked.contains("top") {
-            let high = strongest.filter { $0.rect[1] < height / 2 }
-            pool = high.isEmpty ? strongest : high
-        } else {
-            pool = strongest
-        }
-        guard let line = pool.max(by: { $0.text.count < $1.text.count }) else { return nil }
-        return Target(text: line.text, x: line.rect[0] + line.rect[2] / 2, y: line.rect[1] + line.rect[3] / 2)
-    }
-
-    /// The Discord search field is not the contact the user asked to open.
-    static func isSearchPrompt(_ text: String) -> Bool {
-        let t = text.lowercased()
-        return t.contains("найти или начать") || t.contains("find or start")
-    }
-
-    /// Speech may say «космос» while the screen shows «Cosmos».
-    static func matchesName(_ text: String, word: String) -> Bool {
-        if text.contains(word) { return true }
-        let foldedText = latin(text)
-        let foldedWord = latin(word)
-        guard foldedWord.count >= 4 else { return false }
-        return foldedText.contains(foldedWord)
-    }
-
-    static func latin(_ text: String) -> String {
-        let map: [Character: String] = [
-            "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "e",
-            "ж": "zh", "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m",
-            "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
-            "ф": "f", "х": "h", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "sch",
-            "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
-        ]
-        var out = ""
-        for ch in text.lowercased() {
-            if let latin = map[ch] { out += latin }
-            else if ch.isLetter || ch.isNumber { out.append(ch) }
-        }
-        return out.replacingOccurrences(of: "c", with: "k")
+        let asked = key(label)
+        guard !asked.isEmpty else { return nil }
+        let found = lines.filter { key($0.text) == asked }
+        guard found.count == 1, let line = found.first, line.rect.count == 4,
+              line.rect[2] > 0, line.rect[3] > 0 else { return nil }
+        let x = line.rect[0] + line.rect[2] / 2
+        let y = line.rect[1] + line.rect[3] / 2
+        guard (0..<width).contains(x), (0..<height).contains(y) else { return nil }
+        return Target(text: line.text, x: x, y: y)
     }
 
     /// Map a point from the OCR picture onto the frame the click command uses.

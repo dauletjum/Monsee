@@ -1,3 +1,4 @@
+import Foundation
 import FreefallCore
 import Testing
 @testable import FreefallApp
@@ -280,36 +281,36 @@ import Testing
         #expect(SpokenTask.browser("открой браузер и найди рецепт борща") != .openBrowser)
     }
 
-    @Test func openingDirectMessagesClicksThatLabel() {
+    @Test func exactLabelIsUsedAcrossApps() {
         let lines = [
             ScreenText(text: "Найти или начать беседу", rect: [40, 40, 220, 18], confidence: 0.9),
             ScreenText(text: "Личные сообщения", rect: [40, 180, 160, 18], confidence: 0.9),
             ScreenText(text: "Someone of the Cosmos", rect: [80, 420, 180, 16], confidence: 0.9),
         ]
-        let target = ScreenLayout.namedTarget(
+        let target = ScreenLayout.exactTarget(
             lines: lines,
-            request: "Слушай, открой личные сообщения в дискорде.",
+            label: "личные сообщения",
             width: 1200,
             height: 800
         )
         #expect(target?.text == "Личные сообщения")
-        #expect(SpokenTask.opensAppOnly("Слушай, открой дискорд.") == true)
-        #expect(SpokenTask.opensAppOnly("Слушай, открой личные сообщения в дискорде.") == false)
+        #expect(SpokenTask.appToOpen("Слушай, открой дискорд.") == "Discord")
+        #expect(SpokenTask.appToOpen("Слушай, открой личные сообщения в дискорде.") == nil)
     }
 
-    @Test func aSpokenCosmosNameFindsTheVisibleContact() {
+    @Test func aPartialOrUnclearNameDoesNotClickASearchField() {
         let lines = [
             ScreenText(text: "Найти или начать беседу", rect: [40, 40, 220, 18], confidence: 0.9),
             ScreenText(text: "Someone of the Cosmos", rect: [80, 420, 180, 16], confidence: 0.9),
         ]
-        let target = ScreenLayout.namedTarget(
+        let target = ScreenLayout.exactTarget(
             lines: lines,
-            request: "Слушай, открой дискорд и найди там саму зе космос. Контакт, открой с ним чат.",
+            label: "Cosmos",
             width: 1200,
             height: 800
         )
-        #expect(target?.text == "Someone of the Cosmos")
-        #expect(SpokenTask.appToOpen("открой дискорд и найди контакт") == "Discord")
+        #expect(target == nil)
+        #expect(SpokenTask.appToOpen("открой дискорд и найди контакт") == nil)
     }
 
     @Test func aNamedMemberBeatsTheAppName() {
@@ -317,34 +318,87 @@ import Testing
             ScreenText(text: "Discord", rect: [20, 8, 60, 16], confidence: 0.9),
             ScreenText(text: "Someone of the Cosmos", rect: [80, 420, 180, 16], confidence: 0.9),
         ]
-        let target = ScreenLayout.namedTarget(
+        let target = ScreenLayout.exactTarget(
             lines: lines,
-            request: "Navigate to Discord and select a member with the name Someone of the Cosmos",
+            label: "Someone of the Cosmos",
             width: 1200,
             height: 800
         )
         #expect(target?.text == "Someone of the Cosmos")
     }
 
-    @Test func aNamedLinkIsTheClickTarget() {
+    @Test func duplicateLinksAreAmbiguous() {
         let lines = [
             ScreenText(text: "Canva", rect: [40, 40, 50, 16], confidence: 0.9),
             ScreenText(text: "Canva", rect: [80, 700, 60, 16], confidence: 0.9),
             ScreenText(text: "Почта", rect: [200, 700, 50, 16], confidence: 0.9),
         ]
-        let target = ScreenLayout.namedTarget(
+        let target = ScreenLayout.exactTarget(
             lines: lines,
-            request: "Открой ссылку главное Canva. Снизу в браузере.",
+            label: "Canva",
             width: 1200,
             height: 800
         )
-        #expect(target?.y == 708)
+        #expect(target == nil)
     }
 
     @Test func browserSearchAndLinkAreRecognized() {
-        #expect(SpokenTask.browser("Слушай, я не могу. Открой браузер.") == .openBrowser)
-        #expect(SpokenTask.browser("открой окно браузера и загугли что-нибудь про енотов") == .search("енотов"))
+        #expect(SpokenTask.browser("Слушай, открой браузер.") == .openBrowser)
+        #expect(SpokenTask.browser("загугли «Еноты и лес»") == .search("Еноты и лес"))
+        #expect(SpokenTask.browser("открой окно браузера и загугли что-нибудь про енотов") == nil)
         #expect(SpokenTask.browser("https://e-course.auc.edu.kz") == .openURL("https://e-course.auc.edu.kz"))
         #expect(SpokenTask.failure(note: "Task stopped: command failed or denied", steps: ["Opened Safari"], russian: true).contains("Не получилось"))
+    }
+
+    @Test(arguments: [
+        "Explain https://example.com", "Do not open https://example.com",
+        "Open https://example.com then download the first file", "Summarize https://example.com and https://example.org",
+        "Search for a browser and open the third link", "Open a browser file after reading it",
+        "open browser with the saved profile", "Расскажи, как загуглить рецепт", "Открой https://a:b@example.com",
+    ])
+    func browserDoesNotStealLongRequests(_ request: String) {
+        #expect(SpokenTask.browser(request) == nil)
+    }
+
+    @Test(arguments: [
+        "open https://example.org/3", "Click the first row and then confirm", "Open the third file",
+        "Do not choose the first contact", "Search for the fourth contact", "click \"first row\"",
+        "нажми третий пункт списка и напиши сообщение", "сохрани файл № 2",
+    ])
+    func ordinalsOnlyClickAnExplicitRow(_ request: String) {
+        #expect(ScreenDescribe.listClickIndex(request) == nil)
+    }
+
+    @Test(arguments: [
+        ("click the first row", 1), ("choose last contact", -1), ("выбери 2 строку", 2),
+        ("нажать на третий пункт списка", 3), ("выбери пятый чат справа", 5),
+        ("select ninth entry on the left", 9),
+    ])
+    func numberedRowsAreDeterministic(_ request: String, _ index: Int) {
+        #expect(ScreenDescribe.listClickIndex(request) == index)
+    }
+
+    @Test(arguments: [
+        ("click \"A & B\"", "A & B"), ("нажми кнопку «Отмена»", "Отмена"),
+        ("Click Search", "Search"), ("open \"Safari\" and click \"Help\"", "Help"),
+        ("открой «Finder» и выбери «Список»", "Список"),
+    ])
+    func literalLabelsKeepTheirText(_ request: String, _ expected: String) {
+        #expect(SpokenTask.namedClick(request) == expected)
+    }
+
+    @Test(arguments: [
+        "Describe the click target", "Don’t click Save", "Click here", "select first",
+        "Click Save and close the window", "Нажми «Отмена», затем закрой окно",
+        "Open \"Safari\" and click \"Help\", then click Continue",
+    ])
+    func noLocalClickForAmbiguousOrCompoundRequests(_ request: String) {
+        #expect(SpokenTask.namedClick(request) == nil)
+    }
+
+    @Test func searchEscapesSeparators() {
+        let result = SpokenTask.searchURL("C++ & A=B #tag")
+        #expect(result?.contains("C%2B%2B") == true)
+        #expect(result.flatMap { URLComponents(string: $0)?.queryItems?.first?.value } == "C++ & A=B #tag")
     }
 }

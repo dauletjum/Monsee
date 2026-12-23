@@ -312,19 +312,6 @@ public final class Executor {
                     return ExecOutcome(ok: false, error: why, via: "none", planned: planned, cursor: cursor)
                 }
             }
-            if targetApp != nil, restrictClicksToTarget, planned.contains(where: { $0.kind == .mouseDown || $0.kind == .scroll || ($0.kind == .mouseUp && $0.x != nil) }) {
-                // HID events land on the frontmost window under the point:
-                // refuse any where that is not the target app's.
-                guard let stack = windowStack() else {
-                    return ExecOutcome(ok: false, error: "no_target_app", via: "none", planned: planned, cursor: cursor)
-                }
-                if let off = CaptureSource.offTarget(planned, stack: stack, pointer: pointerLocation()) {
-                    let msg = Self.offTarget(app: targetApp ?? "the target app", blocker: off.blocker)
-                    var out = ExecOutcome(ok: false, error: msg.error, via: "none", planned: planned, cursor: cursor)
-                    out.localNote = msg.localNote
-                    return out
-                }
-            }
             // Private mode: HID keys go to whatever app is in front, and focus
             // can move between the chunks of one long `type`. Each key down
             // and each typed chunk first checks the bound target is still the
@@ -357,13 +344,22 @@ public final class Executor {
             let t = clock.now()
             do {
                 try withOwnWindowsClickThrough(at: cursor) {
-                    try postAll(planned, to: .system, keysTo: keysTo, beforeKey: keyGuard)
-                    if clickAgainAfterActivate {
-                        usleep(180_000)
-                        try postAll(planned.filter { $0.kind == .mouseMove || $0.kind == .mouseDown || $0.kind == .mouseUp }, to: .system)
-                        clickAgainAfterActivate = false
+                    if let targetApp, restrictClicksToTarget,
+                       planned.contains(where: { $0.kind == .mouseDown || $0.kind == .scroll || ($0.kind == .mouseUp && $0.x != nil) }) {
+                        // Check the window stack *as it is at dispatch*, after
+                        // any of our own panels have been made click-through.
+                        guard let stack = windowStack() else { throw OffTargetWindow(error: "no_target_app", note: nil) }
+                        if let off = CaptureSource.offTarget(planned, stack: stack, pointer: pointerLocation()) {
+                            let msg = Self.offTarget(app: targetApp, blocker: off.blocker)
+                            throw OffTargetWindow(error: msg.error, note: msg.localNote)
+                        }
                     }
+                    try postAll(planned, to: .system, keysTo: keysTo, beforeKey: keyGuard)
                 }
+            } catch let denied as OffTargetWindow {
+                var out = ExecOutcome(ok: false, error: denied.error, via: "none", planned: planned, cursor: cursor)
+                out.localNote = denied.note
+                return out
             } catch is TargetLeftFront {
                 // Keys stop only on the pid path, so what went out went to the pid.
                 return ExecOutcome(ok: false, error: Self.targetChanged, via: keysTo != nil ? "pid-events" : "hid-events",
@@ -1030,29 +1026,28 @@ public final class Executor {
         return execute(.type(text: text), mapping: mapping)  // keys to the focused field
     }
 
-    /// True when the click itself only brought the app forward and must be repeated.
-    var clickAgainAfterActivate = false
+    private struct OffTargetWindow: Error {
+        let error: String
+        let note: String?
+    }
 
-    /// Bring the app under the click forward. macOS often ignores activate()
-    /// from a background process, so a failed wait is not a failed click:
-    /// the first click brings the window forward and the second one lands.
+    /// Activate once, without retrying a click that may already have landed.
     func prepareClick(at point: CGPoint) -> String? {
-        clickAgainAfterActivate = false
         guard let pid = Apps.pidAt(point, excluding: [ownPID]) else { return nil }
-        if frontmostPID() == pid { return nil }
-        DispatchQueue.main.sync {
-            Self.raise(pid)
+        if restrictClicksToTarget, let targetApp, Apps.find(targetApp)?.processIdentifier != pid {
+            return "off_target_window: another application covers the target"
         }
+        if frontmostPID() == pid { return nil }
+        Self.raise(pid)
         let previous = frontmostWait
         frontmostWait = max(previous, 0.8)
-        let ready = waitFrontmost(pid)
-        frontmostWait = previous
-        clickAgainAfterActivate = !ready
-        return nil
+        defer { frontmostWait = previous }
+        return waitFrontmost(pid) ? nil : "target_not_frontmost: the target window did not activate"
     }
 
     static func raise(_ pid: pid_t) {
         let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.2)
         AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
         var windows: CFTypeRef?
         if AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &windows) == .success,
@@ -1061,7 +1056,7 @@ public final class Executor {
                 AXUIElementPerformAction(window, kAXRaiseAction as CFString)
             }
         }
-        NSRunningApplication(processIdentifier: pid)?.activate()
+        DispatchQueue.main.async { NSRunningApplication(processIdentifier: pid)?.activate() }
     }
 
     /// The Monsee window can sit above the app. Let this click pass through it.
@@ -1076,12 +1071,16 @@ public final class Executor {
             let appKit = NSPoint(x: point.x, y: mainH - point.y)
             for window in NSApp.windows where window.isVisible && !window.ignoresMouseEvents && window.frame.contains(appKit) {
                 window.ignoresMouseEvents = true
+                OwnWindows.set(window.windowNumber, ignoresMouseEvents: true)
                 changed.append(window)
             }
         }
         defer {
             DispatchQueue.main.sync {
-                for window in changed { window.ignoresMouseEvents = false }
+                for window in changed {
+                    window.ignoresMouseEvents = false
+                    OwnWindows.set(window.windowNumber, ignoresMouseEvents: false)
+                }
             }
         }
         try body()

@@ -107,6 +107,9 @@ public struct SessionEvents {
     public var frame: (CapturedFrame) -> Void = { _ in }
     public var liveState: (LiveState) -> Void = { _ in }
     public var liveTranscript: (LiveTranscript) -> Void = { _ in }
+    public var transcribed: ((String, Bool) -> Void)?
+    public var emergencyStop: () -> Void = {}
+    public var confirmation: (String) -> Void = { _ in }
     public var liveActivity: (LiveActivity) -> Void = { _ in }
     public var axQuery: (AXQuery, Int, Double) -> Void = { _, _, _ in }  // (query, elements, ms)
     /// A point or ink line was shown on the overlay.
@@ -268,6 +271,7 @@ public final class ClientSession {
     /// What this client tells the brain it can do.
     var capabilities: [String] {
         var c = Freefall.capabilities
+        if events.transcribed != nil { c.append("route_transcript") }
         if overlay != nil {
             c.append("draw")
             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
@@ -321,11 +325,12 @@ public final class ClientSession {
             guard let self, !self.stopped else { return }
             self.send(EventType.drawEvent, e)
         }
-        installCrashRelease()
     }
 
     public func close() {
         stopped = true
+        lastScreenJPEG = nil
+        lastScreenFrameAt = nil
         screenOCR?.reset()
         connection.onEvent = nil
         connection.onOpen = nil
@@ -548,6 +553,7 @@ public final class ClientSession {
     }
 
     let talk = TalkAudio()
+    private var fallbackTranscription: Task<Void, Never>?
     /// The kept recording (tests).
     var talkPCM: Data { talk.copy }
     var saidOnDeviceNotice = false
@@ -566,7 +572,9 @@ public final class ClientSession {
             text = try? await recognizer.transcribe(pcm, locale: locale)
         }
         let heard = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        await MainActor.run { self.finishOnDevice(heard, after: e) }
+        await MainActor.run {
+            if !Task.isCancelled, !self.stopped { self.finishOnDevice(heard, after: e) }
+        }
     }
 
     func finishOnDevice(_ text: String, after e: ErrorEvent) {
@@ -582,12 +590,21 @@ public final class ClientSession {
             saidOnDeviceNotice = true
             overlay?.model.say(SpeechFallback.notice)
         }
-        resumeInput()
+        guard !stopped else { return }
+        if let route = events.transcribed {
+            route(text, false)
+        } else {
+            sendTranscript(text)
+        }
+    }
+
+    public func sendTranscript(_ text: String) {
         send(EventType.inputTextAppend, InputTextAppend(text: text, spoken: true))
     }
 
     /// Push to talk pressed (not Live, which streams continuously).
     public func beginTalk() {
+        fallbackTranscription?.cancel()
         talk.begin(keeping: config.onDeviceSpeech != nil)
     }
 
@@ -597,7 +614,8 @@ public final class ClientSession {
     public func endAudio() {
         talk.end()
         let p = Displays.pointer
-        send(EventType.inputAudioEnd, ["pointer": ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())])
+        send(EventType.inputAudioEnd, InputAudioEnd(pointer: .init(x: Double(p.x).rounded(), y: Double(p.y).rounded()),
+                                                    routeTranscript: events.transcribed == nil ? nil : true))
     }
 
     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
@@ -831,6 +849,13 @@ public final class ClientSession {
     public private(set) var lastScreenFrameAt: Date?
     /// Latest real screen JPEG, kept in memory for a one-shot description.
     public private(set) var lastScreenJPEG: Data?
+    public var screenMapping: Mapping? { lastScreenJPEG == nil ? nil : latest }
+
+    /// AX and visual clicks must refer to the same application in Private mode.
+    public func permitsScreenTarget(_ app: NSRunningApplication) -> Bool {
+        guard config.isPrivate else { return true }
+        return app.processIdentifier == capturer?.bound?.pid
+    }
 
     /// Called on the main queue for every captured screen frame.
     public func noteScreenFrame(at date: Date = Date()) {
@@ -840,6 +865,8 @@ public final class ClientSession {
     func heldFrames(_ why: SecureFieldMask.Hold?, since: Double) {
         framesHeld = why.map { ($0, since) }
         if let why {
+            lastScreenJPEG = nil
+            lastScreenFrameAt = nil
             screenOCR?.reset()
             events.log("frames held for \(Int(clock.now() - since)) s: \(why.rawValue)")
             overlay?.model.showError(why.overlayText)
@@ -953,12 +980,16 @@ public final class ClientSession {
                 if s.outcome == "block" { overlay?.model.showError(s.reason ?? "Blocked for safety") }  // showError fits it in 40
             }
         case EventType.confirmRequest:
-            guard !takeoverPending else { return }
+            guard !takeoverPending, !stopped else { return }
             if let r = try? env.payload(ConfirmRequest.self) { confirm(r) }
         case EventType.inkDraw:
             if let i = try? env.payload(InkDraw.self) { ink(i) }
         case EventType.say:
             if let s = try? env.payload(SayEvent.self) { say(s.text) }
+        case EventType.speechTranscribed:
+            if !stopped, let t = try? env.payload(SpeechTranscribed.self) {
+                events.transcribed?(t.text, t.stop == true)
+            }
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
                 if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
@@ -989,10 +1020,11 @@ public final class ClientSession {
             if let c = try? env.payload(ClockReport.self) { events.clock(c) }
         case EventType.error:
             if let e = try? env.payload(ErrorEvent.self) {
-                if e.code == "audio", e.speech_fallback == true, config.onDeviceSpeech != nil {
+                if !stopped, e.code == "audio", e.speech_fallback == true, config.onDeviceSpeech != nil {
                     let pcm = talk.take()
                     if !pcm.isEmpty {
-                        Task { await self.transcribeOnDevice(pcm, after: e) }
+                        fallbackTranscription?.cancel()
+                        fallbackTranscription = Task { [weak self] in await self?.transcribeOnDevice(pcm, after: e) }
                         return
                     }
                 }
@@ -1037,6 +1069,7 @@ public final class ClientSession {
         if let o = overlay {
             o.model.requestConfirm(id: r.confirm_id, summary: r.summary,
                                    countdown: Self.confirmWait(requested: r.countdown_s, limit: confirmCountdown))
+            events.confirmation(r.summary)
         } else {
             let ok = config.autoConfirm ?? false
             events.log("confirmation \(ok ? "approved" : "denied") by --confirm policy")
@@ -1370,6 +1403,7 @@ public final class ClientSession {
             halt(nack: .escape)
             stopped = true
             overlay?.model.set(state: .paused, text: "Stopped")
+            events.emergencyStop()
         }
     }
 
@@ -1387,36 +1421,30 @@ public final class ClientSession {
         queue.removeAll()
         insertPending = false
         if scope == .escape {
+            overlay?.model.answerConfirm(false)
             voice.flush()
             escapePressed()
+        }
+        if scope == .escape || scope == nil {
+            fallbackTranscription?.cancel()
+            fallbackTranscription = nil
+            talk.end()
+            _ = talk.take()
         }
         inFlight = nil
         busy = false
         generation = UUID()
-        let released = work.sync {
+        // Never block the UI on an AX request to another application. Release
+        // stays ordered ahead of subsequent commands on this executor.
+        work.async { [self] in
             simulation.releaseAll()
-            return executor.releaseAll()
+            executor.releaseAll()
         }
         guard let scope else { return }
-        if interruptPlan || !ids.isEmpty || scope == .escape || !released.isEmpty {
+        if interruptPlan || !ids.isEmpty || scope == .escape {
             if scope == .userInput { takeoverPending = true }
-            send(EventType.inputNack, InputNack(scope: scope, cmdIDs: ids, released: released))
-            events.log("nack \(scope.rawValue) cmds=\(ids) released=\(released)")
+            send(EventType.inputNack, InputNack(scope: scope, cmdIDs: ids, released: []))
+            events.log("nack \(scope.rawValue) cmds=\(ids)")
         }
     }
-
-    /// Release held keys and buttons if the process dies with them down.
-    func installCrashRelease() {
-        ClientSession.current = self
-        atexit { ClientSession.current?.executor.releaseAll() }
-        for sig in [SIGINT, SIGTERM, SIGHUP] {
-            signal(sig) { s in
-                ClientSession.current?.executor.releaseAll()
-                signal(s, SIG_DFL)
-                raise(s)
-            }
-        }
-    }
-
-    nonisolated(unsafe) static weak var current: ClientSession?
 }

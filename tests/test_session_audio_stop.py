@@ -3,6 +3,7 @@
 import asyncio
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -11,6 +12,36 @@ from freefall.providers.fake import FakeProvider
 from freefall.server.session import HEADER, Session
 
 from test_server import frame
+
+
+@pytest.mark.parametrize(("text", "opt_in", "capability", "event", "starts"), [
+    ("Open Safari", True, True, {"text": "Open Safari"}, False),
+    ("Открой Finder и прочитай имена файлов", True, True, {"text": "Открой Finder и прочитай имена файлов"}, False),
+    ("Подтверждаю", True, True, {"text": "Подтверждаю"}, False),
+    ("stop", True, True, {"text": "stop", "stop": True}, False),
+    ("стоп", True, True, {"text": "стоп", "stop": True}, False),
+    ("[BLANK_AUDIO]", True, True, None, False),
+    ("Open Safari", True, False, None, True),
+    ("Open Safari", False, True, None, True),
+])
+def test_push_to_talk_is_routed_once_before_any_planner(monkeypatch, text, opt_in, capability, event, starts):
+    async def run():
+        s = Session(Config(provider="fake", decider="fake", stt="fake"), ws=None)
+        if capability:
+            s.capabilities.add("route_transcript")
+        monkeypatch.setattr(s, "transcribe", AsyncMock(return_value=text))
+        monkeypatch.setattr(s, "start", AsyncMock())
+        monkeypatch.setattr(s, "emit", AsyncMock())
+        monkeypatch.setattr(s, "stop", AsyncMock())
+        s.audio.extend(b"\x00\x20" * 2400)
+        await s.receive(json.dumps({"type": "input.audio.end", "data": {"route_transcript": opt_in}}))
+        await s.transcription
+        transcripts = [c.kwargs for c in s.emit.await_args_list if c.args == ("speech.transcribed",)]
+        assert transcripts == ([event] if event else [])
+        assert s.start.await_count == int(starts)
+        assert s.stop.await_count == int(bool(event and event.get("stop")))
+
+    asyncio.run(asyncio.wait_for(run(), 3))
 
 
 @pytest.mark.parametrize("scope", ["escape", "user-input"])

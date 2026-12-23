@@ -162,17 +162,27 @@ struct SettingsView: View {
     }
 
     var safetySection: some View {
-        Section(header: FormHeader("Safety")) {
-            Toggle(isOn: $state.confirmRisky) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Ask before sending, deleting, paying or entering a password")
-                    Text("Off: \(MonseeApp.name) asks only before quitting an app or closing a window or tab.").font(T.callout).foregroundStyle(P.ink2)
+        Section(header: FormHeader(state.spoken("Безопасность", "Safety"))) {
+            if state.localOnly {
+                Text(state.spoken("Отправка, удаление, оплата и ввод пароля требуют подтверждения.",
+                                  "Sending, deleting, paying and entering a password require confirmation."))
+            } else {
+                Toggle(isOn: $state.confirmRisky) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Ask before sending, deleting, paying or entering a password")
+                        Text("Off: \(MonseeApp.name) asks only before quitting an app or closing a window or tab.").font(T.callout).foregroundStyle(P.ink2)
+                    }
                 }
             }
-            Stepper(value: $state.countdown, in: 1...10) {
+            Stepper(value: $state.countdown, in: 1...state.confirmationLimit) {
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack { Text("Countdown"); Spacer(); Text("\(state.countdown) s").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2) }
-                    Text("How long a confirmation waits. If you don't choose Now, \(MonseeApp.name) does not do it.").font(T.callout).foregroundStyle(P.ink2)
+                    HStack {
+                        Text(state.spoken("Время для подтверждения", "Confirmation timeout"))
+                        Spacer()
+                        Text(state.spoken("\(state.countdown) с", "\(state.countdown) s")).font(T.mono.monospacedDigit()).foregroundStyle(P.ink2)
+                    }
+                    Text(state.spoken("Без явного подтверждения команда не выполняется.",
+                                      "Nothing happens without explicit approval.")).font(T.callout).foregroundStyle(P.ink2)
                 }
             }
             Toggle(isOn: $state.driveConsent) {

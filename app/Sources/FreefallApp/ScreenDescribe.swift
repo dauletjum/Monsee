@@ -16,15 +16,14 @@ enum ScreenDescribe {
     static func isRequest(_ text: String) -> Bool { isReadRequest(text) }
 
     static func isReadRequest(_ text: String) -> Bool {
-        let t = text.lowercased()
-        if isActionRequest(t) { return false }
-        let asks = [
-            "screen", "describe", "what is on", "what's on", "what videos", "which videos",
-            "list the", "name the", "read the", "what ", "who ", "which ", "comments", "contacts",
-            "экран", "опиши", "что сейчас", "что происходит", "что написан", "прочитай", "назови",
-            "какие", "кто ", "какой список", "рекоменд", "лент", "перечисл", "комментар", "контакт",
-        ]
-        return asks.contains { t.contains($0) }
+        let t = SpokenTask.bare(text)
+        // A factual question or mere mention of screen content is not a
+        // request to inspect the computer. Classify the intent and its object.
+        let asks = #"^(?:(?:лесен|listen) )?(?:(?:can you|можешь|ты можешь) )?(?:describe|read|name|list|what|which|who|опиши|прочитай|назови|перечисли|что|какие|какой|кто)\b"#
+        let objects = #"\b(?:screen|window|tab|visible|page|videos?|feed|recommendations?|comments?|contacts?|buttons?|экран\w*|окн\w*|вкладк\w*|страниц\w*|видн\w*|видео|лент\w*|рекомендац\w*|комментари\w*|контакт\w*|кнопк\w*|спис\w*)\b"#
+        return t.range(of: asks, options: .regularExpression) != nil
+            && t.range(of: objects, options: .regularExpression) != nil
+            && (SpokenTask.single(text) || !isActionRequest(text))
     }
 
     static func isActionRequest(_ text: String) -> Bool {
@@ -71,19 +70,22 @@ enum ScreenDescribe {
 
     /// A click on the Nth item, or on the last one. Nil when the request is not that.
     static func listClickIndex(_ text: String) -> Int? {
-        guard isActionRequest(text) else { return nil }
-        let t = text.lowercased()
+        guard SpokenTask.single(text), !text.contains("\""), !text.contains("«") else { return nil }
+        let t = SpokenTask.bare(text)
+        let pattern = #"^(?:нажми(?: на)?|нажать(?: на)?|выбери|выбрать|открой|click|select|choose|open) (?:the )?(\S+) (?:пункт(?: списка)?|строку|элемент|контакт|участника|чат|item|row|entry|contact|member|chat)(?: (?:слева|справа|on the left|on the right))?$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)),
+              let range = Range(match.range(at: 1), in: t) else { return nil }
+        let ordinal = String(t[range])
         let ordinals: [(String, Int)] = [
             ("десят", 10), ("девят", 9), ("восьм", 8), ("седьм", 7), ("шест", 6),
             ("пят", 5), ("четвер", 4), ("трет", 3), ("втор", 2), ("перв", 1),
             ("tenth", 10), ("ninth", 9), ("eighth", 8), ("seventh", 7), ("sixth", 6),
             ("fifth", 5), ("fourth", 4), ("third", 3), ("second", 2), ("first", 1),
         ]
-        for (stem, index) in ordinals where t.contains(stem) { return index }
-        if let match = t.range(of: #"\b([1-9]|10)\b"#, options: .regularExpression) {
-            return Int(t[match])
-        }
-        if ["последн", " last"].contains(where: { t.contains($0) }) { return -1 }
+        for (stem, index) in ordinals where ordinal.hasPrefix(stem) { return index }
+        if let n = Int(ordinal), (1...10).contains(n) { return n }
+        if ordinal == "last" || ordinal.hasPrefix("последн") { return -1 }
         return nil
     }
 
@@ -381,6 +383,7 @@ enum ScreenDescribe {
     /// is called on the main actor as each sentence finishes.
     static func stream(jpeg: Data, request: String, onSentence: @escaping @MainActor (String) async -> Void) async throws -> String {
         let lines = await Task.detached(priority: .userInitiated) { readLines(jpeg) }.value
+        try Task.checkCancellation()
         let size = imageSize(jpeg)
         if wantsExactRead(request), let spoken = answerFromScreen(lines: lines, request: request, imageWidth: size.width, imageHeight: size.height, russian: wantsRussian(request)) {
             await onSentence(spoken)
@@ -424,24 +427,21 @@ enum ScreenDescribe {
                   let chunk = message["content"] as? String, !chunk.isEmpty else { continue }
             full += chunk
             if repeatsPhrase(full) { break }
-            var ready = finishedSentences(in: full, alreadySpoken: spoken)
-            // Start speaking before the first sentence is finished.
-            if spoken.isEmpty, ready.isEmpty {
-                let sofar = full.trimmingCharacters(in: .whitespacesAndNewlines)
-                if sofar.count >= 48 { ready = sofar }
-            }
+            // Speak phrases as they finish, never the first half of a word.
+            let ready = finishedSentences(in: full, alreadySpoken: spoken)
             if !ready.isEmpty, !alreadySaid(ready, spoken: spoken) {
                 spoken += (spoken.isEmpty ? "" : " ") + ready
-                await onSentence(ready)
+                await onSentence(groundAnswer(ready, lines: lines))
             }
         }
         let raw = cleaned(full)
-        let text = groundAnswer(raw.contains("\n") ? uniqueLines(raw) : uniqueSentences(raw), lines: lines)
+        let unique = raw.contains("\n") ? uniqueLines(raw) : uniqueSentences(raw)
+        let text = groundAnswer(unique, lines: lines)
         if spoken.isEmpty {
             await onSentence(text)
-        } else if text.lowercased().hasPrefix(spoken.lowercased()) {
-            let rest = String(text.dropFirst(spoken.count)).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !rest.isEmpty, !alreadySaid(rest, spoken: spoken) { await onSentence(rest) }
+        } else if unique.lowercased().hasPrefix(spoken.lowercased()) {
+            let rest = String(unique.dropFirst(spoken.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !rest.isEmpty, !alreadySaid(rest, spoken: spoken) { await onSentence(groundAnswer(rest, lines: lines)) }
         }
         guard !text.isEmpty else { throw URLError(.cannotParseResponse) }
         return text

@@ -41,6 +41,7 @@ public enum EventType {
     public static let taskUpdated = "task.updated"
     public static let clockReport = "clock.report"
     public static let error = "error"
+    public static let speechTranscribed = "speech.transcribed"
 }
 
 /// `{"type", "id", "session", "ts", "data"}`.
@@ -371,6 +372,15 @@ public struct InputNack: Codable, Equatable, Sendable {
 /// A typed request. `replay: true` (History's "Replay in Dry-run") starts it
 /// as a model task (origin "model"): a replayed title may be model text, so
 /// it never becomes a remembered task or preference. Absent = typed by the user.
+public struct InputAudioEnd: Codable, Equatable, Sendable {
+    public let pointer: ClientState.Point?
+    public let route_transcript: Bool?
+    public init(pointer: ClientState.Point?, routeTranscript: Bool?) {
+        self.pointer = pointer
+        route_transcript = routeTranscript
+    }
+}
+
 public struct InputTextAppend: Codable, Equatable, Sendable {
     public var text: String
     public var replay: Bool?
@@ -627,6 +637,11 @@ public struct InkDraw: Codable, Equatable, Sendable {
 }
 
 public struct SayEvent: Codable, Equatable, Sendable { public var text: String }
+
+public struct SpeechTranscribed: Codable, Equatable, Sendable {
+    public var text: String
+    public var stop: Bool?
+}
 
 public struct RoutineStep: Codable, Equatable, Sendable {
     public var action: String
