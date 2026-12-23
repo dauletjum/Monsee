@@ -1,8 +1,6 @@
-# Freefall clients for Windows and Linux
+# Windows and Linux clients
 
-Rust workspace: `core` (shared, OS-neutral), `windows`, `linux`. The macOS
-client is the Swift package in `app/` (moving to `clients/macos/`). Layout,
-technology choice and first tasks: `MONOREPO.md`.
+The Mac app is Monsee. This folder holds the Windows and Linux clients: a Rust workspace with `core` (shared), `windows`, and `linux`. The macOS client is the Swift package in `app/`. Layout and first tasks: `MONOREPO.md`.
 
 ```
 make test-clients       # every Rust test, plus end-to-end runs against the real brain with the fake model
