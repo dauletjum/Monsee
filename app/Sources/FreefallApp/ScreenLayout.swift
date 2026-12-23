@@ -56,18 +56,20 @@ enum ScreenLayout {
             ($0.rect[0] + $0.rect[2] / 2) < ($1.rect[0] + $1.rect[2] / 2)
         }
         guard !sorted.isEmpty else { return [] }
-        let gap = max(48, width / 9)
+        // Wide enough to keep a badge with its name, narrow enough to leave the chat in the next column.
+        let gap = max(28, width / 40)
         var groups: [[ScreenText]] = []
         var current: [ScreenText] = []
-        var lastMid = -1
+        var columnRight = -1
         for line in sorted {
-            let mid = line.rect[0] + line.rect[2] / 2
-            if lastMid >= 0, mid - lastMid > gap, !current.isEmpty {
+            // A new column starts after empty space, not merely because a long line's centre moved.
+            if columnRight >= 0, line.rect[0] > columnRight + gap, !current.isEmpty {
                 groups.append(current)
                 current = []
+                columnRight = -1
             }
             current.append(line)
-            lastMid = mid
+            columnRight = max(columnRight, line.rect[0] + line.rect[2])
         }
         if !current.isEmpty { groups.append(current) }
         return groups
@@ -146,7 +148,7 @@ enum ScreenLayout {
     static func listTarget(lines: [ScreenText], request: String, width: Int, height: Int, index: Int) -> Target? {
         let blocks = blocks(from: lines, width: width, height: height)
         guard let block = choose(blocks: blocks, request: request, width: width, height: height) else { return nil }
-        let rows = repeatingRows(block.lines)
+        let rows = repeatingRows(block.lines, width: width, height: height)
         guard !rows.isEmpty else { return nil }
         let row: [ScreenText]
         if index == -1 { row = rows[rows.count - 1] }
@@ -156,33 +158,75 @@ enum ScreenLayout {
         return Target(text: line.text, x: line.rect[0] + line.rect[2] / 2, y: line.rect[1] + line.rect[3] / 2)
     }
 
+    /// Map a point from the OCR picture onto the frame the click command uses.
+    static func scale(_ target: Target, fromWidth: Int, fromHeight: Int, toWidth: Int, toHeight: Int) -> Target {
+        guard fromWidth > 0, fromHeight > 0, toWidth > 0, toHeight > 0 else { return target }
+        return Target(
+            text: target.text,
+            x: min(toWidth - 1, max(0, target.x * toWidth / fromWidth)),
+            y: min(toHeight - 1, max(0, target.y * toHeight / fromHeight))
+        )
+    }
+
     /// Rows that share a left edge and a steady vertical step. Menus above the list stay out.
-    static func repeatingRows(_ lines: [ScreenText]) -> [[ScreenText]] {
+    static func repeatingRows(_ lines: [ScreenText], width: Int = 1280, height: Int = 800) -> [[ScreenText]] {
         let ordered = lines.filter { $0.rect.count >= 4 }.sorted { ($0.rect[1], $0.rect[0]) < ($1.rect[1], $1.rect[0]) }
+        let slack = max(6, width / 200)
         var rows: [[ScreenText]] = []
         for line in ordered {
-            if var last = rows.last, let anchor = last.first, abs(line.rect[1] - anchor.rect[1]) <= max(10, anchor.rect[3]) {
-                last.append(line)
-                rows[rows.count - 1] = last
-            } else {
-                rows.append([line])
+            if var last = rows.last, let anchor = last.first {
+                let near = abs(line.rect[0] - anchor.rect[0]) <= slack
+                    || (line.rect[0] > anchor.rect[0] && line.rect[0] - (anchor.rect[0] + anchor.rect[2]) <= max(48, width / 20))
+                let sameBand = near && abs(line.rect[1] - anchor.rect[1]) <= max(10, anchor.rect[3])
+                let previous = last[last.count - 1]
+                let gapBelow = line.rect[1] - (previous.rect[1] + previous.rect[3])
+                // A status line sits just under the name. The next list item is farther down.
+                let subtitle = gapBelow >= -2 && gapBelow <= max(8, previous.rect[3] / 2)
+                    && abs(line.rect[0] - anchor.rect[0]) <= slack
+                if sameBand || subtitle {
+                    last.append(line)
+                    rows[rows.count - 1] = last
+                    continue
+                }
             }
+            rows.append([line])
         }
         let items = rows.filter { row in
             row.contains { ScreenDescribe.isShortLabel($0.text) && !ScreenDescribe.isScreenChrome($0.text) && !ScreenDescribe.isFeedMeta($0.text) }
         }
         guard items.count >= 3 else { return items }
+        let gapLimit = max(56, height / 18)
         var best: [[ScreenText]] = []
-        var current: [[ScreenText]] = [items[0]]
-        for row in items.dropFirst() {
-            let prev = current[current.count - 1]
-            let here = row
-            let prevLabel = labelLine(prev)
-            let hereLabel = labelLine(here)
+        for cluster in edgeClusters(items, slack: slack) {
+            let run = steadyRun(cluster, gapLimit: gapLimit)
+            if run.count > best.count { best = run }
+        }
+        return best.count >= 3 ? best : items
+    }
+
+    /// Group rows by the left edge of their name. A menu and the list under it land in different groups.
+    private static func edgeClusters(_ items: [[ScreenText]], slack: Int) -> [[[ScreenText]]] {
+        var clusters: [[[ScreenText]]] = []
+        for row in items {
+            let edge = labelLine(row).rect[0]
+            if let index = clusters.firstIndex(where: { abs(labelLine($0[0]).rect[0] - edge) <= slack }) {
+                clusters[index].append(row)
+            } else {
+                clusters.append([row])
+            }
+        }
+        return clusters
+    }
+
+    private static func steadyRun(_ rows: [[ScreenText]], gapLimit: Int) -> [[ScreenText]] {
+        guard let first = rows.first else { return [] }
+        var best: [[ScreenText]] = []
+        var current: [[ScreenText]] = [first]
+        for row in rows.dropFirst() {
+            let prevLabel = labelLine(current[current.count - 1])
+            let hereLabel = labelLine(row)
             let gap = hereLabel.rect[1] - (prevLabel.rect[1] + prevLabel.rect[3])
-            // Same list: the names start at the same left edge. A menu above it starts elsewhere.
-            let aligned = abs(hereLabel.rect[0] - prevLabel.rect[0]) <= 6
-            if aligned, gap >= 2, gap <= 56 {
+            if gap >= 0, gap <= gapLimit {
                 current.append(row)
             } else {
                 if current.count > best.count { best = current }
@@ -190,11 +234,12 @@ enum ScreenLayout {
             }
         }
         if current.count > best.count { best = current }
-        return best.count >= 3 ? best : items
+        return best
     }
 
     private static func labelLine(_ row: [ScreenText]) -> ScreenText {
-        row.first(where: { ScreenDescribe.isShortLabel($0.text) }) ?? row[0]
+        let labels = row.filter { ScreenDescribe.isShortLabel($0.text) && $0.rect.count >= 4 }
+        return labels.min(by: { $0.rect[0] < $1.rect[0] }) ?? row[0]
     }
 
     static func layoutNote(blocks: [Block], width: Int, height: Int, russian: Bool) -> String {

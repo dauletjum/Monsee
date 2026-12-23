@@ -223,16 +223,18 @@ enum ScreenDescribe {
 
     /// Accurate OCR of the captured frame. Titles and channel names are copied
     /// from this text, because the small vision model misreads the sidebar.
-    static func readLines(_ jpeg: Data) -> [ScreenText] {
+    static func readLines(_ jpeg: Data, minimumConfidence: Float = 0.35, minimumTextHeight: Float = 0) -> [ScreenText] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
         request.recognitionLanguages = ["ru-RU", "en-US"]
+        // Vision's default skips the small type in a sidebar. List clicks pass a lower floor.
+        if minimumTextHeight > 0 { request.minimumTextHeight = minimumTextHeight }
         guard (try? VNImageRequestHandler(data: jpeg).perform([request])) != nil else { return [] }
         let size = imageSize(jpeg)
         let width = CGFloat(size.width), height = CGFloat(size.height)
         let rows = (request.results ?? []).compactMap { observation -> ScreenText? in
-            guard let candidate = observation.topCandidates(1).first, candidate.confidence >= 0.35 else { return nil }
+            guard let candidate = observation.topCandidates(1).first, candidate.confidence >= minimumConfidence else { return nil }
             let text = candidate.string.split(whereSeparator: \.isWhitespace).joined(separator: " ")
             guard !text.isEmpty else { return nil }
             let vision = observation.boundingBox

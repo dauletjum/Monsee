@@ -1277,19 +1277,21 @@ final class AppState: ObservableObject {
             await sendWhenScreenReady(request, replay: false)
             return
         }
+        // The session frame is capped at 1280 px, and small list names drop out of OCR there.
+        // Read a sharper frame, then map the point back onto the frame the click uses.
         let jpeg: Data
-        if let live = session?.lastScreenJPEG {
+        if let sharp = try? await ScreenCapturer.currentDisplayJPEG(maxEdge: 2560) {
+            jpeg = sharp
+        } else if let live = session?.lastScreenJPEG {
             jpeg = live
-        } else if let fresh = try? await ScreenCapturer.currentDisplayJPEG(maxEdge: 1280) {
-            jpeg = fresh
         } else {
             describing = false
             showProblem(spoken("Экран сейчас недоступен.", "The screen is not available yet."))
             return
         }
         let size = ScreenDescribe.imageSize(jpeg)
-        let lines = ScreenDescribe.readLines(jpeg)
-        guard let target = ScreenLayout.listTarget(lines: lines, request: request, width: size.width, height: size.height, index: index) else {
+        let lines = ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008)
+        guard let found = ScreenLayout.listTarget(lines: lines, request: request, width: size.width, height: size.height, index: index) else {
             describing = false
             // Hand this wording to the brain once. Taking it over again would
             // stop and restart the same request in a loop.
@@ -1297,6 +1299,8 @@ final class AppState: ObservableObject {
             await sendWhenScreenReady(request, replay: false)
             return
         }
+        let frame = session?.lastScreenJPEG.map(ScreenDescribe.imageSize) ?? size
+        let target = ScreenLayout.scale(found, fromWidth: size.width, fromHeight: size.height, toWidth: frame.width, toHeight: frame.height)
         describing = false
         let said = spoken("Нажимаю: \(target.text)", "Clicking \(target.text)")
         answer = said

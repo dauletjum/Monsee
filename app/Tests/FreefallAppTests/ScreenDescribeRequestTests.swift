@@ -226,4 +226,32 @@ import Testing
         #expect(fifth?.text == "VikvL")
         #expect(fifth?.text != "Задания")
     }
+
+    @Test func aStatusLineAndAnIconDoNotShiftTheFifthName() {
+        let lines = [
+            ScreenText(text: "Друзья", rect: [145, 178, 74, 22], confidence: 0.9),
+            ScreenText(text: "Магазин", rect: [148, 275, 85, 22], confidence: 0.9),
+            ScreenText(text: "Задания", rect: [141, 327, 89, 18], confidence: 0.9),
+            ScreenText(text: "Aidar", rect: [163, 430, 80, 18], confidence: 0.9),
+            ScreenText(text: "Сообщение справа", rect: [625, 420, 140, 18], confidence: 0.9),
+            ScreenText(text: "Участвует в звонке", rect: [163, 453, 145, 12], confidence: 0.9),
+            ScreenText(text: "RR", rect: [18, 472, 52, 26], confidence: 0.9),
+            ScreenText(text: "скелетон", rect: [163, 501, 85, 16], confidence: 0.9),
+            ScreenText(text: "Tostan", rect: [163, 550, 66, 18], confidence: 0.9),
+            ScreenText(text: "Gyarados", rect: [163, 601, 85, 23], confidence: 0.9),
+            ScreenText(text: "VikvL", rect: [163, 657, 48, 18], confidence: 0.9),
+            ScreenText(text: "Someone of the Cosmos", rect: [163, 713, 215, 18], confidence: 0.9),
+        ]
+        let fifth = ScreenLayout.listTarget(
+            lines: lines,
+            request: "нажми на пятый контакт",
+            width: 2560,
+            height: 1654,
+            index: 5
+        )
+        #expect(fifth?.text == "VikvL")
+        let scaled = ScreenLayout.scale(fifth!, fromWidth: 2560, fromHeight: 1654, toWidth: 1280, toHeight: 827)
+        #expect(scaled.x == fifth!.x / 2)
+        #expect(scaled.y == fifth!.y / 2)
+    }
 }
