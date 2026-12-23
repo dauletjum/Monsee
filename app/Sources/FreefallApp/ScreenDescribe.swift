@@ -385,14 +385,14 @@ enum ScreenDescribe {
                   let message = payload["message"] as? [String: Any],
                   let chunk = message["content"] as? String, !chunk.isEmpty else { continue }
             full += chunk
-            if startsOver(full) || repeatsLines(full) { break }
+            if repeatsPhrase(full) { break }
             var ready = finishedSentences(in: full, alreadySpoken: spoken)
             // Start speaking before the first sentence is finished.
             if spoken.isEmpty, ready.isEmpty {
                 let sofar = full.trimmingCharacters(in: .whitespacesAndNewlines)
                 if sofar.count >= 48 { ready = sofar }
             }
-            if !ready.isEmpty {
+            if !ready.isEmpty, !alreadySaid(ready, spoken: spoken) {
                 spoken += (spoken.isEmpty ? "" : " ") + ready
                 await onSentence(ready)
             }
@@ -403,7 +403,7 @@ enum ScreenDescribe {
             await onSentence(text)
         } else if text.lowercased().hasPrefix(spoken.lowercased()) {
             let rest = String(text.dropFirst(spoken.count)).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !rest.isEmpty { await onSentence(rest) }
+            if !rest.isEmpty, !alreadySaid(rest, spoken: spoken) { await onSentence(rest) }
         }
         guard !text.isEmpty else { throw URLError(.cannotParseResponse) }
         return text
@@ -447,6 +447,33 @@ enum ScreenDescribe {
             .trimmingCharacters(in: CharacterSet(charactersIn: "-•* "))
     }
 
+    /// The same sentence, or the same opening, has started again.
+    static func repeatsPhrase(_ text: String) -> Bool {
+        if startsOver(text) || repeatsLines(text) { return true }
+        let parts = text
+            .replacingOccurrences(of: "\n", with: " ")
+            .split(whereSeparator: { ".!?…".contains($0) })
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { $0.count >= 16 }
+        var seen = Set<String>()
+        for part in parts {
+            if !seen.insert(part).inserted { return true }
+        }
+        let flat = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard flat.count >= 80 else { return false }
+        let head = String(flat.prefix(36)).lowercased()
+        guard head.count == 36 else { return false }
+        let rest = String(flat.dropFirst(36)).lowercased()
+        return rest.contains(head)
+    }
+
+    static func alreadySaid(_ piece: String, spoken: String) -> Bool {
+        let next = piece.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let done = spoken.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !next.isEmpty, !done.isEmpty else { return false }
+        return done.contains(next)
+    }
+
     static func uniqueSentences(_ text: String) -> String {
         let parts = text
             .replacingOccurrences(of: "\n", with: " ")
@@ -468,7 +495,7 @@ enum ScreenDescribe {
     /// The model sometimes starts the same description again. Keep the first pass.
     static func startsOver(_ text: String) -> Bool {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard t.count > 520 else { return false }
+        guard t.count > 120 else { return false }
         let head = String(t.prefix(70))
         guard let second = t.range(of: head, range: t.index(t.startIndex, offsetBy: 70)..<t.endIndex) else { return false }
         return t.distance(from: t.startIndex, to: second.lowerBound) > 160
@@ -556,8 +583,9 @@ enum ScreenDescribe {
         let text = full.trimmingCharacters(in: .whitespacesAndNewlines)
         let done = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
         if done.isEmpty { return text }
-        if text.hasPrefix(done) { return String(text.dropFirst(done.count)).trimmingCharacters(in: .whitespacesAndNewlines) }
-        if isRepeating(text, spoken: done) { return "" }
-        return text
+        if text.lowercased().hasPrefix(done.lowercased()) {
+            return String(text.dropFirst(done.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return ""
     }
 }

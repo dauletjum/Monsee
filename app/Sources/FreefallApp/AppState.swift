@@ -1266,12 +1266,17 @@ final class AppState: ObservableObject {
                 self?.showSpokenAnswer(sentence)
             }
             guard !Task.isCancelled else { return }
-            // The card keeps the cleaned answer: a repeated list is not left on screen.
+            // The card keeps the cleaned answer. If the stream already queued a
+            // repeated phrase, stop that voice and say only the cleaned answer.
+            let live = answer ?? ""
+            let clean = full.trimmingCharacters(in: .whitespacesAndNewlines)
             answer = full
             answerNote = nil
             answerIsProblem = false
-            if full.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if clean.isEmpty {
                 showAnswer(full)
+            } else if ScreenDescribe.repeatsPhrase(live) || live.count > clean.count + 40 {
+                speakNow(clean)
             }
         } catch is CancellationError {
             describing = false

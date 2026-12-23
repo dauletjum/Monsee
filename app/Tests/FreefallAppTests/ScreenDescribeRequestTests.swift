@@ -39,6 +39,15 @@ import Testing
         #expect(ScreenDescribe.uniqueLines(repeated) == once)
     }
 
+    @Test func aRepeatedSpokenSentenceIsCutBeforeItIsSaidAgain() {
+        let once = "На экране открыт Discord, слева список людей."
+        let repeated = once + " " + once + " " + once
+        #expect(ScreenDescribe.repeatsPhrase(repeated))
+        #expect(ScreenDescribe.uniqueSentences(repeated) == once)
+        #expect(ScreenDescribe.alreadySaid(once, spoken: once))
+        #expect(!ScreenDescribe.repeatsPhrase(once))
+    }
+
     @Test func recommendationCardsKeepTitleAndAuthor() {
         func line(_ text: String, y: Int, h: Int = 16) -> ScreenText {
             ScreenText(text: text, rect: [1100, y, 160, h], confidence: 0.9)
