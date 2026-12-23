@@ -33,10 +33,16 @@ struct PopoverView: View {
             if state.status == .connected {
                 sending.padding(.horizontal, 14).padding(.bottom, 10)
             }
+            if MonseeApp.active {
+                MonseeModelStatus().padding(.horizontal, 14).padding(.bottom, 10)
+            }
             if let offer = state.modelOffer {
                 modelOffer(offer).padding(.horizontal, 14).padding(.bottom, 10)
             }
             askField.padding(.horizontal, 14)
+            if MonseeApp.active {
+                monseeActions.padding(.horizontal, 14).padding(.top, 8)
+            }
             talkHint.padding(.horizontal, 14).padding(.top, 6)
             if let note = state.talkMovedNote ?? state.shortcutNote {
                 shortcutNotice(note, dismissable: state.talkMovedNote != nil).padding(.horizontal, 14).padding(.top, 6)
@@ -144,8 +150,8 @@ struct PopoverView: View {
 
     var header: some View {
         HStack(spacing: 8) {
-            DropMark(size: 16)
-            Text("Freefall").font(T.headline).foregroundStyle(P.ink)
+            BrandMark(size: 16)
+            Text(MonseeApp.name).font(T.headline).foregroundStyle(P.ink)
             Spacer()
             HStack(spacing: 5) {
                 Circle().fill(statusText.1).frame(width: 6, height: 6)
@@ -157,6 +163,19 @@ struct PopoverView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Settings")
+        }
+    }
+
+    var monseeActions: some View {
+        HStack(spacing: 8) {
+            Button("Describe screen") { state.ask("Describe this screen") }
+                .buttonStyle(PrimaryButton())
+                .accessibilityHint("Speaks a short Accessibility summary, then a fuller description.")
+            Button("Stop") { state.stop() }
+                .buttonStyle(SecondaryButton())
+                .accessibilityLabel("Emergency stop")
+                .accessibilityHint("Stops speech, listening and the current task.")
+            Spacer(minLength: 0)
         }
     }
 
@@ -174,7 +193,7 @@ struct PopoverView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(state.listening ? "Stop listening" : "Talk")
             .help("Talk: hold \(state.companion.talk.display)")
-            TextField("Ask Freefall to do something", text: $state.draft)
+            TextField(MonseeApp.active ? "Ask Monsee or describe the screen" : "Ask Freefall to do something", text: $state.draft)
                 .textFieldStyle(.plain)
                 .font(T.body)
                 .foregroundStyle(P.ink)
@@ -248,7 +267,9 @@ struct PopoverView: View {
 
     var mode: some View {
         VStack(alignment: .leading, spacing: 7) {
-            liveToggle.padding(.bottom, 3)
+            if !MonseeApp.active {
+                liveToggle.padding(.bottom, 3)
+            }
             ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent)
             Text(BrainLaunch.provider(named: state.provider).scripted && state.mode != .guide
                  ? "The Demo model always runs as a dry run (or Guide): it plans and clicks nothing."

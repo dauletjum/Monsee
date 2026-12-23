@@ -28,7 +28,10 @@ extension OnboardingView {
 
             speechModelList
 
-            OBSwitch(title: "Also speak replies", detail: "Off by default. Answers are always written on screen; this reads them out loud too.",
+            OBSwitch(title: "Also speak replies",
+                     detail: state.localOnly
+                        ? "On by default. Answers are written on screen and spoken."
+                        : "Off by default. Answers are always written on screen; this reads them out loud too.",
                      isOn: $state.voiceOn, hint: "Turns spoken replies on or off. Answers stay written on screen either way.")
             if state.voiceOn {
                 HStack(spacing: 12) {

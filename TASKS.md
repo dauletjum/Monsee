@@ -33,7 +33,13 @@
 - [x] P-02. Кэш Screen Context, отмена устаревших запросов, измерение OCR/VLM. На FixtureApp: OCR 87 мс, диагностический VLM 15 с, живое описание 20–25 с. Повторный describe отменяет предыдущий и всё равно называет Search.
 - [x] P-02b. Переключить приложение на `qwen3-vl:4b-instruct`. На FixtureApp: AX 66 мс, OCR 72 мс, диагностический VLM 6,0 с, живое описание 10,6 с. Ответ назвал Search и `OPTICAL ONLY 5937`. Calculator описан.
 - [x] P-02c. Озвучивать первое законченное предложение модели, не дожидаясь полного ответа. На FixtureApp первое предложение пришло за 5,6 с, полное описание — за 11,2 с. AX-сводка 79 мс. Живое действие и Stop прошли.
-- [ ] P-03. После проверок Mac сохранить `checkpoint-04-performance`.
+- [x] P-03. После проверок Mac сохранить `checkpoint-04-performance` на `main` (`e48b75b`).
+
+## Complete Redesign
+
+- [x] R-01. Своя палитра, знак и главное окно Monsee: описание экрана и экстренная остановка на виду. На Mac popover показывает Monsee, Qwen3-VL 4B Instruct, Describe screen и Stop.
+- [x] R-02. Настройки, onboarding, курсор агента и VoiceOver на основных экранах. Проверены Accessibility, Local model, Performance, Devices, About и onboarding. Describe на FixtureApp прошёл: AX 66 мс, ответ назвал Search и `OPTICAL ONLY 5937`.
+- [ ] R-03. После проверок Mac сохранить `checkpoint-05-redesign`.
 
 ## Следующие этапы
 

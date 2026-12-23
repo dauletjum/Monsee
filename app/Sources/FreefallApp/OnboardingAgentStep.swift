@@ -61,7 +61,7 @@ extension OnboardingView {
     var firstLookLine: String? {
         switch state.firstLookState {
         case .idle: return nil
-        case .running: return state.brainNote ?? "Starting Freefall on this Mac"
+        case .running: return state.brainNote ?? "Starting \(MonseeApp.name) on this Mac"
         case .done:
             let time = state.firstLookMS.map { " in \($0) ms" } ?? ""
             return "Done\(time): \u{201C}\(AppState.instantDemoText)\u{201D} became a scroll, with no model. Dry run, nothing moved."

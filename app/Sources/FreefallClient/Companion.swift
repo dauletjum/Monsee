@@ -116,7 +116,7 @@ public final class LaunchAtLogin {
         if let lastError { return lastError }
         switch service.state {
         case .needsApproval: return "Approve Freefall in System Settings > General > Login Items."
-        case .unavailable: return "Available once Freefall runs as an app from its bundle."
+        case .unavailable: return "Available once \(MonseeApp.name) runs as an app from its bundle."
         default: return nil
         }
     }

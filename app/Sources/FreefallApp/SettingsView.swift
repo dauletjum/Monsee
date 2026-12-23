@@ -5,23 +5,43 @@ import SwiftUI
 /// Settings: 700 x 520, sidebar + grouped forms.
 struct SettingsView: View {
     enum Pane: String, CaseIterable, Identifiable {
-        case general = "General", voice = "Voice", models = "Models", safety = "Safety", shortcuts = "Shortcuts", privacy = "Privacy", about = "About"
+        case general = "General", accessibility = "Accessibility", voice = "Voice", models = "Models",
+             safety = "Safety", shortcuts = "Shortcuts", privacy = "Privacy", performance = "Performance",
+             devices = "Devices", about = "About"
         var id: String { rawValue }
+        var title: String {
+            if MonseeApp.active && self == .models { return "Local model" }
+            return rawValue
+        }
+        static var visible: [Pane] {
+            if MonseeApp.active {
+                return [.general, .accessibility, .voice, .shortcuts, .models, .privacy, .performance, .devices, .about]
+            }
+            return [.general, .voice, .models, .safety, .shortcuts, .privacy, .about]
+        }
         var icon: (String, Color) {
             switch self {
             case .general: return ("gearshape.fill", .gray)
+            case .accessibility: return ("accessibility", P.canopy)
             case .voice: return ("mic.fill", P.canopy)
             case .models: return ("cpu", P.sky)
             case .safety: return ("shield.fill", P.hold)
             case .shortcuts: return ("command", .gray)
             case .privacy: return ("lock.fill", P.landed)
+            case .performance: return ("gauge", P.canopy)
+            case .devices: return ("externaldrive", .gray)
             case .about: return ("info", .gray)
             }
         }
     }
 
     @ObservedObject var state: AppState
-    @ViewState var pane: Pane? = .general
+    @ViewState var pane: Pane?
+
+    init(state: AppState, pane: Pane = .general) {
+        self.state = state
+        _pane = ViewState(initialValue: pane)
+    }
     @StateObject var mic = MicrophonePermission()
     @StateObject var appNotes = AppNotesModel()
     @ViewState var reportNote: String?
@@ -32,9 +52,9 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(Pane.allCases, selection: $pane) { p in
+            List(Pane.visible, selection: $pane) { p in
                 Label {
-                    Text(p.rawValue).font(T.body)
+                    Text(p.title).font(T.body)
                 } icon: {
                     Image(systemName: p.icon.0).font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
                         .frame(width: 20, height: 20)
@@ -47,18 +67,21 @@ struct SettingsView: View {
             Group {
                 switch pane ?? .general {
                 case .general: general
+                case .accessibility: accessibility
                 case .models: models
                 case .safety: safety
                 case .privacy: privacy
                 case .shortcuts: shortcuts
                 case .voice: voice
+                case .performance: performance
+                case .devices: devices
                 case .about: about
                 }
             }
             .formStyle(.grouped)
             .toggleStyle(CanopySwitch())
             .safeAreaInset(edge: .top, spacing: 0) {
-                Text((pane ?? .general).rawValue).font(T.title).foregroundStyle(P.ink)
+                Text((pane ?? .general).title).font(T.title).foregroundStyle(P.ink)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20).padding(.top, 14)
             }
@@ -90,7 +113,7 @@ struct SettingsView: View {
             Section(header: FormHeader("Drawing on screen")) {
                 Toggle(isOn: $state.drawingOn) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Let Freefall draw on my screen")
+                        Text("Let \(MonseeApp.name) draw on my screen")
                         Text("Boxes, arrows, numbered steps, notes and written answers. Esc clears them; click one to dismiss it.")
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
@@ -126,13 +149,13 @@ struct SettingsView: View {
             Toggle(isOn: $state.confirmRisky) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Ask before sending, deleting, paying or entering a password")
-                    Text("Off: Freefall asks only before quitting an app or closing a window or tab.").font(T.callout).foregroundStyle(P.ink2)
+                    Text("Off: \(MonseeApp.name) asks only before quitting an app or closing a window or tab.").font(T.callout).foregroundStyle(P.ink2)
                 }
             }
             Stepper(value: $state.countdown, in: 1...10) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack { Text("Countdown"); Spacer(); Text("\(state.countdown) s").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2) }
-                    Text("How long a confirmation waits. If you don't choose Now, Freefall does not do it.").font(T.callout).foregroundStyle(P.ink2)
+                    Text("How long a confirmation waits. If you don't choose Now, \(MonseeApp.name) does not do it.").font(T.callout).foregroundStyle(P.ink2)
                 }
             }
             Toggle(isOn: $state.driveConsent) {
@@ -225,6 +248,42 @@ struct SettingsView: View {
         }
     }
 
+    var accessibility: some View {
+        Form {
+            Section(header: FormHeader("Speech and pointer")) {
+                Toggle("Speak replies", isOn: $state.voiceOn)
+                Toggle("Show the buddy", isOn: $state.showBuddy)
+                Toggle("Follow my cursor when idle", isOn: $state.followCursor)
+                Text("macOS Reduce Motion is followed automatically. Colour is never the only status signal: every state also has a word.")
+                    .font(T.callout).foregroundStyle(P.ink2)
+            }
+            safetySection
+        }
+    }
+
+    var performance: some View {
+        Form {
+            Section(header: FormHeader("Local processing")) {
+                LabeledContent("Model") { Text(MonseeApp.model).font(T.mono) }
+                LabeledContent("Last Accessibility summary") {
+                    Text(state.lastNativeSummaryMs > 0 ? String(format: "%.0f ms", state.lastNativeSummaryMs) : "Not measured yet")
+                        .font(T.mono)
+                }
+                Text("Describe screen speaks a short Accessibility summary first, then the local vision model adds detail.")
+                    .font(T.callout).foregroundStyle(P.ink2)
+            }
+        }
+    }
+
+    var devices: some View {
+        Form {
+            Section(header: FormHeader("Hardware")) {
+                Text("No hardware device is connected. Commands still come from the keyboard, voice and the menu bar.")
+                    .font(T.callout).foregroundStyle(P.ink2)
+            }
+        }
+    }
+
     private var apiKeysSection: some View {
         Section(header: FormHeader("API keys")) {
             Picker("Key", selection: $keyAccount) {
@@ -270,8 +329,8 @@ struct SettingsView: View {
                 }
                 Text(state.sendingText + ".").font(T.callout).foregroundStyle(P.ink2)
                 Text(state.captureMode == .screen
-                     ? "Every window on the display you are using streams to the model while Freefall runs, plus your voice and the text of the app you are using."
-                     : "Only that app's windows are sent; everything else is blacked out, and Freefall reads and acts in that app only.")
+                     ? "Every window on the display you are using streams to the model while \(MonseeApp.name) runs, plus your voice and the text of the app you are using."
+                     : "Only that app's windows are sent; everything else is blacked out, and \(MonseeApp.name) reads and acts in that app only.")
                     .font(T.callout).foregroundStyle(P.ink2)
                 if state.companion.memoryEnabled {
                     Text(state.shownRecipients.isEmpty ? Disclosure.memoryLocal : Disclosure.memorySent)
@@ -283,7 +342,7 @@ struct SettingsView: View {
                 }
             }
             Section(header: FormHeader("What the model sees")) {
-                Toggle("Let the model see Freefall", isOn: $state.letModelSeeFreefall)
+                Toggle("Let the model see \(MonseeApp.name)", isOn: $state.letModelSeeFreefall)
                 Text("Off: the buddy, pills and popover are hidden from screen capture.").font(T.callout).foregroundStyle(P.ink2)
             }
             memorySection
@@ -402,7 +461,7 @@ struct SettingsView: View {
                 })) {
                     ForEach(BrainLaunch.Voice.languages, id: \.code) { Text($0.name).tag($0.code) }
                 }
-                Text("The language you speak. It goes to speech to text and tells the model how to read your request. Applies to the brain Freefall starts.")
+                Text("The language you speak. It goes to speech to text and tells the model how to read your request. Applies to the brain \(MonseeApp.name) starts.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
             SpeechRecognitionSection(state: state)
@@ -410,7 +469,9 @@ struct SettingsView: View {
                 Toggle(isOn: $state.voiceOn) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Speak replies")
-                        Text("Off by default. Answers are always written on screen; this reads them out loud too.")
+                        Text(state.localOnly
+                             ? "On by default. Answers are written on screen and spoken."
+                             : "Off by default. Answers are always written on screen; this reads them out loud too.")
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
@@ -469,7 +530,7 @@ struct SettingsView: View {
                 Toggle(isOn: $state.updateDaily) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Check for updates once a day")
-                        Text("Asks GitHub for a newer signed release and only tells you; nothing downloads without your OK. Off: Freefall checks only when you pick Check for Updates in the menu-bar icon's right-click menu.")
+                        Text("Asks GitHub for a newer signed release and only tells you; nothing downloads without your OK. Off: \(MonseeApp.name) checks only when you pick Check for Updates in the menu-bar icon's right-click menu.")
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
@@ -571,7 +632,7 @@ struct SettingsView: View {
         Form {
             Section {
                 HStack(spacing: 12) {
-                    DropMark(size: 36)
+                    BrandMark(size: 36)
                     VStack(alignment: .leading) {
                         Text(MonseeApp.name).font(T.title)
                         Text(state.localOnly ? "Version \(Freefall.version). Built on Freefall (MIT)." : "Version \(Freefall.version). Open source, model-agnostic.")

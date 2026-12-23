@@ -446,7 +446,7 @@ enum AppWindows {
             style.insert(.fullSizeContentView)
         case "disclosure":
             view = AnyView(DisclosureView(state: state, done: onboardingDone))
-            title = "What Freefall sends"
+            title = "What \(MonseeApp.name) sends"
         default:
             view = AnyView(PopoverView(state: state).background(.regularMaterial))
         }
@@ -472,6 +472,20 @@ enum StatusIcon {
     static func image(running: Bool) -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let img = NSImage(size: size, flipped: true) { _ in
+            if MonseeApp.active {
+                NSColor.black.setStroke()
+                let outer = NSBezierPath(ovalIn: NSRect(x: 2.2, y: 2.2, width: 13.6, height: 13.6))
+                outer.lineWidth = 1.4
+                outer.stroke()
+                let inner = NSBezierPath(ovalIn: NSRect(x: 5.4, y: 5.4, width: 7.2, height: 7.2))
+                inner.lineWidth = 1.2
+                inner.stroke()
+                if running {
+                    NSColor(srgbRed: 0.06, green: 0.43, blue: 0.42, alpha: 1).setFill()
+                    NSBezierPath(ovalIn: NSRect(x: 13, y: 13, width: 4, height: 4)).fill()
+                }
+                return true
+            }
             let k: CGFloat = 14 / 28
             let p = NSBezierPath()
             func pt(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: 2 + x * k, y: 2 + y * k) }

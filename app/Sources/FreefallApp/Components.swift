@@ -16,6 +16,28 @@ struct DropMark: View {
     }
 }
 
+/// Monsee mark: an open aperture, used wherever Freefall showed the Drop.
+struct MonseeMark: View {
+    var size: CGFloat = 16
+    var body: some View {
+        ZStack {
+            Circle().stroke(P.canopy, lineWidth: max(1.4, size * 0.09))
+            Circle().stroke(P.canopyDeep, lineWidth: max(1.1, size * 0.07))
+                .padding(size * 0.22)
+            Circle().fill(P.canopy).frame(width: size * 0.22, height: size * 0.22)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+struct BrandMark: View {
+    var size: CGFloat = 16
+    var body: some View {
+        if MonseeApp.active { MonseeMark(size: size) } else { DropMark(size: size) }
+    }
+}
+
 struct Keycap: View {
     let text: String
     var lit = false

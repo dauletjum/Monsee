@@ -54,6 +54,12 @@ enum Shots {
             w.contentViewController = NSHostingController(rootView: OnboardingView(state: state, flow: .walked(to: step)))
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
+        case let paneName where name.hasPrefix("settings-"):
+            let pane = SettingsView.Pane.visible.first { $0.title.lowercased().replacingOccurrences(of: " ", with: "-") == String(paneName.dropFirst("settings-".count)) }
+                ?? .general
+            w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 520), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            w.title = "Settings"
+            w.contentViewController = NSHostingController(rootView: SettingsView(state: state, pane: pane))
         default:
             w = AppWindows.make(name, state: state)
         }
@@ -72,7 +78,7 @@ enum Shots {
             }
             print("window \(w.windowNumber) \(s)")
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { exit(0) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { exit(0) }
         app.run()
     }
 
