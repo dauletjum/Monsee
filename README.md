@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/monsee-logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/monsee-logo.png">
+    <img alt="Monsee" src="assets/monsee-logo-dark.png">
+  </picture>
+</p>
+
 # Monsee
 
 Monsee is a macOS application designed to make computers more accessible to people with visual impairments. It uses artificial intelligence to understand what is displayed on the screen, describe it aloud, and interact with the interface through spoken commands.
