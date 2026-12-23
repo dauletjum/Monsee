@@ -32,6 +32,10 @@ final class FoundationCheck {
         write(path) { await LiveDescribeCheck.runCancel() }
     }
 
+    static func runProduct(to path: String) -> Never {
+        write(path) { await ProductCheck.run() }
+    }
+
     private static func write(_ path: String, _ body: @escaping () async -> [String: Any]) -> Never {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)

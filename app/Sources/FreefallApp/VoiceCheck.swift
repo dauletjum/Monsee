@@ -114,18 +114,20 @@ enum VoiceCheck {
         return row
     }
 
-    private static func synthesize(_ text: String, locale: Locale) async throws -> Data {
+    static func synthesize(_ text: String, locale: Locale) async throws -> Data {
         if PiperSpeech.available {
-            let wav = FileManager.default.temporaryDirectory.appendingPathComponent("monsee-voice-check.wav")
-            try PiperSpeech().synthesize(text, to: wav)
-            let file = try AVAudioFile(forReading: wav)
-            let format = file.processingFormat
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(file.length)) else {
-                throw NSError(domain: "VoiceCheck", code: 1)
-            }
-            try file.read(into: buffer)
-            try? FileManager.default.removeItem(at: wav)
-            return pcm16_24k(buffer)
+            return try await Task.detached {
+                let wav = FileManager.default.temporaryDirectory.appendingPathComponent("monsee-voice-check-\(UUID().uuidString).wav")
+                defer { try? FileManager.default.removeItem(at: wav) }
+                try PiperSpeech().synthesize(text, to: wav)
+                let file = try AVAudioFile(forReading: wav)
+                let format = file.processingFormat
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(file.length)) else {
+                    throw NSError(domain: "VoiceCheck", code: 1)
+                }
+                try file.read(into: buffer)
+                return pcm16_24k(buffer)
+            }.value
         }
         let utter = AVSpeechUtterance(string: text)
         utter.voice = AVSpeechSynthesisVoice(language: locale.identifier)
@@ -149,7 +151,7 @@ enum VoiceCheck {
     }
 
     /// AppleOnDeviceSpeech expects 24 kHz mono PCM16, same as push to talk.
-    private static func pcm16_24k(_ buffer: AVAudioPCMBuffer) -> Data {
+    nonisolated private static func pcm16_24k(_ buffer: AVAudioPCMBuffer) -> Data {
         let frames = Int(buffer.frameLength)
         guard frames > 0 else { return Data() }
         let srcRate = buffer.format.sampleRate
