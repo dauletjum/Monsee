@@ -1223,6 +1223,22 @@ final class AppState: ObservableObject {
             speakNow(problem.full)
             return  // the draft stays, so the request can be sent again once it is fixed
         }
+        if pendingMove {
+            draft = ""
+            if SpokenTask.confirms(t) {
+                pendingMove = false
+                Task { @MainActor [weak self] in await self?.moveSelectedFile() }
+            } else {
+                pendingMove = false
+                speakNow(spoken("Не перемещаю файл.", "The file was not moved."))
+            }
+            return
+        }
+        if SpokenTask.direct(t) != nil {
+            startSpokenAction(t)
+            draft = ""
+            return
+        }
         if ScreenDescribe.isReadRequest(t) {
             startScreenDescribe(t)
             draft = ""
@@ -1233,7 +1249,7 @@ final class AppState: ObservableObject {
             draft = ""
             return
         }
-        if SpokenTask.direct(t) != nil || SpokenTask.browser(t) != nil || ScreenDescribe.isActionRequest(t) {
+        if SpokenTask.browser(t) != nil || ScreenDescribe.isActionRequest(t) {
             startSpokenAction(t)
             draft = ""
             return
@@ -1463,9 +1479,89 @@ final class AppState: ObservableObject {
             failed = spoken("Окно не закрыто.", "The window was not closed.")
         case .repeatAnswer:
             return
+        case .translate:
+            await translateSelection()
+            return
+        case .moveToDocuments:
+            pendingMove = true
+            await speakTaskOutcome(
+                lead: spoken("Переместить выбранный файл в Документы? Скажите да или нет.", "Move the selected file to Documents? Say yes or no."),
+                problem: false
+            )
+            return
+        case .whatChanged:
+            await speakScreenChange()
+            return
         }
         let ok = await runInstant(command)
         await speakTaskOutcome(lead: ok ? done : failed, problem: !ok)
+    }
+
+    private func translateSelection() async {
+        _ = await runInstant("press cmd+c")
+        try? await Task.sleep(for: .milliseconds(250))
+        let text = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !text.isEmpty else {
+            await speakTaskOutcome(lead: spoken("Нет выделенного текста.", "There is no selected text."), problem: true)
+            return
+        }
+        do {
+            let translated = try await ScreenDescribe.translate(text, russian: spoken("да", "no") == "да")
+            await speakTaskOutcome(lead: translated, problem: false)
+        } catch {
+            await speakTaskOutcome(lead: spoken("Не получилось перевести текст.", "Could not translate the text."), problem: true)
+        }
+    }
+
+    private func moveSelectedFile() async {
+        guard let source = Self.finderSelection() else {
+            await speakTaskOutcome(lead: spoken("В Finder не выбран файл.", "No file is selected in Finder."), problem: true)
+            return
+        }
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let destination = documents.appendingPathComponent(source.lastPathComponent)
+        do {
+            try FileManager.default.moveItem(at: source, to: destination)
+            await speakTaskOutcome(lead: spoken("Переместил файл в Документы.", "Moved the file to Documents."), problem: false)
+        } catch {
+            await speakTaskOutcome(lead: spoken("Не получилось переместить файл.", "Could not move the file."), problem: true)
+        }
+    }
+
+    private static func finderSelection() -> URL? {
+        let script = NSAppleScript(source: "tell application \"Finder\" to if (count of selection) is 1 then return POSIX path of (item 1 of selection as alias)")
+        var error: NSDictionary?
+        guard let path = script?.executeAndReturnError(&error).stringValue, !path.isEmpty else { return nil }
+        return URL(fileURLWithPath: path)
+    }
+
+    private func speakScreenChange() async {
+        guard let jpeg = await sharpFrame() else {
+            await speakTaskOutcome(lead: spoken("Экран сейчас недоступен.", "The screen is not available yet."), problem: true)
+            return
+        }
+        let lines = await Task.detached(priority: .userInitiated) {
+            ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008).map(\.text)
+        }.value
+        let previous = lastScreenLines
+        lastScreenLines = lines
+        guard !previous.isEmpty else {
+            await speakTaskOutcome(lead: spoken("Это первый взгляд. Сравнивать пока не с чем.", "This is the first look. There is nothing to compare yet."), problem: false)
+            return
+        }
+        let before = Set(previous)
+        let after = Set(lines)
+        let added = lines.filter { !before.contains($0) }.prefix(4)
+        let removed = previous.filter { !after.contains($0) }.prefix(4)
+        let russian = spoken("да", "no") == "да"
+        if added.isEmpty && removed.isEmpty {
+            await speakTaskOutcome(lead: russian ? "На экране то же самое." : "The screen looks the same.", problem: false)
+            return
+        }
+        var parts: [String] = []
+        if !added.isEmpty { parts.append((russian ? "Появилось: " : "Appeared: ") + added.joined(separator: ", ")) }
+        if !removed.isEmpty { parts.append((russian ? "Пропало: " : "Gone: ") + removed.joined(separator: ", ")) }
+        await speakTaskOutcome(lead: parts.joined(separator: " "), problem: false)
     }
 
     private func runBrowser(_ job: SpokenTask.Browser) async {
@@ -2099,6 +2195,10 @@ final class AppState: ObservableObject {
     private var localCommands: Set<String> = []
     /// Tasks whose outcome was already spoken.
     private var explainedTasks: Set<String> = []
+    /// Last OCR lines, used by «что изменилось».
+    private var lastScreenLines: [String] = []
+    /// A file move waits for a spoken yes.
+    private var pendingMove = false
 
     private func takeOverReadRequest(_ t: TaskUpdated) {
         guard localOnly, t.state == "active", t.startedByUser else { return }

@@ -617,6 +617,35 @@ enum ScreenDescribe {
         return sentence
     }
 
+    /// Translate selected text with the local model. The text stays on this Mac.
+    static func translate(_ text: String, russian: Bool) async throws -> String {
+        let clipped = String(text.prefix(1200))
+        let prompt = russian
+            ? "Переведи этот текст на русский, если он на другом языке, иначе на английский. Верни только перевод.\n\(clipped)"
+            : "Translate this text into English if it is in another language, otherwise into Russian. Return only the translation.\n\(clipped)"
+        let body: [String: Any] = [
+            "model": MonseeApp.model,
+            "stream": false,
+            "think": false,
+            "messages": [["role": "user", "content": prompt]],
+        ]
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/chat")!)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.timeoutInterval = 40
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let payload = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let message = payload["message"] as? [String: Any],
+              let content = message["content"] as? String else {
+            throw URLError(.badServerResponse)
+        }
+        let clean = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { throw URLError(.cannotParseResponse) }
+        return clean
+    }
+
     static func remainder(_ full: String, spoken: String) -> String {
         let text = full.trimmingCharacters(in: .whitespacesAndNewlines)
         let done = spoken.trimmingCharacters(in: .whitespacesAndNewlines)

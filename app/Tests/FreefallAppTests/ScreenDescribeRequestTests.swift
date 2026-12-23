@@ -272,6 +272,12 @@ import Testing
         #expect(SpokenTask.direct("открой загрузки") == .downloads)
         #expect(SpokenTask.direct("закрой окно") == .closeWindow)
         #expect(SpokenTask.direct("повтори ответ") == .repeatAnswer)
+        #expect(SpokenTask.direct("переведи выделенный текст") == .translate)
+        #expect(SpokenTask.direct("что изменилось на экране") == .whatChanged)
+        #expect(SpokenTask.direct("повтори что написано в загрузках") == nil)
+        #expect(SpokenTask.direct("открой загрузки и покажи последний файл") == nil)
+        #expect(SpokenTask.appToOpen("вчера в дискорде писали про встречу") == nil)
+        #expect(SpokenTask.browser("открой браузер и найди рецепт борща") != .openBrowser)
     }
 
     @Test func openingDirectMessagesClicksThatLabel() {

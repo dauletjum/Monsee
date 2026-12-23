@@ -16,27 +16,58 @@ enum SpokenTask {
         case downloads
         case closeWindow
         case repeatAnswer
+        case translate
+        case moveToDocuments
+        case whatChanged
+    }
+
+    /// Drop the wake word and politeness. A short command must be the whole request.
+    static func bare(_ text: String) -> String {
+        let drop: Set<String> = ["слушай", "пожалуйста", "монси", "монсик", "monsee", "please", "hey"]
+        return text.lowercased()
+            .split { !$0.isLetter && !$0.isNumber }
+            .map(String.init)
+            .filter { !drop.contains($0) }
+            .joined(separator: " ")
     }
 
     /// Short commands that should not wait for the model.
+    /// A longer sentence that only contains one of these words is left alone.
     static func direct(_ text: String) -> Direct? {
-        let t = text.lowercased()
-        if ["повтори", "repeat", "say that again", "ещё раз", "еще раз"].contains(where: { t.contains($0) }) {
-            return .repeatAnswer
-        }
-        if t.contains("прокрути вниз") || t.contains("прокрутить вниз") || t.contains("scroll down") { return .scrollDown }
-        if t.contains("прокрути вверх") || t.contains("прокрутить вверх") || t.contains("scroll up") { return .scrollUp }
-        if t.contains("вернись назад") || t.contains("go back") || t == "назад" || t.hasSuffix(" назад") { return .back }
-        if t.contains("загрузк") || t.contains("downloads") { return .downloads }
-        if t.contains("закрой окно") || t.contains("close the window") || t.contains("close window") { return .closeWindow }
-        return nil
+        let t = bare(text)
+        let exact: [(String, Direct)] = [
+            ("повтори", .repeatAnswer), ("повтори ответ", .repeatAnswer), ("repeat", .repeatAnswer),
+            ("repeat that", .repeatAnswer), ("еще раз", .repeatAnswer), ("ещё раз", .repeatAnswer),
+            ("прокрути вниз", .scrollDown), ("прокрутить вниз", .scrollDown), ("scroll down", .scrollDown),
+            ("прокрути вверх", .scrollUp), ("прокрутить вверх", .scrollUp), ("scroll up", .scrollUp),
+            ("назад", .back), ("вернись назад", .back), ("go back", .back),
+            ("открой загрузки", .downloads), ("открой папку загрузок", .downloads),
+            ("открой папку загрузки", .downloads), ("open downloads", .downloads),
+            ("закрой окно", .closeWindow), ("close window", .closeWindow), ("close the window", .closeWindow),
+            ("переведи", .translate), ("переведи выделенный текст", .translate),
+            ("переведи текст", .translate), ("translate", .translate), ("translate the selected text", .translate),
+            ("перемести файл в документы", .moveToDocuments), ("перемести в документы", .moveToDocuments),
+            ("move the file to documents", .moveToDocuments),
+            ("что изменилось", .whatChanged), ("что изменилось на экране", .whatChanged),
+            ("what changed", .whatChanged),
+        ]
+        return exact.first { $0.0 == t }?.1
     }
 
-    /// An app the request asks to open before looking for a visible label.
+    static func confirms(_ text: String) -> Bool {
+        ["да", "yes", "подтверждаю", "перемести"].contains(bare(text))
+    }
+
+    static func refuses(_ text: String) -> Bool {
+        ["нет", "no", "отмена", "не надо"].contains(bare(text))
+    }
+
+    /// An app the request asks to open or use. A passing mention is not enough.
     static func appToOpen(_ text: String) -> String? {
         let t = text.lowercased()
-        if t.contains("дискорд") || t.contains("discord") { return "Discord" }
-        return nil
+        guard t.contains("дискорд") || t.contains("discord") else { return nil }
+        let asks = ["открой", "открыть", "найди", "нажми", "open", "find", "click", "личн", "direct message"]
+        return asks.contains { t.contains($0) } ? "Discord" : nil
     }
 
     /// True when the request only asks to open the app, with no label to click.
@@ -58,7 +89,8 @@ enum SpokenTask {
         if let query = searchQuery(in: t) { return .search(query) }
         let wantsBrowser = ["браузер", "safari", "сафари", "browser"].contains { t.contains($0) }
         let wantsOpen = ["открой", "открыть", "open"].contains { t.contains($0) }
-        if wantsBrowser && wantsOpen && !t.contains("ссылк") { return .openBrowser }
+        let secondStep = ["найди", "нажми", "загугли", "ссылк", "search", "click", "find", " и "]
+        if wantsBrowser && wantsOpen && !secondStep.contains(where: { t.contains($0) }) { return .openBrowser }
         return nil
     }
 
@@ -71,7 +103,7 @@ enum SpokenTask {
     }
 
     static func searchQuery(in text: String) -> String? {
-        let markers = ["загугли", "загуглить", "google", "найди в интернете", "search for"]
+        let markers = ["загугли", "загуглить", "google", "найди в интернете", "найди информацию", "find information", "search for"]
         guard let marker = markers.first(where: { text.contains($0) }) else { return nil }
         guard let range = text.range(of: marker) else { return nil }
         var query = String(text[range.upperBound...])
