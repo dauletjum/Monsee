@@ -26,7 +26,7 @@
 
 ## Следующая задача
 
-README на git короткий и описывает Monsee. Логотип README — знак Monsee в `assets/monsee-logo.png` и `assets/monsee-logo-dark.png`. Клик по имени выбирает строку, которая совпала с большим числом слов запроса. На Mac повторить выбор участника и убедиться, что окно закрывается. Затем сохранить `checkpoint-05-redesign`.
+README на `main` короткий и описывает Monsee: GitHub открывает эту ветку по умолчанию. Логотип README — знак Monsee в `assets/monsee-logo.png` и `assets/monsee-logo-dark.png`. Клик по имени выбирает строку, которая совпала с большим числом слов запроса. На Mac повторить выбор участника и убедиться, что окно закрывается. Затем сохранить `checkpoint-05-redesign`.
 
 ```sh
 git status --short --branch
