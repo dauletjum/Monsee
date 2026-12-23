@@ -199,8 +199,11 @@ struct OnboardingView: View {
     /// filled; finished ones carry a check (never colour alone).
     var topBar: some View {
         HStack(spacing: 12) {
-            Text(MonseeApp.name).font(.system(.title3, weight: .bold)).foregroundStyle(OB.ink)
-                .accessibilityHidden(true)
+            HStack(spacing: 8) {
+                if MonseeApp.active { MonseeMark(size: 22) }
+                Text(MonseeApp.name).font(.system(.title3, weight: .bold)).foregroundStyle(OB.ink)
+            }
+            .accessibilityHidden(true)
             Spacer()
             HStack(spacing: 2) {
                 ForEach(OnboardingTab.allCases, id: \.self) { tab in tabPill(tab) }

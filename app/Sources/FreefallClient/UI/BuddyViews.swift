@@ -204,7 +204,7 @@ public struct LabelPill: View {
         .padding(.leading, 10)
         .padding(.trailing, 4)
         .frame(height: 26)
-        .floatingSurface(Capsule(), material: .ultraThinMaterial)
+        .modifier(MonseePillSurface())
         .fixedSize()
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(MonseeApp.name), \(text)")
@@ -350,5 +350,15 @@ public struct SpeechBubble: View {
         .opacity(bubble.opacity(at: time))
         .offset(y: -4 * (1 - bubble.opacity(at: time)))
         .accessibilityHidden(true)
+    }
+}
+
+private struct MonseePillSurface: ViewModifier {
+    func body(content: Content) -> some View {
+        if MonseeApp.active {
+            content.floatingSurface(RoundedRectangle(cornerRadius: 8), material: .ultraThinMaterial)
+        } else {
+            content.floatingSurface(Capsule(), material: .ultraThinMaterial)
+        }
     }
 }

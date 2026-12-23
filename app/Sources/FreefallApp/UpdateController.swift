@@ -93,9 +93,9 @@ final class UpdateController: NSObject {
         switch phase {
         case .idle: return "Check for Updates…"
         case .checking: return "Checking for Updates…"
-        case .available(let o): return "Download Freefall \(o.version)…"
-        case .downloading(let o, let pct): return "Downloading Freefall \(o.version)… \(pct)%"
-        case .ready(let o, _): return "Restart to Install Freefall \(o.version)…"
+        case .available(let o): return "Download \(MonseeApp.name) \(o.version)…"
+        case .downloading(let o, let pct): return "Downloading \(MonseeApp.name) \(o.version)… \(pct)%"
+        case .ready(let o, _): return "Restart to Install \(MonseeApp.name) \(o.version)…"
         case .installing: return "Installing…"
         }
     }

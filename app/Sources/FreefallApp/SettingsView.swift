@@ -53,14 +53,18 @@ struct SettingsView: View {
     var body: some View {
         NavigationSplitView {
             List(Pane.visible, selection: $pane) { p in
-                Label {
-                    Text(p.title).font(T.body)
-                } icon: {
-                    Image(systemName: p.icon.0).font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
-                        .frame(width: 20, height: 20)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(p.icon.1.opacity(0.85)))
+                if MonseeApp.active {
+                    Text(p.title).font(.system(size: 14, weight: pane == p ? .semibold : .regular)).tag(p)
+                } else {
+                    Label {
+                        Text(p.title).font(T.body)
+                    } icon: {
+                        Image(systemName: p.icon.0).font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
+                            .frame(width: 20, height: 20)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(p.icon.1.opacity(0.85)))
+                    }
+                    .tag(p)
                 }
-                .tag(p)
             }
             .navigationSplitViewColumnWidth(170)
         } detail: {
@@ -576,7 +580,7 @@ struct SettingsView: View {
     /// only while that app is the one Freefall works in or the one in front.
     var appNotesSection: some View {
         Section(header: FormHeader("Notes for one app")) {
-            Text("Instructions the model follows in one app only, such as how to sign emails in your mail app. An app's notes are sent only with requests while that app is the one Freefall works in or the one in front, never for other apps. They never turn confirmations off.")
+            Text("Instructions the model follows in one app only, such as how to sign emails in your mail app. An app's notes are sent only with requests while that app is the one \(MonseeApp.name) works in or the one in front, never for other apps. They never turn confirmations off.")
                 .font(T.callout).foregroundStyle(P.ink2)
             Text(Disclosure.appNotesLine(recipient: state.notesRecipient)).font(T.callout).foregroundStyle(P.ink2)
             if !appNotes.answer.enabled {
@@ -635,7 +639,7 @@ struct SettingsView: View {
                     BrandMark(size: 36)
                     VStack(alignment: .leading) {
                         Text(MonseeApp.name).font(T.title)
-                        Text(state.localOnly ? "Version \(Freefall.version). Built on Freefall (MIT)." : "Version \(Freefall.version). Open source, model-agnostic.")
+                        Text(state.localOnly ? "Version \(Freefall.version)" : "Version \(Freefall.version). Open source, model-agnostic.")
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
                 }

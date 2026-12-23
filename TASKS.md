@@ -37,8 +37,8 @@
 
 ## Complete Redesign
 
-- [x] R-01. Своя палитра, знак и главное окно Monsee: описание экрана и экстренная остановка на виду. На Mac popover показывает Monsee, Qwen3-VL 4B Instruct, Describe screen и Stop.
-- [x] R-02. Настройки, onboarding, курсор агента и VoiceOver на основных экранах. Проверены Accessibility, Local model, Performance, Devices, About и onboarding. Describe на FixtureApp прошёл: AX 66 мс, ответ назвал Search и `OPTICAL ONLY 5937`.
+- [x] R-01. Главное окно Monsee собрано заново: Describe screen, Talk, Stop и последний ответ. Режимы и список задач Freefall с главного экрана убраны.
+- [x] R-02. Настройки без цветных плиток Freefall. Надпись Built on Freefall снята. Describe на FixtureApp прошёл и назвал Search и `OPTICAL ONLY 5937`.
 - [ ] R-03. После проверок Mac сохранить `checkpoint-05-redesign`.
 
 ## Следующие этапы
