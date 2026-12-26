@@ -8,122 +8,47 @@
 
 # Monsee
 
-Monsee is a macOS application designed to make computers more accessible to people with visual impairments. It uses artificial intelligence to understand what is displayed on the screen, describe it aloud, and interact with the interface through spoken commands.
+Monsee helps blind and low-vision users understand and control their Mac by voice. Ask it to describe the screen, read a list, open an app or select a contact. You can speak or type in English or Russian.
 
-Instead of relying on visual elements to navigate a computer, users can simply ask Monsee what is on their screen, request information about a particular window, or tell it to perform an action. Whether it's reading a list of contacts, opening a browser, or clicking a specific element, Monsee turns everyday computer interactions into a conversation.
+**Press Esc twice or choose Stop to interrupt Monsee.** Review the target before confirming sensitive actions such as sending a message or moving a file.
 
-All screen captures and voice recordings are processed locally on the device, keeping this information on the user's computer.
+## Get started
 
-## How It Works
+Use macOS 14 or later on Apple silicon. Install Xcode Command Line Tools with Swift 6, [uv](https://docs.astral.sh/uv/) or Python 3.12–3.13, and [Ollama](https://ollama.com/). Start Ollama before building.
 
-Monsee combines computer vision, speech recognition, and text-to-speech technologies to understand and interact with the macOS interface.
-
-When a user makes a request, Monsee captures the current screen and analyzes its contents. It can then provide a spoken description, answer questions about visible elements, or carry out the requested action using the actual mouse pointer.
-
-Some of the things Monsee can do include:
-
-- Describe the contents of the screen.
-- Read and explain text displayed in windows, lists, and webpages.
-- Open applications, browsers, and links.
-- Locate and click visible interface elements.
-- Select specific entries in a list using their position.
-- Stop an action immediately when requested.
-
-Responses are streamed as they are generated, so the first part of a description can be heard before the entire response is ready. If an action fails, Monsee explains what went wrong and provides an updated description of the screen.
-
-## Getting Started
-
-### Requirements
-
-Before installing Monsee, make sure your system meets the following requirements:
-
-- A Mac with Apple silicon.
-- Apple Command Line Tools.
-- Python 3.11 or later.
-- [Ollama](https://ollama.com) with the `qwen3-vl:4b-instruct` model.
-
-### Installation
-
-Clone the repository and navigate to its directory:
+The default branch contains the original Monsee release. For the **[Monsee 2.0 preview](https://github.com/dauletjum/Monsee/tree/work/monsee-hybrid-brain)** with photo questions and optional GPT planning, run the following in Terminal.
 
 ```bash
-git clone https://github.com/dauletjum/Monsee
-cd Monsee
-```
-
-Download the required AI model and build the application:
-
-```bash
+git clone --branch work/monsee-hybrid-brain https://github.com/dauletjum/Monsee.git Monsee2
+cd Monsee2
 ollama pull qwen3-vl:4b-instruct
 make app
-```
-
-Once the build is complete, launch Monsee:
-
-```bash
 open app/build/Monsee.app
 ```
 
-Monsee automatically starts its local helper process when launched. Its logs can be found at `~/Library/Logs/Monsee/brain.log`.
+The preview has its own settings and macOS permissions. Quit the original app first so the two versions don’t compete for shortcuts or the USB controller.
 
-### Permissions
+In **System Settings → Privacy & Security**, grant Screen Recording for screen descriptions, Accessibility for control, and Microphone for voice commands. Restart Monsee after granting screen access. Complete the local speech model setup in **Settings → Voice**.
 
-On the first launch, macOS will require you to grant Monsee access to several system features. Enable the following permissions in System Settings:
+## Try it
 
-- Screen Recording
-- Accessibility
-- Microphone
+Hold the Talk shortcut shown in the main window, or type a request.
 
-After granting Screen Recording access, restart the application for the changes to take effect.
+- **“What’s in this photo?”** Monsee uses the visible image to describe the scene.
+- **“Select the third contact.”** Monsee locates the row using text recognition and targets its center.
+- **“Что изменилось на экране?”** Monsee compares visible text with the previous check.
 
-## Using Monsee
+An optional Arduino Uno controller supports four commands over USB. S4 describes the screen, S8 records a command, S12 repeats the answer and S16 stops the current task.
 
-You can interact with Monsee either by holding the talk shortcut and speaking or by typing a request directly into its window. Both Russian and English are supported.
+## Local processing and Premium
 
-Here are a few examples of commands you can try:
+After setup, core features work offline. Qwen3-VL 4B runs through Ollama, Parakeet v3 recognizes speech and Piper reads replies aloud. Screen images and voice recordings stay on your Mac.
 
-- "Describe the screen."
-- "What does this window say?"
-- "Open Safari."
-- "Click Search."
-- "Select the third contact."
+In the preview, **Premium is on by default. Automatic GPT planning requires separate consent** in Settings → Model. Both GPT features use Codex CLI signed in with a ChatGPT account. Plan limits apply.
 
-Monsee can also be interrupted at any time. Press Esc twice or use the stop control in the application window to stop the current operation.
+- **Automatic planning** lets GPT suggest a strategy for complex tasks or when a local approach fails. For “Compare the latest messages,” GPT receives categories such as *locate*, *compare*, *message* and *latest*, plus a retry flag. Monsee keeps the original request, names, message contents and conversation history on your Mac. Qwen checks the screen locally and Monsee handles the actions. If GPT is unavailable, planning continues locally.
+- **Ask GPT** shows a general VoiceOver question for you to approve before sending. Monsee reads the advice aloud.
 
-## Safety and Privacy
+Switching off Premium clears consent for automatic planning.
 
-Accessibility software often needs access to information that users would normally interact with visually. This makes privacy and control particularly important.
-
-Monsee processes screen captures and voice recordings locally on the computer. It also treats text found on websites, documents, and other screen content as untrusted input.
-
-Certain actions, including sending messages, deleting information, making payments, and entering passwords, require explicit user confirmation. Monsee will not perform these operations until the user approves them.
-
-## Technical Overview
-
-Monsee consists of a native macOS application and a local Python process that communicate through a socket connection.
-
-The application is built using Swift, with ScreenCaptureKit handling screen capture. Apple Vision is used to recognize text, while Parakeet handles speech recognition. Spoken responses are generated using Piper, with Irina for Russian and Amy for English.
-
-The project is organized as follows:
-
-- `app/` – Native macOS application and Swift package.
-- Python process – Local processing and communication with the application.
-
-For more detailed technical information, see:
-
-- [Build and Test](DEVELOPMENT.md)
-- [Handoff Notes](HANDOFF.md)
-- [Technical Specification](docs/monsee/SPEC.md)
-
-To run the test suites:
-
-```bash
-make test-swift
-make test-python
-```
-
-## License
-
-Monsee is distributed under the MIT License. See [LICENSE](LICENSE) for details.
-
-Monsee is based on [Freefall](https://github.com/walidboulanouar/freefall/tree/main).
+[Build and test guide](DEVELOPMENT.md) · [MIT license](LICENSE)
