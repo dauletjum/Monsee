@@ -413,6 +413,7 @@ def client_to_session(at, frame):
 
 
 class SessionBrain(Brain):
+    hybrid = None
     recording: Recording | None = None
     _recoveries = 0
     stops_on_refused_line = False  # _dispatch below stops or recovers on each line
@@ -645,7 +646,19 @@ class SessionBrain(Brain):
                 t.extra["reported"] = (t.app_response_t, t.feedback_t)
 
     async def _turn(self, turn):
+        if self.hybrid:
+            app = self.frontmost_app()
+            await self.hybrid.before_turn(self, turn)
+            if app and self.frontmost_app() != app:
+                self.killswitch.trigger("active application changed while planning")
+            if not self._stopping() and await self._wait_frames() is not None:
+                self.killswitch.trigger("screen unavailable after planning")
+            if self._stopping():
+                return 0, False
         result = await super()._turn(turn)
+        if self.hybrid and not self._turn_commands and not self._refused_turn:
+            # No command reached the executor. Ask for a different strategy before a fresh turn.
+            self.hybrid.retry = True
         await self.report_updates()
         return result
 

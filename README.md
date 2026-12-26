@@ -92,7 +92,9 @@ Monsee can also be interrupted at any time. Press Esc twice or use the stop cont
 
 ## Safety and Privacy
 
-Monsee Premium is enabled by default. In Settings → Model you can switch it off. After an error, Ask GPT offers one of three general VoiceOver questions through the signed-in Codex CLI. Review the question before confirming. No screen image, transcript or conversation is attached. Advice is read aloud and never executed. ChatGPT plan limits apply.
+Monsee Premium is on by default. Automatic GPT planning is off until you consent in Settings → Model. When enabled, local Qwen classifies planning requests. For complex tasks or recoverable failures, Codex receives only abstract action and object categories, constraints and a retry flag. GPT proposes a strategy. Qwen checks the current screen locally and executes through the usual safety checks. The original request, screen, voice and history are never attached. If GPT is unavailable, planning stays local. Switching off Premium clears automatic consent.
+
+The separate Ask GPT button still asks before sending a general VoiceOver question. Both paths require a signed-in Codex CLI with a ChatGPT account. Plan limits apply.
 
 Accessibility software often needs access to information that users would normally interact with visually. This makes privacy and control particularly important.
 

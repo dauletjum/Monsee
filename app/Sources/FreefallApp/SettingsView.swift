@@ -48,6 +48,7 @@ struct SettingsView: View {
 
     @ObservedObject var state: AppState
     @ViewState var pane: Pane?
+    @State private var askHybridConsent = false
 
     init(state: AppState, pane: Pane = .general) {
         self.state = state
@@ -349,10 +350,26 @@ struct SettingsView: View {
             if state.localOnly {
                 Section(header: FormHeader("Monsee Premium")) {
                     Toggle("Monsee Premium", isOn: $state.premiumEnabled)
-                    Text(state.premiumEnabled
-                        ? state.spoken("После ошибки доступен совет GPT через Codex. Перед отправкой вы услышите общий вопрос. Экран и голос остаются на Mac. Нужен вход в ChatGPT, действуют лимиты подписки.", "GPT advice via Codex after an error. Review each generic question before sending. Screen and voice stay on this Mac. ChatGPT sign-in and plan limits apply.")
-                        : state.spoken("Только локальная модель.", "Local model only."))
-                        .font(T.callout).foregroundStyle(P.ink2)
+                    if state.premiumEnabled {
+                        Toggle(state.spoken("Автоматическое планирование с GPT", "Automatic planning with GPT"),
+                               isOn: Binding(get: { state.automaticPlanning }, set: { enable in
+                            if enable { askHybridConsent = true }
+                            else { state.setAutomaticPlanning(false) }
+                        }))
+                        .alert(state.spoken("Разрешить помощь GPT?", "Allow GPT assistance?"), isPresented: $askHybridConsent) {
+                            Button(state.spoken("Отмена", "Cancel"), role: .cancel) {}
+                            Button(state.spoken("Разрешить", "Allow")) { state.setAutomaticPlanning(true) }
+                        } message: {
+                            Text(state.spoken("Для сложных задач Monsee автоматически передаст через Codex только типы действий, объектов, условия и признак повторной попытки. Например, «найти, сравнить • сообщения • последние». Экран, речь, имена и текст команды остаются на Mac. Действуют лимиты ChatGPT. Разрешение можно отозвать здесь.",
+                                              "For complex tasks Codex will receive only action types, object types, constraints and a retry flag. Example: find, compare • messages • latest. Screens, speech, names and command text stay on your Mac. ChatGPT plan limits apply. Revoke here at any time."))
+                        }
+                        Text(state.automaticPlanning
+                             ? state.spoken("GPT предлагает стратегию. Qwen проверяет экран и выполняет шаги на Mac.", "GPT suggests a strategy. Qwen checks the screen and handles steps locally.")
+                             : state.spoken("Только по запросу «Совет GPT» и после подтверждения.", "Only with Ask GPT and your confirmation."))
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    } else {
+                        Text(state.spoken("Только локальная модель.", "Local model only."))
+                    }
                 }
             }
             brainSection

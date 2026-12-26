@@ -255,6 +255,7 @@ struct MonseeHomeView: View {
 
     private var statusLine: String {
         if state.listening { return state.spoken("Слушаю", "Listening") }
+        if state.label == .thinking, let status = state.planningStatus { return status }
         switch state.status {
         case .off: return state.spoken("Нет связи", "Not connected")
         case .connecting: return state.spoken("Подключаюсь", "Connecting")

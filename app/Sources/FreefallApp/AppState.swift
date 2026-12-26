@@ -385,10 +385,25 @@ final class AppState: ObservableObject {
     private let advisor = PremiumAdvice()
     private var adviceTopic = AdviceTopic.navigation
     @Published private(set) var requestingAdvice = false
+    @Published private(set) var automaticPlanning: Bool
+    @Published private(set) var planningStatus: String?
+    private var activeRequest: MonseeRequest?
+    private var hybridInFlight: Bool { activeRequest?.hybrid == true && activeRequest?.finished == false }
+
+    func setAutomaticPlanning(_ allowed: Bool) {
+        automaticPlanning = localOnly && premiumEnabled && allowed
+        defaults.set(automaticPlanning, forKey: "automaticPlanningV1")
+        if !automaticPlanning {
+            if hybridInFlight { stop() }
+            planningStatus = nil
+        }
+    }
+
     @Published var premiumEnabled: Bool {
         didSet {
             defaults.set(premiumEnabled, forKey: "premiumEnabled")
             if !premiumEnabled {
+                setAutomaticPlanning(false)
                 advisor.cancel()
                 if requestingAdvice {
                     foreground.cancel()
@@ -529,7 +544,9 @@ final class AppState: ObservableObject {
          loginItem: LaunchAtLogin = LaunchAtLogin(), microphones: AudioInputListing = CoreAudioInputs(),
          mic: any MicrophoneStreaming = MicStreamer()) {
         self.defaults = store
-        self.premiumEnabled = store.object(forKey: "premiumEnabled") as? Bool ?? true
+        let premium = store.object(forKey: "premiumEnabled") as? Bool ?? true
+        self.premiumEnabled = premium
+        self.automaticPlanning = localOnly && premium && store.bool(forKey: "automaticPlanningV1")
         self.memory = memory
         self.localOnly = localOnly
         self.loginItem = loginItem
@@ -1178,6 +1195,7 @@ final class AppState: ObservableObject {
             // a session refused before it opened (Drive without Input
             // Monitoring) would only fail again.
             let lost = self.status == .connected || self.reconnectAttempt > 0
+            if self.activeRequest != nil { self.cancelLocalRequest() }
             self.status = .unreachable(why)
             self.failPending(why)
             if self.live { self.endLive(notify: false) }
@@ -1217,6 +1235,17 @@ final class AppState: ObservableObject {
                 self.label = .listening
                 self.overlay.model.set(state: .listening, text: "")
                 return
+            }
+            if self.hybridInFlight {
+                switch l.detail {
+                case "monsee.gpt": self.planningStatus = self.spoken("GPT составляет план", "GPT is planning")
+                case "monsee.applied": self.planningStatus = self.spoken("Qwen проверяет план GPT", "Qwen is checking the GPT plan")
+                case "monsee.fallback": self.planningStatus = self.spoken("Продолжаю локально", "Continuing locally")
+                default: self.planningStatus = nil
+                }
+                if let message = self.planningStatus {
+                    Announcer.shared.announce(message, high: true)
+                }
             }
             self.label = BuddyState(label: l.label)
             if self.followActiveAppWhenIdle == true, self.label == .idle || self.label == .listening {
@@ -1293,11 +1322,11 @@ final class AppState: ObservableObject {
         case .listClick: startListClick(t); return
         case .planner: break
         }
-        let interrupt = describing || label == .thinking || label == .working || label == .waiting
+        let interrupt = hybridInFlight || describing || label == .thinking || label == .working || label == .waiting
         cancelLocalRequest()
         if interrupt { cancelPlanner() }
         foreground.start { [weak self] in
-            await self?.sendWhenScreenReady(t, replay: replay, spokenInput: fromSpeech)
+            await self?.sendWhenScreenReady(t, replay: replay, spokenInput: fromSpeech, planner: true)
         }
     }
 
@@ -1338,7 +1367,8 @@ final class AppState: ObservableObject {
     /// The brain refuses an action until a frame newer than the last stop arrives.
     @discardableResult
     private func sendWhenScreenReady(_ text: String, replay: Bool, spokenInput: Bool = false,
-                                     clickTarget: ProcessIdentity? = nil) async -> Bool {
+                                     clickTarget: ProcessIdentity? = nil, planner: Bool = false,
+                                     requestID: UUID = UUID()) async -> Bool {
         let ready = await waitForFreshFrame()
         guard !Task.isCancelled else { return false }
         guard ready, let session, status == .connected, disclosureAccepted else {
@@ -1347,8 +1377,12 @@ final class AppState: ObservableObject {
             return false
         }
         resumeFromStop()
-        if spokenInput { session.sendTranscript(text) }
-        else { session.sendText(text, replay: replay, clickTarget: clickTarget) }
+        let hybrid = planner && localOnly && premiumEnabled && automaticPlanning && !replay
+            && !quietSessions && effectiveMode == .drive
+        activeRequest = MonseeRequest(id: requestID, session: brainSession, hybrid: hybrid)
+        let wireID = localOnly ? requestID : nil
+        if spokenInput { session.sendTranscript(text, requestID: wireID, hybrid: hybrid) }
+        else { session.sendText(text, replay: replay, clickTarget: clickTarget, requestID: wireID, hybrid: hybrid) }
         return true
     }
 
@@ -1364,6 +1398,9 @@ final class AppState: ObservableObject {
 
     private func cancelLocalRequest() {
         foreground.cancel()
+        activeRequest = nil
+        localCommands.removeAll()
+        planningStatus = nil
         if requestingAdvice {
             requestingAdvice = false
             overlay.model.answerConfirm(false)
@@ -1374,7 +1411,7 @@ final class AppState: ObservableObject {
     }
 
     private func beginLocalRequest(_ run: @escaping @MainActor (AppState) async -> Void) {
-        let interrupt = describing || label == .thinking || label == .working || label == .waiting
+        let interrupt = hybridInFlight || describing || label == .thinking || label == .working || label == .waiting
         cancelLocalRequest()
         if interrupt { cancelPlanner() }
         resumeFromStop()
@@ -1805,19 +1842,22 @@ final class AppState: ObservableObject {
     }
 
     private func sendInstant(_ command: String, clickTarget: ProcessIdentity?) async -> Bool {
-        let before = Set(tasks.filter { $0.title == command }.map(\.id))
-        guard await sendWhenScreenReady(command, replay: false, clickTarget: clickTarget), let currentSession = session else { return false }
-        let prefix = TaskBook.run(session: brainSession, task: "")
+        let id = UUID()
+        guard await sendWhenScreenReady(command, replay: false, clickTarget: clickTarget, requestID: id),
+              let currentSession = session else { return false }
+        defer {
+            if activeRequest?.id == id { activeRequest = nil }
+        }
         func commandTask() -> TaskRecord? {
-            tasks.first {
-                $0.title == command && !before.contains($0.id) && $0.run?.hasPrefix(prefix) == true
-            }
+            guard activeRequest?.id == id, let instantRun = activeRequest?.run else { return nil }
+            return tasks.first { $0.run == instantRun }
         }
         let finished = await waitUntil(timeout: 12) {
-            guard self.session === currentSession, let task = commandTask() else { return false }
+            guard self.session === currentSession, self.activeRequest?.id == id else { return true }
+            guard let task = commandTask() else { return false }
             return task.state == "done" || task.state == "stopped"
         }
-        guard !Task.isCancelled, session === currentSession else { return false }
+        guard !Task.isCancelled, session === currentSession, activeRequest?.id == id else { return false }
         let task = commandTask()
         if !finished { cancelPlanner() }
         return Self.instantSucceeded(command: command, task: task)
@@ -2237,7 +2277,7 @@ final class AppState: ObservableObject {
             notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
             return
         }
-        let interrupt = describing || label == .thinking || label == .working
+        let interrupt = hybridInFlight || describing || label == .thinking || label == .working
         // Talking to answer an outstanding question must not cancel that question.
         if overlay.model.confirm == nil {
             cancelLocalRequest()
@@ -2442,6 +2482,10 @@ final class AppState: ObservableObject {
     }
 
     func taskUpdated(_ t: TaskUpdated) {
+        if t.request_id != nil, localOnly {
+            guard activeRequest?.accept(t, session: brainSession) == true else { return }
+            if activeRequest?.finished == true { planningStatus = nil }
+        }
         TaskBook.update(t, session: brainSession, mode: effectiveMode.rawValue, in: &tasks)
         explainFinishedTask(t)
         // Task ids restart with each brain session; this set is cleared on connect.

@@ -382,13 +382,17 @@ public struct InputAudioEnd: Codable, Equatable, Sendable {
 }
 
 public struct InputTextAppend: Codable, Equatable, Sendable {
+    public var request_id: String?
+    public var hybrid: Bool?
     public var text: String
     public var replay: Bool?
     public var routine_only: Bool? = nil
     /// The app's on-device transcript of a push to talk the brain could not
     /// transcribe: handled as speech (docs/PROTOCOL.md).
     public var spoken: Bool? = nil
-    public init(text: String, replay: Bool? = nil, spoken: Bool? = nil) {
+    public init(text: String, replay: Bool? = nil, spoken: Bool? = nil, requestID: UUID? = nil, hybrid: Bool = false) {
+        self.request_id = requestID?.uuidString.lowercased()
+        self.hybrid = hybrid && requestID != nil && replay != true ? true : nil
         self.text = text
         self.replay = replay
         self.spoken = spoken
@@ -667,6 +671,7 @@ public struct NamedRoutine: Codable, Equatable, Sendable {
 }
 
 public struct TaskUpdated: Codable, Equatable, Sendable {
+    public var request_id: String?
     public var routine: RoutinePlan? = nil
     public var task_id: String
     public var state: String
@@ -687,6 +692,7 @@ public struct TaskUpdated: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        request_id = try c.decodeIfPresent(String.self, forKey: .request_id)
         // Task ids may arrive as numbers (the Python task store uses ints).
         if let s = try? c.decode(String.self, forKey: .task_id) {
             task_id = s

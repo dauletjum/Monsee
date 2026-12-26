@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import FreefallClient
+import FreefallCore
 @testable import FreefallApp
 
 @MainActor struct MonseeMVPTests {
@@ -56,6 +57,49 @@ import FreefallClient
         state.answer = "current"
         old.events.say("expired")
         #expect(state.answer == "current")
+    }
+
+    @Test func hybridConsentIsSeparateAndRevocable() {
+        let storeID = UUID().uuidString
+        let store = UserDefaults(suiteName: storeID)!
+        defer { store.removePersistentDomain(forName: storeID) }
+        let state = AppState(store: store, localOnly: true)
+        #expect(state.premiumEnabled && !state.automaticPlanning)
+        state.setAutomaticPlanning(true)
+        let next = AppState(store: store, localOnly: true)
+        #expect(next.automaticPlanning)
+        next.premiumEnabled = false
+        next.premiumEnabled = true
+        #expect(!next.automaticPlanning)
+        #expect(!AppState(store: store, localOnly: true).automaticPlanning)
+    }
+
+    @Test func requestWireAndDelayedFinal() throws {
+        for _ in 0..<100 {
+            let previous = UUID()
+            let id = UUID()
+            var current = MonseeRequest(id: id, session: "current", hybrid: true)
+            func accept(_ event: TaskUpdated, session: String) -> Bool { current.accept(event, session: session) }
+            var event = TaskUpdated(taskID: "7", state: "done", title: "same")
+            event.request_id = previous.uuidString.lowercased()
+            #expect(!accept(event, session: "current"))
+            event.request_id = id.uuidString.lowercased()
+            #expect(!accept(event, session: "old"))
+            event.state = "active"
+            #expect(accept(event, session: "current"))
+            event.task_id = "8"
+            #expect(!accept(event, session: "current"))
+            event.task_id = "7"
+            event.state = "stopped"
+            let wire = try JSONEncoder().encode(event)
+            let final = try JSONDecoder().decode(TaskUpdated.self, from: wire)
+            #expect(accept(final, session: "current"))
+            #expect(current.finished)
+            #expect(!accept(final, session: "current"))
+        }
+        #expect(InputTextAppend(text: "test", replay: true, requestID: UUID(), hybrid: true).hybrid == nil)
+        #expect(InputTextAppend(text: "test", hybrid: true).hybrid == nil)
+        #expect(InputTextAppend(text: "test", spoken: true, requestID: UUID(), hybrid: true).hybrid == true)
     }
 
     @Test func publicQuestionOnly() {

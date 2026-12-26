@@ -84,3 +84,15 @@ confirmation and client acknowledgment. An unresolved step passes the
 original request and progress to the configured planner. A denial, a stop
 or an uncertain acknowledgment ends the run. Guide never acts. Clients
 without this capability keep the ordinary task flow.
+
+### Monsee 2 request correlation and hybrid planning
+
+A new Monsee request may include a lowercase UUID in input.text.append.request_id.
+The server echoes it on task.updated through the terminal event, including instant
+commands. The app binds the UUID to one session and server task. Older clients can
+omit both fields. The optional hybrid flag is per request and requires an ID.
+Only an authenticated owner of the Monsee local process in Drive can opt a new
+user-planned task into abstract strategy consultation. History replay, routines
+and instant commands never start a cloud planner. computer.label.updated.detail
+reports monsee.gpt, monsee.applied or monsee.fallback. No private task data is
+included in these status values.

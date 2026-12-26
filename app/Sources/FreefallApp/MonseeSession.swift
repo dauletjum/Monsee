@@ -119,3 +119,21 @@ enum MonseeNotice {
         return text.replacingOccurrences(of: "Freefall", with: "Monsee", options: .caseInsensitive)
     }
 }
+
+/// Correlate the first event by client UUID, then pin it to one server task.
+struct MonseeRequest {
+    let id: UUID
+    let session: String?
+    let hybrid: Bool
+    private(set) var run: String?
+    private(set) var finished = false
+
+    mutating func accept(_ event: TaskUpdated, session current: String?) -> Bool {
+        guard !finished, current == session, event.request_id == id.uuidString.lowercased() else { return false }
+        let key = TaskBook.run(session: current, task: event.task_id)
+        if let run, run != key { return false }
+        run = key
+        finished = event.state == "done" || event.state == "stopped"
+        return true
+    }
+}
