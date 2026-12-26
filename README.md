@@ -6,7 +6,7 @@
   </picture>
 </p>
 
-# Monsee
+# Monsee 2.0
 
 Monsee helps blind and low-vision users understand and control their Mac by voice. Ask it to describe the screen, read a list, open an app or select a contact. You can speak or type in English or Russian.
 
@@ -16,17 +16,17 @@ Monsee helps blind and low-vision users understand and control their Mac by voic
 
 Use macOS 14 or later on Apple silicon. Install Xcode Command Line Tools with Swift 6, [uv](https://docs.astral.sh/uv/) or Python 3.12–3.13, and [Ollama](https://ollama.com/). Start Ollama before building.
 
-The default branch contains the original Monsee release. For the **[Monsee 2.0 preview](https://github.com/dauletjum/Monsee/tree/work/monsee-hybrid-brain)** with photo questions and optional GPT planning, run the following in Terminal.
+To build the Monsee 2.0 preview from `main`, run these commands in Terminal.
 
 ```bash
-git clone --branch work/monsee-hybrid-brain https://github.com/dauletjum/Monsee.git Monsee2
+git clone https://github.com/dauletjum/Monsee.git Monsee2
 cd Monsee2
 ollama pull qwen3-vl:4b-instruct
 make app
 open app/build/Monsee.app
 ```
 
-The preview has its own settings and macOS permissions. Quit the original app first so the two versions don’t compete for shortcuts or the USB controller.
+Monsee 2.0 has its own settings and macOS permissions. Quit the original app first so the two versions don’t compete for shortcuts or the USB controller.
 
 In **System Settings → Privacy & Security**, grant Screen Recording for screen descriptions, Accessibility for control, and Microphone for voice commands. Restart Monsee after granting screen access. Complete the local speech model setup in **Settings → Voice**.
 
@@ -44,7 +44,7 @@ An optional Arduino Uno controller supports four commands over USB. S4 describes
 
 After setup, core features work offline. Qwen3-VL 4B runs through Ollama, Parakeet v3 recognizes speech and Piper reads replies aloud. Screen images and voice recordings stay on your Mac.
 
-In the preview, **Premium is on by default. Automatic GPT planning requires separate consent** in Settings → Model. Both GPT features use Codex CLI signed in with a ChatGPT account. Plan limits apply.
+**Premium is on by default. Automatic GPT planning requires separate consent** in Settings → Model. Both GPT features use Codex CLI signed in with a ChatGPT account. Plan limits apply.
 
 - **Automatic planning** lets GPT suggest a strategy for complex tasks or when a local approach fails. For “Compare the latest messages,” GPT receives categories such as *locate*, *compare*, *message* and *latest*, plus a retry flag. Monsee keeps the original request, names, message contents and conversation history on your Mac. Qwen checks the screen locally and Monsee handles the actions. If GPT is unavailable, planning continues locally.
 - **Ask GPT** shows a general VoiceOver question for you to approve before sending. Monsee reads the advice aloud.

@@ -282,6 +282,9 @@ def match(
     if verb == "open" and rest:
         if (literal := _quoted(rest)) is not None:
             name = literal.strip()
+            # Never reinterpret a quoted, dot-terminated host as an app name.
+            if name.endswith(".") and (instant_link(name[:-1]) or "").startswith("https://"):
+                return None
             if 0 < len(name) <= MAX_OPEN_CHARS and _OPEN_NAME.fullmatch(name) and rest[0] not in name:
                 return Intent("open", text=name)
             return None

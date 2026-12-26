@@ -3,6 +3,7 @@
 import asyncio
 import json
 import math
+import os
 import struct
 import sys
 import time
@@ -271,6 +272,7 @@ class Session:
         # task_ids: the brain's counter, shared by every session (Hub), so an
         # id is never reused after a reconnect (public #1039).
         self.tasks = TaskStore(next_id=task_ids)
+        self.request_ids = {}
         self.mode = "dry-run"
         self.modes = {"dry-run"}
         self.consent = False
@@ -643,13 +645,13 @@ class Session:
             except Exception:
                 raise exc from None
 
-    async def heard(self, text: str) -> None:
+    async def heard(self, text: str, **routing) -> None:
         """A transcript the app made on device after this brain could not
         transcribe the recording: the same path as this brain's own (noise
         tags dropped, a stop word stops, anything else is the user's task)."""
-        await self.listen(b"", transcript=text)
+        await self.listen(b"", transcript=text, **routing)
 
-    async def listen(self, pcm, early=None, transcript: str | None = None, *, route_transcript=False):
+    async def listen(self, pcm, early=None, transcript: str | None = None, *, route_transcript=False, request_id=None, hybrid=False):
         try:
             failure = None
             text = transcript
@@ -681,7 +683,10 @@ class Session:
                 if route_transcript:
                     await self.emit("speech.transcribed", text=text)
                 else:
-                    await self.start(text, user=True)  # spoken by the user
+                    if request_id is None:
+                        await self.start(text, user=True)
+                    else:
+                        await self.start(text, user=True, request_id=request_id, hybrid=hybrid)
         except MissingSTTKey as exc:
             await self.audio_error(
                 _fit(
@@ -826,16 +831,25 @@ class Session:
                     required and (replay or spoken or not routines.match(self.routines, d["text"], exact=True))
                 ):
                     raise ValueError("unknown routine")
+                request_id = d.get("request_id")
+                if request_id is not None and (
+                    not isinstance(request_id, str) or len(request_id) != 36 or str(uuid.UUID(request_id)) != request_id
+                ):
+                    raise ValueError("invalid request id")
+                hybrid = d.get("hybrid", False)
+                if not isinstance(hybrid, bool) or (hybrid and (not request_id or replay or required)):
+                    raise ValueError("invalid hybrid flag")
+                routing = {"request_id": request_id, "hybrid": hybrid} if request_id else {}
                 if spoken:
                     # The app's on-device transcript of the push to talk this
                     # brain could not transcribe (`speech_fallback`): handled
                     # as speech, with the pointer from its input.audio.end.
-                    await self.heard(d["text"])
+                    await self.heard(d["text"], **routing)
                 else:
                     self.request_pointer = _point(d.get("pointer"))
                     # Typed by the user, unless it is a History replay: a replayed
                     # title may be model text, so it never becomes a user task.
-                    await self.start(d["text"], user=not replay)
+                    await self.start(d["text"], user=not replay, **routing)
             case "client.state":
                 held = d.get("held", [])
                 if not isinstance(held, list) or not all(isinstance(k, str) for k in held):
@@ -943,6 +957,7 @@ class Session:
             raise ValueError("unknown task")
         return dict(
             task_id=t.id,
+            **({"request_id": self.request_ids[t.id]} if t.id in self.request_ids else {}),
             title=t.title,
             state="stopped" if t.id in self.stopped else t.status,
             notes=self.tasks.notes(t.id),
@@ -989,6 +1004,8 @@ class Session:
                     data["routine"] = candidate.payload()
                 await self.emit("task.updated", **data)
                 self._published_tasks[t.id] = version
+                if data["state"] in ("done", "stopped"):
+                    self.request_ids.pop(t.id, None)
 
     @property
     def private_capture(self):
@@ -1117,7 +1134,9 @@ class Session:
             envs = self.cfg.key_envs.get(vendor) or [vendor.upper() + "_API_KEY"]
             raise MissingKey(vendor, envs[0], self.platform)
 
-    async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False):
+    async def start(
+        self, text, mode=None, provider=None, decider=None, key=None, user=False, *, request_id=None, hybrid=False
+    ):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
         remember them. Live delegation, MCP clients and model-added tasks are not."""
@@ -1144,7 +1163,7 @@ class Session:
                 text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
             )
             if intent is not None:
-                return self.start_instant(text, intent, mode, decider, user=user)
+                return self.start_instant(text, intent, mode, decider, user=user, request_id=request_id)
         self.require_key(provider or self.cfg.provider)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
         # keys without looking at the screen: never let them reach a real app.
@@ -1167,6 +1186,20 @@ class Session:
         self.current = t.id
         if not routine and user and self.private_capture and "routines" in self.capabilities and not b.cfg.guide:
             b.recording = Recording(t.title, self.target_app)
+        if request_id:
+            self.request_ids[t.id] = request_id
+        if (
+            hybrid and request_id and user and not routine and key is None and provider is None
+            and self.owner and not self.local and self.mode == "drive" and os.getenv("MONSEE_LOCAL_APP") == "1"
+        ):
+            from ..brain.hybrid import MODEL, HybridPlanner
+
+            if self.cfg.provider == MODEL:
+                async def route_status(detail):
+                    if self.current == t.id and not self.stopping:
+                        await self.emit("computer.label.updated", label="Thinking", detail=detail)
+
+                b.hybrid = HybridPlanner(route_status)
         self.job = asyncio.create_task(self.plan(b, t, routine))
         return self.describe(t)
 
@@ -1349,7 +1382,7 @@ class Session:
         "unchecked": "scroll sent, but no new screen frame came to check that anything moved.",
     }
 
-    def start_instant(self, text, intent, mode=None, decider=None, user=False):
+    def start_instant(self, text, intent, mode=None, decider=None, user=False, *, request_id=None):
         """Run an instant command as a task of its own (src/freefall/instant.py)."""
         self.mode = mode or self.mode
         t = self.tasks.add(text, activate=True)
@@ -1360,6 +1393,8 @@ class Session:
         self.stopped.discard(t.id)
         self.asked.discard(t.id)
         self.current = t.id
+        if request_id:
+            self.request_ids[t.id] = request_id
         self.job = asyncio.create_task(self.run_instant(t, intent, decider))
         return self.describe(t)
 

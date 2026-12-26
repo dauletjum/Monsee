@@ -15,7 +15,7 @@
 # Needs macOS 14+, the Command Line Tools (Swift 6) and Python 3.11+ (or uv,
 # which fetches Python for you). Installs pinned dependencies only, into
 # .venv inside this folder. Writes one small file that tells the app where
-# its brain lives: ~/Library/Application Support/Monsee/brain.json.
+# its brain lives: ~/Library/Application Support/Monsee2/brain.json.
 # Nothing is installed system-wide and no key is asked for here.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -83,7 +83,7 @@ fi
 echo "    brain installed (pinned dependencies)"
 
 # Tell the app where its brain is. Paths only, never keys.
-SUPPORT="$HOME/Library/Application Support/Monsee"
+SUPPORT="$HOME/Library/Application Support/Monsee2"
 mkdir -p "$SUPPORT"
 "$VENV/bin/python" -c 'import json, sys; json.dump({"python": sys.argv[1], "root": sys.argv[2]}, open(sys.argv[3], "w"), indent=2)' \
   "$VENV/bin/python" "$ROOT" "$SUPPORT/brain.json"

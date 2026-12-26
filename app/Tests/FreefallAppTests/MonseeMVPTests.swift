@@ -1,0 +1,123 @@
+import Foundation
+import Testing
+import FreefallClient
+import FreefallCore
+@testable import FreefallApp
+
+@MainActor struct MonseeMVPTests {
+    @Test func routesWholeIntent() {
+        #expect(MonseeRoute.resolve("Выбери третий контакт", replay: false) == .listClick)
+        #expect(MonseeRoute.resolve("Открой Discord и прочитай сообщение", replay: false) == .planner)
+        #expect(MonseeRoute.resolve("Опиши экран", replay: true) == .planner)
+        #expect(MonseeRoute.resolve("Прокрути вниз", replay: false) == .action)
+        #expect(MonseeRoute.resolve("Что на картинке?", replay: false) == .describe)
+        #expect(ScreenDescribe.prompt(for: "Опиши фото").contains("фотографию"))
+        #expect(!ScreenDescribe.wantsExactRead("Что на фото слева?"))
+    }
+
+    @Test func defaultsAndConsent() {
+        let id = UUID().uuidString
+        let preferences = UserDefaults(suiteName: id)!
+        defer { preferences.removePersistentDomain(forName: id) }
+        let state = AppState(store: preferences, localOnly: true)
+        #expect(state.premiumEnabled)
+        state.offerAdvice()
+        #expect(!state.requestingAdvice)
+        state.premiumEnabled = false
+        let reopened = AppState(store: preferences, localOnly: true)
+        #expect(!reopened.premiumEnabled)
+        #expect(reopened.providerSpec == state.providerSpec)
+        reopened.offerAdvice()
+        #expect(!reopened.requestingAdvice)
+    }
+
+    @Test func disabledPremiumWithdrawsQuestion() {
+        let id = UUID().uuidString
+        let store = UserDefaults(suiteName: id)!
+        defer { store.removePersistentDomain(forName: id) }
+        let state = AppState(store: store, localOnly: true)
+        state.voiceOn = false
+        state.acceptDisclosure()
+        state.offerAdvice()
+        #expect(state.overlay.model.confirm != nil)
+        state.premiumEnabled = false
+        #expect(state.overlay.model.confirm == nil)
+        #expect(!state.requestingAdvice)
+    }
+
+    @Test func ignoresOldConnection() {
+        let id = UUID().uuidString
+        let store = UserDefaults(suiteName: id)!
+        defer { store.removePersistentDomain(forName: id) }
+        let state = AppState(store: store, localOnly: true)
+        state.voiceOn = false
+        let old = ClientSession(config: SessionConfig())
+        state.wire(old)
+        state.session = ClientSession(config: SessionConfig())
+        state.answer = "current"
+        old.events.say("expired")
+        #expect(state.answer == "current")
+    }
+
+    @Test func hybridConsentIsSeparateAndRevocable() {
+        let storeID = UUID().uuidString
+        let store = UserDefaults(suiteName: storeID)!
+        defer { store.removePersistentDomain(forName: storeID) }
+        let state = AppState(store: store, localOnly: true)
+        #expect(state.premiumEnabled && !state.automaticPlanning)
+        state.setAutomaticPlanning(true)
+        let next = AppState(store: store, localOnly: true)
+        #expect(next.automaticPlanning)
+        next.premiumEnabled = false
+        next.premiumEnabled = true
+        #expect(!next.automaticPlanning)
+        #expect(!AppState(store: store, localOnly: true).automaticPlanning)
+    }
+
+    @Test func requestWireAndDelayedFinal() throws {
+        for _ in 0..<100 {
+            let previous = UUID()
+            let id = UUID()
+            var current = MonseeRequest(id: id, session: "current", hybrid: true)
+            func accept(_ event: TaskUpdated, session: String) -> Bool { current.accept(event, session: session) }
+            var event = TaskUpdated(taskID: "7", state: "done", title: "same")
+            event.request_id = previous.uuidString.lowercased()
+            #expect(!accept(event, session: "current"))
+            event.request_id = id.uuidString.lowercased()
+            #expect(!accept(event, session: "old"))
+            event.state = "active"
+            #expect(accept(event, session: "current"))
+            event.task_id = "8"
+            #expect(!accept(event, session: "current"))
+            event.task_id = "7"
+            event.state = "stopped"
+            let wire = try JSONEncoder().encode(event)
+            let final = try JSONDecoder().decode(TaskUpdated.self, from: wire)
+            #expect(accept(final, session: "current"))
+            #expect(current.finished)
+            #expect(!accept(final, session: "current"))
+        }
+        #expect(InputTextAppend(text: "test", replay: true, requestID: UUID(), hybrid: true).hybrid == nil)
+        #expect(InputTextAppend(text: "test", hybrid: true).hybrid == nil)
+        #expect(InputTextAppend(text: "test", spoken: true, requestID: UUID(), hybrid: true).hybrid == true)
+    }
+
+    @Test func publicQuestionOnly() {
+        #expect(AdviceTopic.classify("прокрути секрет") == .scroll)
+        #expect(AdviceTopic.classify("Открой загрузки") == .files)
+        #expect(!AdviceTopic.classify("секрет").question.contains("секрет"))
+        #expect(!MonseeNotice.message("Freefall cannot find its brain", russian: true).contains("Freefall"))
+        #expect(MonseeNotice.message("Нужен доступ", russian: true) == "Нужен доступ")
+    }
+
+    @Test func cancelledWorkCannotStart() async {
+        let session = MonseeSession()
+        var writes = 0
+        for _ in 0..<100 {
+            session.start { writes += 1 }
+            session.cancel()
+        }
+        await Task.yield()
+        #expect(writes == 0)
+    }
+}

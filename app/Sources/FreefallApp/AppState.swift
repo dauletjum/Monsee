@@ -380,8 +380,41 @@ final class AppState: ObservableObject {
     /// Last native describe summary latency, milliseconds.
     var lastNativeSummaryMs: Double = 0
     /// One-shot screen description in flight. The agent loop is not used.
-    var describing = false
-    private var describeTask: Task<Void, Never>?
+    @Published var describing = false
+    private let foreground = MonseeSession()
+    private let advisor = PremiumAdvice()
+    private var adviceTopic = AdviceTopic.navigation
+    @Published private(set) var requestingAdvice = false
+    @Published private(set) var automaticPlanning: Bool
+    @Published private(set) var planningStatus: String?
+    private var activeRequest: MonseeRequest?
+    private var hybridInFlight: Bool { activeRequest?.hybrid == true && activeRequest?.finished == false }
+
+    func setAutomaticPlanning(_ allowed: Bool) {
+        automaticPlanning = localOnly && premiumEnabled && allowed
+        defaults.set(automaticPlanning, forKey: "automaticPlanningV1")
+        if !automaticPlanning {
+            if hybridInFlight { stop() }
+            planningStatus = nil
+        }
+    }
+
+    @Published var premiumEnabled: Bool {
+        didSet {
+            defaults.set(premiumEnabled, forKey: "premiumEnabled")
+            if !premiumEnabled {
+                setAutomaticPlanning(false)
+                advisor.cancel()
+                if requestingAdvice {
+                    foreground.cancel()
+                    testVoice?.stop()
+                    overlay.model.answerConfirm(false)
+                    requestingAdvice = false
+                    label = .listening
+                }
+            }
+        }
+    }
     @Published var answerNote: String?
     /// The card holds what went wrong (an error, a lost connection), not an
     /// answer: it says so and offers no Insert.
@@ -511,6 +544,9 @@ final class AppState: ObservableObject {
          loginItem: LaunchAtLogin = LaunchAtLogin(), microphones: AudioInputListing = CoreAudioInputs(),
          mic: any MicrophoneStreaming = MicStreamer()) {
         self.defaults = store
+        let premium = store.object(forKey: "premiumEnabled") as? Bool ?? true
+        self.premiumEnabled = premium
+        self.automaticPlanning = localOnly && premium && store.bool(forKey: "automaticPlanningV1")
         self.memory = memory
         self.localOnly = localOnly
         self.loginItem = loginItem
@@ -563,15 +599,15 @@ final class AppState: ObservableObject {
             d.set(true, forKey: "providerPickedForMe")
         }
         driveConsent = d.object(forKey: "driveConsent") as? Bool ?? localOnly
-        confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
+        confirmRisky = localOnly || (d.object(forKey: "confirmRisky") as? Bool ?? true)
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? (localOnly ? 20 : 3)
         countdown = min(localOnly ? 30 : 10, max(1, storedCountdown))
-        showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
-        followCursor = d.object(forKey: "followCursor") as? Bool ?? true
+        showBuddy = d.object(forKey: "showBuddy") as? Bool ?? !localOnly
+        followCursor = d.object(forKey: "followCursor") as? Bool ?? !localOnly
         speed = d.object(forKey: "speed") as? Double ?? 0.5
         letModelSeeFreefall = d.bool(forKey: "seeFreefall")
-        drawingOn = d.object(forKey: "drawingOn") as? Bool ?? true
-        drawingsVisible = d.object(forKey: "drawingsVisible") as? Bool ?? true
+        drawingOn = d.object(forKey: "drawingOn") as? Bool ?? !localOnly
+        drawingsVisible = d.object(forKey: "drawingsVisible") as? Bool ?? !localOnly
         cursorSpeed = Theme.Buddy.Speed(rawValue: d.string(forKey: "cursorSpeed") ?? "") ?? .normal
         onboarded = d.bool(forKey: "onboarded")
         captureMode = CaptureMode(rawValue: d.string(forKey: "captureMode") ?? "") ?? .defaultMode
@@ -1159,6 +1195,7 @@ final class AppState: ObservableObject {
             // a session refused before it opened (Drive without Input
             // Monitoring) would only fail again.
             let lost = self.status == .connected || self.reconnectAttempt > 0
+            if self.activeRequest != nil { self.cancelLocalRequest() }
             self.status = .unreachable(why)
             self.failPending(why)
             if self.live { self.endLive(notify: false) }
@@ -1169,8 +1206,9 @@ final class AppState: ObservableObject {
             self.liveDetail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "") · \(Int((l.fps ?? 1).rounded())) fps" }
             if !l.on && self.live { self.endLive(notify: false) }
         }
-        s.events.say = { [weak self] text in
-            guard self?.session?.stopped != true, self?.describing != true else { return }
+        s.events.say = { [weak self, weak s] text in
+            guard let s, self?.session === s else { return }
+            guard self?.session?.stopped != true, self?.describing != true, self?.requestingAdvice != true else { return }
             self?.demoSaid = text
             self?.showAnswer(text)
         }
@@ -1182,19 +1220,32 @@ final class AppState: ObservableObject {
             }
         }
         s.events.emergencyStop = { [weak self] in self?.stop(clientAlreadyStopped: true) }
-        s.events.confirmation = { [weak self] summary in
+        s.events.confirmation = { [weak self, weak s] summary in
+            guard let s, self?.session === s else { return }
             guard let self, self.localOnly else { return }
             self.speakNow(self.spoken("Нужно подтверждение: \(summary). Скажите «подтверждаю» или «отмена».",
                                       "Confirmation needed: \(summary). Say confirm or cancel."))
         }
-        s.events.label = { [weak self] l in
-            guard let self, self.describing != true else { return }
+        s.events.label = { [weak self, weak s] l in
+            guard let s, self?.session === s else { return }
+            guard let self, self.describing != true, !self.requestingAdvice else { return }
             // Stop leaves the brain on Paused. The next Describe or Talk
             // resumes the session; a late Paused label must not trap the UI.
             if l.label == "Paused", self.session?.stopped != true {
                 self.label = .listening
                 self.overlay.model.set(state: .listening, text: "")
                 return
+            }
+            if self.hybridInFlight {
+                switch l.detail {
+                case "monsee.gpt": self.planningStatus = self.spoken("GPT составляет план", "GPT is planning")
+                case "monsee.applied": self.planningStatus = self.spoken("Qwen проверяет план GPT", "Qwen is checking the GPT plan")
+                case "monsee.fallback": self.planningStatus = self.spoken("Продолжаю локально", "Continuing locally")
+                default: self.planningStatus = nil
+                }
+                if let message = self.planningStatus {
+                    Announcer.shared.announce(message, high: true)
+                }
             }
             self.label = BuddyState(label: l.label)
             if self.followActiveAppWhenIdle == true, self.label == .idle || self.label == .listening {
@@ -1205,13 +1256,18 @@ final class AppState: ObservableObject {
         // The companion shows the brain's resting Listening only while the
         // mic is open; the stall stop (`checkMicrophoneAudio`) closes it too.
         s.microphoneOpen = { [weak self] in self.map { $0.listening || $0.live } ?? false }
-        s.events.task = { [weak self] t in self?.taskUpdated(t) }
-        s.events.commandDone = { [weak self] c, out in
+        s.events.task = { [weak self, weak s] t in
+            guard let s, self?.session === s else { return }
+            self?.taskUpdated(t)
+        }
+        s.events.commandDone = { [weak self, weak s] c, out in
+            guard let s, self?.session === s else { return }
             if c.line.hasPrefix("type ") { self?.insertFinished(ok: out.ok, dryRun: c.mode == InputMode.dryRun.rawValue) }
             if self?.localCommands.contains(c.line) == true, !out.ok { self?.instantFailureHint = out.localNote }
             self?.commandDone(c, out)
         }
-        s.events.error = { [weak self] e in
+        s.events.error = { [weak self, weak s] e in
+            guard let s, self?.session === s else { return }
             if e.code == "insert" || e.code == "bad_event" { self?.insertFinished(ok: false, dryRun: false) }
             // The overlay shows the short line (ClientSession); when that
             // line could not say it all, the card has the whole reason.
@@ -1241,6 +1297,12 @@ final class AppState: ObservableObject {
             }
             overlay.model.answerConfirm(false)
         }
+        if !replay, localOnly, ["совет gpt", "совет джипити", "ask gpt"].contains(SpokenTask.bare(t)) {
+            draft = ""
+            if premiumEnabled { offerAdvice() }
+            else { showProblem(spoken("Premium выключен. Включите его в настройках модели.", "Premium is off. Enable it in model settings.")) }
+            return
+        }
         if !replay, SpokenTask.direct(t) == .repeatAnswer { repeatLastAnswer(); draft = ""; return }
         if !disclosureAccepted {
             needsDisclosure = true
@@ -1250,42 +1312,63 @@ final class AppState: ObservableObject {
         // Name a missing permission now, instead of sending a request no frame can follow.
         if let problem = checkReadiness(for: .typed) {
             notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
-            speakNow(problem.full)
             return  // the draft stays, so the request can be sent again once it is fixed
         }
-        if !replay, SpokenTask.direct(t) != nil {
-            startSpokenAction(t)
-            draft = ""
-            return
-        }
-        if !replay, ScreenDescribe.isReadRequest(t) {
-            startScreenDescribe(t)
-            draft = ""
-            return
-        }
-        if !replay, ScreenDescribe.listClickIndex(t) != nil {
-            startListClick(t)
-            draft = ""
-            return
-        }
-        if !replay, SpokenTask.browser(t) != nil || SpokenTask.namedClick(t) != nil || SpokenTask.appToOpen(t) != nil {
-            startSpokenAction(t)
-            draft = ""
-            return
-        }
         draft = ""
-        let interrupt = describing || label == .thinking || label == .working || label == .waiting
+        adviceTopic = .classify(t)
+        switch MonseeRoute.resolve(t, replay: replay) {
+        case .action: startSpokenAction(t); return
+        case .describe: startScreenDescribe(t); return
+        case .listClick: startListClick(t); return
+        case .planner: break
+        }
+        let interrupt = hybridInFlight || describing || label == .thinking || label == .working || label == .waiting
         cancelLocalRequest()
         if interrupt { cancelPlanner() }
-        describeTask = Task { @MainActor [weak self] in
-            await self?.sendWhenScreenReady(t, replay: replay, spokenInput: fromSpeech)
+        foreground.start { [weak self] in
+            await self?.sendWhenScreenReady(t, replay: replay, spokenInput: fromSpeech, planner: true)
         }
+    }
+
+    func offerAdvice() {
+        guard localOnly, premiumEnabled, !requestingAdvice, !describing, !listening,
+              overlay.model.confirm == nil, label != .paused, label != .working,
+              label != .thinking, disclosureAccepted else { return }
+        let topic = adviceTopic
+        let ru = spoken("да", "no") == "да"
+        let prompt = spoken("Передать GPT только этот общий вопрос через Codex? ", "Send only this general question to GPT via Codex? ") + (ru ? topic.russianQuestion : topic.question)
+        let ticket = foreground.ticket
+        requestingAdvice = true
+        overlay.model.requestConfirm(id: UUID().uuidString, summary: prompt, countdown: 30) { [weak self] approved in
+            guard let self, self.requestingAdvice else { return }
+            guard approved, self.premiumEnabled, self.foreground.ticket == ticket else {
+                self.requestingAdvice = false
+                return
+            }
+            self.label = .thinking
+            self.foreground.start { [weak self] in
+                guard let self, self.premiumEnabled, self.requestingAdvice else { return }
+                let reply = await self.advisor.request(topic, russian: ru)
+                guard !Task.isCancelled, self.premiumEnabled, self.requestingAdvice else { return }
+                self.requestingAdvice = false
+                self.label = .listening
+                self.overlay.model.set(state: .listening, text: "")
+                if let reply {
+                    self.answer = nil
+                    self.showAnswer(self.spoken("Совет GPT. ", "GPT advice. ") + reply)
+                } else {
+                    self.showProblem(self.spoken("GPT недоступен. Продолжаю локально.", "GPT unavailable. Continuing locally."))
+                }
+            }
+        }
+        speakNow(prompt)
     }
 
     /// The brain refuses an action until a frame newer than the last stop arrives.
     @discardableResult
     private func sendWhenScreenReady(_ text: String, replay: Bool, spokenInput: Bool = false,
-                                     clickTarget: ProcessIdentity? = nil) async -> Bool {
+                                     clickTarget: ProcessIdentity? = nil, planner: Bool = false,
+                                     requestID: UUID = UUID()) async -> Bool {
         let ready = await waitForFreshFrame()
         guard !Task.isCancelled else { return false }
         guard ready, let session, status == .connected, disclosureAccepted else {
@@ -1294,8 +1377,12 @@ final class AppState: ObservableObject {
             return false
         }
         resumeFromStop()
-        if spokenInput { session.sendTranscript(text) }
-        else { session.sendText(text, replay: replay, clickTarget: clickTarget) }
+        let hybrid = planner && localOnly && premiumEnabled && automaticPlanning && !replay
+            && !quietSessions && effectiveMode == .drive
+        activeRequest = MonseeRequest(id: requestID, session: brainSession, hybrid: hybrid)
+        let wireID = localOnly ? requestID : nil
+        if spokenInput { session.sendTranscript(text, requestID: wireID, hybrid: hybrid) }
+        else { session.sendText(text, replay: replay, clickTarget: clickTarget, requestID: wireID, hybrid: hybrid) }
         return true
     }
 
@@ -1310,14 +1397,21 @@ final class AppState: ObservableObject {
     }
 
     private func cancelLocalRequest() {
-        describeTask?.cancel()
-        describeTask = nil
+        foreground.cancel()
+        activeRequest = nil
+        localCommands.removeAll()
+        planningStatus = nil
+        if requestingAdvice {
+            requestingAdvice = false
+            overlay.model.answerConfirm(false)
+            advisor.cancel()
+        }
         describing = false
         instantFailureHint = nil
     }
 
     private func beginLocalRequest(_ run: @escaping @MainActor (AppState) async -> Void) {
-        let interrupt = describing || label == .thinking || label == .working || label == .waiting
+        let interrupt = hybridInFlight || describing || label == .thinking || label == .working || label == .waiting
         cancelLocalRequest()
         if interrupt { cancelPlanner() }
         resumeFromStop()
@@ -1329,7 +1423,7 @@ final class AppState: ObservableObject {
         answerIsProblem = false
         label = .thinking
         overlay.model.set(state: .thinking, text: spoken("Смотрю", "Looking"))
-        describeTask = Task { @MainActor [weak self] in
+        foreground.start { [weak self] in
             guard let self else { return }
             await run(self)
         }
@@ -1748,19 +1842,22 @@ final class AppState: ObservableObject {
     }
 
     private func sendInstant(_ command: String, clickTarget: ProcessIdentity?) async -> Bool {
-        let before = Set(tasks.filter { $0.title == command }.map(\.id))
-        guard await sendWhenScreenReady(command, replay: false, clickTarget: clickTarget), let currentSession = session else { return false }
-        let prefix = TaskBook.run(session: brainSession, task: "")
+        let id = UUID()
+        guard await sendWhenScreenReady(command, replay: false, clickTarget: clickTarget, requestID: id),
+              let currentSession = session else { return false }
+        defer {
+            if activeRequest?.id == id { activeRequest = nil }
+        }
         func commandTask() -> TaskRecord? {
-            tasks.first {
-                $0.title == command && !before.contains($0.id) && $0.run?.hasPrefix(prefix) == true
-            }
+            guard activeRequest?.id == id, let instantRun = activeRequest?.run else { return nil }
+            return tasks.first { $0.run == instantRun }
         }
         let finished = await waitUntil(timeout: 12) {
-            guard self.session === currentSession, let task = commandTask() else { return false }
+            guard self.session === currentSession, self.activeRequest?.id == id else { return true }
+            guard let task = commandTask() else { return false }
             return task.state == "done" || task.state == "stopped"
         }
-        guard !Task.isCancelled, session === currentSession else { return false }
+        guard !Task.isCancelled, session === currentSession, activeRequest?.id == id else { return false }
         let task = commandTask()
         if !finished { cancelPlanner() }
         return Self.instantSucceeded(command: command, task: task)
@@ -1783,7 +1880,8 @@ final class AppState: ObservableObject {
         guard !Task.isCancelled, session?.stopped != true else { return }
         let detail = problem ? instantFailureHint : nil
         instantFailureHint = nil
-        let result = detail.map { note in
+        let result = detail.map { raw in
+            let note = MonseeNotice.message(raw, russian: spoken("да", "no") == "да")
             let prefix = "Blocked by "
             let blocker = note.hasPrefix(prefix) ? String(note.dropFirst(prefix.count)) : nil
             return lead + " " + (blocker.map {
@@ -1980,6 +2078,7 @@ final class AppState: ObservableObject {
     func stop() { stop(clientAlreadyStopped: false) }
 
     private func stop(clientAlreadyStopped: Bool) {
+        overlay.model.answerConfirm(false)
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
         cancelLocalRequest()
         freshFrameAfter = Date()
@@ -1991,10 +2090,10 @@ final class AppState: ObservableObject {
         if !clientAlreadyStopped { session?.userStop() }
         testVoice?.stop()
         label = .paused
-        overlay.model.set(state: .paused, text: "Stopped")
+        overlay.model.set(state: .paused, text: spoken("Остановлено", "Stopped"))
         cancelFirstLook("Stopped before it finished.")
         cue("Pop")
-        speakNow(spoken("Остановлено", "Stopped"))
+        if !localOnly { speakNow("Stopped") }
     }
 
     /// Leave pause so the next command, Talk or Describe can run.
@@ -2176,12 +2275,14 @@ final class AppState: ObservableObject {
         // A denied microphone records silence: say so instead of showing Listening.
         if let problem = checkReadiness(for: .spoken) {
             notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
-            speakNow(problem.full)
             return
         }
-        let interrupt = describing || label == .thinking || label == .working
-        cancelLocalRequest()
-        if interrupt, overlay.model.confirm == nil { cancelPlanner() }
+        let interrupt = hybridInFlight || describing || label == .thinking || label == .working
+        // Talking to answer an outstanding question must not cancel that question.
+        if overlay.model.confirm == nil {
+            cancelLocalRequest()
+            if interrupt { cancelPlanner() }
+        }
         session?.stopSpeaking()
         testVoice?.stop()
         guard session != nil, status == .connected else {
@@ -2198,7 +2299,7 @@ final class AppState: ObservableObject {
         do {
             try mic.start()
             listening = true
-            overlay.model.set(state: .listening)
+            if overlay.model.confirm == nil { overlay.model.set(state: .listening) }
         } catch {
             endAudioCapture()
             overlay.model.showError("Microphone unavailable")
@@ -2212,7 +2313,7 @@ final class AppState: ObservableObject {
         endAudioCapture()
         listening = false
         session?.endAudio()
-        overlay.model.set(state: .thinking)
+        if overlay.model.confirm == nil { overlay.model.set(state: .thinking) }
     }
 
     // MARK: - Companion: microphone, answer, memory
@@ -2265,17 +2366,19 @@ final class AppState: ObservableObject {
     func showProblem(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
-        answer = t
+        let message = localOnly ? MonseeNotice.message(t, russian: spoken("да", "no") == "да") : t
+        answer = message
         answerNote = nil
         answerIsProblem = true
-        speakNow(t)
+        speakNow(message)
     }
 
     /// The companion says it in a few words (40 characters at most), the
     /// bubble next to it and the card say it in full.
     func notify(_ n: CompanionNotice, state: BuddyState) {
-        overlay.model.set(state: state, text: n.short)
-        overlay.model.say(n.full)
+        let ru = spoken("да", "no") == "да"
+        overlay.model.set(state: state, text: localOnly ? MonseeNotice.message(n.short, russian: ru) : n.short)
+        overlay.model.say(localOnly ? MonseeNotice.message(n.full, russian: ru) : n.full)
         showProblem(n.full)
     }
 
@@ -2379,6 +2482,10 @@ final class AppState: ObservableObject {
     }
 
     func taskUpdated(_ t: TaskUpdated) {
+        if t.request_id != nil, localOnly {
+            guard activeRequest?.accept(t, session: brainSession) == true else { return }
+            if activeRequest?.finished == true { planningStatus = nil }
+        }
         TaskBook.update(t, session: brainSession, mode: effectiveMode.rawValue, in: &tasks)
         explainFinishedTask(t)
         // Task ids restart with each brain session; this set is cleared on connect.
@@ -2392,11 +2499,11 @@ final class AppState: ObservableObject {
 
     /// A brain task that finished on its own. Local clicks and opens explain themselves.
     private func explainFinishedTask(_ t: TaskUpdated) {
-        guard localOnly, t.startedByUser, t.state == "done" || t.state == "stopped" else { return }
+        guard localOnly, !requestingAdvice, t.startedByUser, t.state == "done" || t.state == "stopped" else { return }
         guard explainedTasks.insert(t.task_id).inserted else { return }
         guard !localCommands.contains(t.title), !describing else { return }
         if label == .paused || session?.stopped == true || listening { return }
-        let record = tasks.first { $0.id == t.task_id }
+        let record = tasks.first { $0.run == TaskBook.run(session: brainSession, task: t.task_id) }
         let steps = (record?.steps ?? []).filter(\.ok).map(\.text)
         let russian = spoken("да", "no") == "да"
         let failed = t.state != "done"
@@ -2408,7 +2515,7 @@ final class AppState: ObservableObject {
         guard action else { return }
         cancelLocalRequest()
         describing = true
-        describeTask = Task { @MainActor [weak self] in
+        foreground.start { [weak self] in
             await self?.speakTaskOutcome(lead: lead, problem: failed)
         }
     }

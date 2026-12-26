@@ -525,10 +525,11 @@ public final class ClientSession {
     /// model task: the title may be model text, so it is never remembered.
     private var pendingClick: (line: String, target: ProcessIdentity)?
 
-    public func sendText(_ text: String, replay: Bool = false, clickTarget: ProcessIdentity? = nil) {
+    public func sendText(_ text: String, replay: Bool = false, clickTarget: ProcessIdentity? = nil,
+                         requestID: UUID? = nil, hybrid: Bool = false) {
         resumeInput()
         pendingClick = clickTarget.map { (text, $0) }
-        send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil))
+        send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil, requestID: requestID, hybrid: hybrid))
     }
 
     public func sendAudio(_ chunk: Data, seq: UInt32) {
@@ -603,9 +604,9 @@ public final class ClientSession {
         }
     }
 
-    public func sendTranscript(_ text: String) {
+    public func sendTranscript(_ text: String, requestID: UUID? = nil, hybrid: Bool = false) {
         pendingClick = nil
-        send(EventType.inputTextAppend, InputTextAppend(text: text, spoken: true))
+        send(EventType.inputTextAppend, InputTextAppend(text: text, spoken: true, requestID: requestID, hybrid: hybrid))
     }
 
     /// Push to talk pressed (not Live, which streams continuously).

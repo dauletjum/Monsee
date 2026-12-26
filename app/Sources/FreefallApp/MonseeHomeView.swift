@@ -8,7 +8,7 @@ struct MonseeHomeView: View {
     var openSettings: () -> Void = {}
     var maximumHeight: CGFloat?
     private enum Control: Hashable {
-        case talk, stop, describe, cancel, confirm, command, send, repeatAnswer, speech, settings, quit
+        case advice, talk, stop, describe, cancel, confirm, command, send, repeatAnswer, speech, settings, quit
     }
 
     @FocusState private var focus: Control?
@@ -50,7 +50,7 @@ struct MonseeHomeView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 MonseeMark(size: 28).accessibilityHidden(true)
-                Text("Monsee").font(.system(size: 26, weight: .semibold)).foregroundStyle(P.ink)
+                Text("Monsee 2").font(.system(size: 26, weight: .semibold)).foregroundStyle(P.ink)
             }
             Text(statusLine)
                 .font(.system(size: 16, weight: .medium))
@@ -188,6 +188,11 @@ struct MonseeHomeView: View {
                 .foregroundStyle(P.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
+            if state.premiumEnabled && state.answerIsProblem && !state.describing && confirmation == nil {
+                keyboardButton(.advice, enabled: !state.requestingAdvice) { state.offerAdvice() } label: {
+                    Text(state.spoken("Совет GPT", "Ask GPT"))
+                }
+            }
             keyboardButton(.repeatAnswer, enabled: state.spokenAnswer != nil) {
                 state.repeatLastAnswer()
             } label: {
@@ -250,6 +255,7 @@ struct MonseeHomeView: View {
 
     private var statusLine: String {
         if state.listening { return state.spoken("Слушаю", "Listening") }
+        if state.label == .thinking, let status = state.planningStatus { return status }
         switch state.status {
         case .off: return state.spoken("Нет связи", "Not connected")
         case .connecting: return state.spoken("Подключаюсь", "Connecting")

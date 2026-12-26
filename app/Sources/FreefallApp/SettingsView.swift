@@ -48,6 +48,7 @@ struct SettingsView: View {
 
     @ObservedObject var state: AppState
     @ViewState var pane: Pane?
+    @State private var askHybridConsent = false
 
     init(state: AppState, pane: Pane = .general) {
         self.state = state
@@ -81,13 +82,15 @@ struct SettingsView: View {
         } detail: {
             Group {
                 switch pane ?? .general {
-                case .general: general
+                case .general:
+                    if state.localOnly { monseeGeneral } else { general }
                 case .accessibility: accessibility
                 case .models: models
                 case .safety: safety
                 case .privacy: privacy
                 case .shortcuts: shortcuts
-                case .voice: voice
+                case .voice:
+                    if state.localOnly { monseeVoice } else { voice }
                 case .performance: performance
                 case .devices: devices
                 case .about: about
@@ -103,6 +106,80 @@ struct SettingsView: View {
         }
         .tint(P.canopy)
         .frame(width: 700, height: 520)
+    }
+
+    private var monseeGeneral: some View {
+        Form {
+            Section(header: FormHeader(state.spoken("Управление", "Controls"))) {
+                Text(state.spoken("Удерживайте \(state.companion.talk.display), чтобы говорить. Дважды нажмите Esc для остановки.",
+                                  "Hold \(state.companion.talk.display) to talk. Press Escape twice to stop."))
+                Picker(state.spoken("Темп действий", "Action speed"), selection: $state.speed) {
+                    Text(state.spoken("Осторожно", "Careful")).tag(0.0)
+                    Text(state.spoken("Обычно", "Normal")).tag(0.5)
+                    Text(state.spoken("Быстро", "Fast")).tag(1.0)
+                }
+                Button(state.spoken("Повторить первую настройку", "Run setup again")) { state.runOnboarding() }
+            }
+            startupSection
+            Section(header: FormHeader(state.spoken("Визуальные подсказки", "Visual cues"))) {
+                Toggle(state.spoken("Показывать индикатор", "Show indicator"), isOn: $state.showBuddy)
+                if state.showBuddy {
+                    Toggle(state.spoken("Следовать за курсором", "Follow pointer"), isOn: $state.followCursor)
+                }
+                Toggle(state.spoken("Подсветка на экране", "On-screen annotations"), isOn: $state.drawingOn)
+                if state.drawingOn {
+                    Toggle(state.spoken("Включать подсветку в анализ", "Include annotations in analysis"), isOn: $state.drawingsVisible)
+                }
+                Picker(state.spoken("Скорость указателя", "Pointer speed"), selection: $state.cursorSpeed) {
+                    Text(state.spoken("Медленно", "Slow")).tag(Theme.Buddy.Speed.slow)
+                    Text(state.spoken("Обычно", "Normal")).tag(Theme.Buddy.Speed.normal)
+                    Text(state.spoken("Быстро", "Fast")).tag(Theme.Buddy.Speed.fast)
+                }
+            }
+        }
+    }
+
+    private var monseeVoice: some View {
+        Form {
+            Section(header: FormHeader(state.spoken("Голосовые команды", "Voice commands"))) {
+                Picker(state.spoken("Микрофон", "Microphone"), selection: Binding(get: { state.companion.microphoneUID ?? "" },
+                       set: { state.companion.microphoneUID = $0.isEmpty ? nil : $0 })) {
+                    Text(state.spoken("Системный", "System default")).tag("")
+                    ForEach(microphoneList) { Text($0.name).tag($0.uid) }
+                    if let id = state.companion.microphoneUID, MicrophoneChoice.resolve(uid: id, in: microphoneList) == nil {
+                        Text(state.spoken("Отключён", "Disconnected")).tag(id)
+                    }
+                }
+                Picker(state.spoken("Язык", "Language"), selection: Binding(get: { state.voiceLanguage }, set: {
+                    state.voiceLanguage = $0
+                    state.brainSettingsChanged()
+                })) {
+                    ForEach(BrainLaunch.Voice.languages, id: \.code) { Text($0.name).tag($0.code) }
+                }
+            }
+            SpeechRecognitionSection(state: state)
+            Section(header: FormHeader(state.spoken("Озвучивание", "Spoken replies"))) {
+                Toggle(state.spoken("Читать ответы вслух", "Speak answers"), isOn: $state.voiceOn)
+                if state.voiceOn {
+                    if state.voiceEngine == .system {
+                        Picker(state.spoken("Голос", "Voice"), selection: $state.voiceName) {
+                            Text(state.spoken("Системный", "System default")).tag("")
+                            ForEach(SystemSpeech.voices, id: \.id) { Text($0.name).tag($0.id) }
+                        }
+                    } else {
+                        Text(state.spoken("Ирина для русского, Эми для английского", "Irina for Russian, Amy for English"))
+                    }
+                    LabeledContent(state.spoken("Темп", "Rate")) {
+                        Slider(value: $state.voiceRate, in: 0...1).accessibilityLabel(state.spoken("Скорость речи", "Speech rate"))
+                    }
+                    LabeledContent(state.spoken("Громкость", "Volume")) {
+                        Slider(value: $state.voiceVolume, in: 0...1).accessibilityLabel(state.spoken("Громкость речи", "Speech volume"))
+                    }
+                    Button(state.spoken("Прослушать пример", "Preview voice")) { state.playTestReply() }
+                }
+            }
+        }
+        .onAppear { microphoneList = state.microphones.inputDevices() }
     }
 
     var general: some View {
@@ -203,12 +280,12 @@ struct SettingsView: View {
     }
 
     var brainSection: some View {
-        Section(header: FormHeader("Brain")) {
+        Section(header: FormHeader(state.localOnly ? state.spoken("На этом Mac", "On this Mac") : "Brain")) {
             if state.localOnly {
                 MonseeModelStatus()
-                LabeledContent("Session") { statusDot }
-                if case .unreachable = state.status { Button("Retry session") { state.connect() } }
-                if let note = state.brainNote { Text(note).font(T.callout).textSelection(.enabled) }
+                LabeledContent(state.spoken("Соединение", "Connection")) { statusDot }
+                if case .unreachable = state.status { Button(state.spoken("Повторить", "Retry")) { state.connect() } }
+                if let note = state.brainNote { Text(MonseeNotice.message(note, russian: state.spoken("да", "no") == "да")).font(T.callout).textSelection(.enabled) }
             } else {
                 upstreamBrainSettings
             }
@@ -270,6 +347,31 @@ struct SettingsView: View {
 
     var models: some View {
         Form {
+            if state.localOnly {
+                Section(header: FormHeader("Monsee Premium")) {
+                    Toggle("Monsee Premium", isOn: $state.premiumEnabled)
+                    if state.premiumEnabled {
+                        Toggle(state.spoken("Автоматическое планирование с GPT", "Automatic planning with GPT"),
+                               isOn: Binding(get: { state.automaticPlanning }, set: { enable in
+                            if enable { askHybridConsent = true }
+                            else { state.setAutomaticPlanning(false) }
+                        }))
+                        .alert(state.spoken("Разрешить помощь GPT?", "Allow GPT assistance?"), isPresented: $askHybridConsent) {
+                            Button(state.spoken("Отмена", "Cancel"), role: .cancel) {}
+                            Button(state.spoken("Разрешить", "Allow")) { state.setAutomaticPlanning(true) }
+                        } message: {
+                            Text(state.spoken("Для сложных задач Monsee автоматически передаст через Codex только типы действий, объектов, условия и признак повторной попытки. Например, «найти, сравнить • сообщения • последние». Экран, речь, имена и текст команды остаются на Mac. Действуют лимиты ChatGPT. Разрешение можно отозвать здесь.",
+                                              "For complex tasks Codex will receive only action types, object types, constraints and a retry flag. Example: find, compare • messages • latest. Screens, speech, names and command text stay on your Mac. ChatGPT plan limits apply. Revoke here at any time."))
+                        }
+                        Text(state.automaticPlanning
+                             ? state.spoken("GPT предлагает стратегию. Qwen проверяет экран и выполняет шаги на Mac.", "GPT suggests a strategy. Qwen checks the screen and handles steps locally.")
+                             : state.spoken("Только по запросу «Совет GPT» и после подтверждения.", "Only with Ask GPT and your confirmation."))
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    } else {
+                        Text(state.spoken("Только локальная модель.", "Local model only."))
+                    }
+                }
+            }
             brainSection
             if !state.localOnly { apiKeysSection }
         }
@@ -277,12 +379,10 @@ struct SettingsView: View {
 
     var accessibility: some View {
         Form {
-            Section(header: FormHeader("Speech and pointer")) {
-                Toggle("Speak replies", isOn: $state.voiceOn)
-                Toggle("Show the buddy", isOn: $state.showBuddy)
-                Toggle("Follow my cursor when idle", isOn: $state.followCursor)
-                Text("macOS Reduce Motion is followed automatically. Colour is never the only status signal: every state also has a word.")
-                    .font(T.callout).foregroundStyle(P.ink2)
+            Section(header: FormHeader(state.spoken("Обратная связь", "Feedback"))) {
+                Toggle(state.spoken("Читать ответы вслух", "Speak replies"), isOn: $state.voiceOn)
+                Text(state.spoken("Дважды нажмите Esc для остановки. При подтверждении сначала выбрана отмена.",
+                                  "Press Escape twice to stop. Cancel receives focus first when confirming."))
             }
             safetySection
         }
@@ -290,7 +390,7 @@ struct SettingsView: View {
 
     var performance: some View {
         Form {
-            Section(header: FormHeader("Local processing")) {
+            Section(header: FormHeader(state.spoken("Локальная обработка", "Local processing"))) {
                 LabeledContent("Model") { Text(MonseeApp.model).font(T.mono) }
                 Text(state.localOnly
                      ? "Описание смотрит весь текущий экран и коротко говорит, что на нём."
@@ -302,7 +402,7 @@ struct SettingsView: View {
 
     var devices: some View {
         Form {
-            Section(header: FormHeader("Hardware")) {
+            Section(header: FormHeader(state.spoken("Устройства", "Hardware"))) {
                 if state.localOnly {
                     LabeledContent(state.spoken("Контроллер Arduino", "Arduino controller")) {
                         Text(hardwareStatus)
@@ -359,10 +459,10 @@ struct SettingsView: View {
 
     var privacy: some View {
         Form {
-            Section(header: FormHeader("What leaves your Mac")) {
-                Picker("Share", selection: $state.captureMode) {
-                    Text("Whole screen").tag(CaptureMode.screen)
-                    Text("Private mode: one app").tag(CaptureMode.app)
+            Section(header: FormHeader(state.spoken("Область анализа", "Capture area"))) {
+                Picker(state.spoken("Анализировать", "Capture"), selection: $state.captureMode) {
+                    Text(state.spoken("Весь экран", "Whole screen")).tag(CaptureMode.screen)
+                    Text(state.spoken("Одно приложение", "One application")).tag(CaptureMode.app)
                 }
                 if state.captureMode == .app {
                     Picker("App to share", selection: $state.privateApp) {
@@ -386,7 +486,7 @@ struct SettingsView: View {
             }
             Section(header: FormHeader("What the model sees")) {
                 Toggle("Let the model see \(MonseeApp.name)", isOn: $state.letModelSeeFreefall)
-                Text("Off: the buddy, pills and popover are hidden from screen capture.").font(T.callout).foregroundStyle(P.ink2)
+                Text(state.spoken("Если выключено, интерфейс Monsee скрыт от модели.", "When off, Monsee controls are hidden from screen capture.")).font(T.callout).foregroundStyle(P.ink2)
             }
             memorySection
             appNotesSection
@@ -574,8 +674,8 @@ struct SettingsView: View {
     @ViewState var launchNote: String?
 
     var startupSection: some View {
-        Section(header: FormHeader("Startup")) {
-            Toggle("Open \(MonseeApp.name) at login", isOn: Binding(get: { launchAtLogin }, set: { on in
+        Section(header: FormHeader(state.spoken("Запуск", "Startup"))) {
+            Toggle(state.spoken("Открывать при входе", "Open \(MonseeApp.name) at login"), isOn: Binding(get: { launchAtLogin }, set: { on in
                 state.loginItem.set(on)
                 launchAtLogin = state.loginItem.isOn
                 launchNote = state.loginItem.note
@@ -691,7 +791,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading) {
                         Text(MonseeApp.name).font(T.title)
                         Text(state.localOnly
-                             ? "Версия \(Freefall.version). Экран и голос остаются на этом Mac."
+                             ? "Версия 2.0 MVP. Экран и голос остаются на этом Mac."
                              : "Version \(Freefall.version). Open source, model-agnostic.")
                             .font(T.callout).foregroundStyle(P.ink2)
                     }

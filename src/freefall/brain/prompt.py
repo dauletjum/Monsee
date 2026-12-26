@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 
 from ..commands import MAX_STROKE_POINTS, MAX_STROKES_PER_TURN, quote
@@ -282,6 +283,8 @@ def system_prompt(
     """
     platform = resolve_platform(platform)
     prompt = _guide_prompt(platform, draw) if guide else _platform_prompt(platform)
+    if os.getenv("MONSEE_LOCAL_APP") == "1":
+        prompt = prompt.replace("You are Freefall", "You are Monsee")
     if app_client and not guide and platform == "macos":
         prompt = prompt.replace(_MAC_SPOTLIGHT_LINE, _MAC_OPEN_LINES).replace(
             "wait MS ", OPEN_COMMAND_LINE + "wait MS ", 1
