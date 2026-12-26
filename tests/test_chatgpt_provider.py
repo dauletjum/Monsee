@@ -885,3 +885,30 @@ def test_open_a_new_safari_tab_reaches_a_dry_run_action_on_fixture_app(codex):
         f"\nDONE CHECK: {len(cmds)} dry-run command(s) {[c['line'] for c in cmds]}, "
         f"{len(safety)} safety check(s) allow, final state {final['state']}"
     )
+
+
+def test_monsee_premium_preview_matches_the_only_sent_text(monkeypatch):
+    from freefall import monsee_advice
+
+    async def check():
+        transport = MemoryTransport()
+
+        async def answer(t):
+            await t.from_codex.put(note("item/agentMessage/delta", delta="Use VoiceOver."))
+            await t.from_codex.put(note("turn/completed", turn={"status": "completed"}))
+
+        peer = asyncio.create_task(fake_codex(transport, answer))
+        advisor = monsee_advice.Advisor(argv=["codex", "app-server"], transport_factory=lambda argv, cwd: transport)
+        monkeypatch.setattr(monsee_advice, "Advisor", lambda **kw: advisor)
+        monkeypatch.setattr(chatgpt, "find_codex", lambda: None)
+        try:
+            assert await monsee_advice.advice("scroll", "ru") == "Use VoiceOver."
+            sent = {m["method"]: m.get("params") for m in transport.sent}
+            assert sent["thread/start"]["dynamicTools"] == []
+            assert sent["turn/start"]["input"] == [
+                {"type": "text", "text": monsee_advice.RUSSIAN["scroll"], "text_elements": []}
+            ]
+        finally:
+            peer.cancel()
+
+    asyncio.run(check())

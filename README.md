@@ -6,7 +6,7 @@
   </picture>
 </p>
 
-# Monsee
+# Monsee 2.0 MVP
 
 Monsee is a macOS application designed to make computers more accessible to people with visual impairments. It uses artificial intelligence to understand what is displayed on the screen, describe it aloud, and interact with the interface through spoken commands.
 
@@ -91,6 +91,8 @@ Here are a few examples of commands you can try:
 Monsee can also be interrupted at any time. Press Esc twice or use the stop control in the application window to stop the current operation.
 
 ## Safety and Privacy
+
+Monsee Premium is enabled by default. In Settings → Model you can switch it off. After an error, Ask GPT offers one of three general VoiceOver questions through the signed-in Codex CLI. Review the question before confirming. No screen image, transcript or conversation is attached. Advice is read aloud and never executed. ChatGPT plan limits apply.
 
 Accessibility software often needs access to information that users would normally interact with visually. This makes privacy and control particularly important.
 

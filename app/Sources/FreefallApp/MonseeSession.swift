@@ -1,0 +1,121 @@
+import Foundation
+import FreefallClient
+import FreefallCore
+
+/// Owns work initiated by the foreground user. A cancelled task can still
+/// return from a system API, so only the current ticket may publish a result.
+final class MonseeSession {
+    private(set) var ticket = UUID()
+    private var operation: Task<Void, Never>?
+
+    func cancel() {
+        ticket = UUID()
+        operation?.cancel()
+        operation = nil
+    }
+
+    func start(_ work: @escaping @MainActor () async -> Void) {
+        cancel()
+        let id = ticket
+        operation = Task { @MainActor [weak self] in
+            guard self?.ticket == id, !Task.isCancelled else { return }
+            await work()
+            if self?.ticket == id { self?.operation = nil }
+        }
+    }
+}
+
+enum AdviceTopic: String {
+    case navigation, scroll, files
+
+    static func classify(_ text: String) -> Self {
+        let value = text.lowercased()
+        if value.contains("прокрут") || value.contains("scroll") { return .scroll }
+        if value.contains("загрузк") || value.contains("download") { return .files }
+        return .navigation
+    }
+
+    var russianQuestion: String {
+        switch self {
+        case .navigation: return "Как с VoiceOver найти скрытую боковую панель или элемент управления в приложении на Mac?"
+        case .scroll: return "Как с VoiceOver перейти к списку и прокрутить его в macOS?"
+        case .files: return "Как с VoiceOver найти папку Загрузки в Finder на Mac?"
+        }
+    }
+
+    var question: String {
+        switch self {
+        case .navigation: return "How can a VoiceOver user locate a hidden sidebar or control in a Mac app?"
+        case .scroll: return "How can a VoiceOver user focus and scroll a list on macOS?"
+        case .files: return "How can a VoiceOver user locate Downloads in Finder on macOS?"
+        }
+    }
+}
+
+final class PremiumAdvice {
+    private var worker: Process?
+
+    func cancel() {
+        if let worker, worker.isRunning { worker.terminate() }
+        worker = nil
+    }
+
+    @MainActor func request(_ topic: AdviceTopic, russian: Bool) async -> String? {
+        cancel()
+        guard let python = BrainProcess.readInstall()?.python else { return nil }
+        let job = Process()
+        let pipe = Pipe()
+        job.executableURL = URL(fileURLWithPath: python)
+        job.arguments = ["-I", "-m", "freefall.monsee_advice", topic.rawValue, russian ? "ru" : "en"]
+        job.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+        job.environment = MonseeApp.brainEnvironment
+        job.standardInput = FileHandle.nullDevice
+        job.standardError = FileHandle.nullDevice
+        job.standardOutput = pipe
+        do { try job.run() } catch { return nil }
+        worker = job
+        defer { if worker === job { cancel() } }
+        let deadline = ProcessInfo.processInfo.systemUptime + 15
+        while job.isRunning {
+            guard !Task.isCancelled, worker === job, ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+            try? await Task.sleep(for: .milliseconds(80))
+        }
+        guard worker === job, !Task.isCancelled, job.terminationStatus == 0 else { return nil }
+        let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+}
+
+enum MonseeRoute: Equatable {
+    case action, describe, listClick, planner
+
+    static func resolve(_ text: String, replay: Bool) -> Self {
+        if replay { return .planner }
+        if SpokenTask.direct(text) != nil { return .action }
+        if ScreenDescribe.listClickIndex(text) != nil { return .listClick }
+        if ScreenDescribe.isReadRequest(text) { return .describe }
+        if SpokenTask.browser(text) != nil || SpokenTask.namedClick(text) != nil || SpokenTask.appToOpen(text) != nil {
+            return .action
+        }
+        return .planner
+    }
+}
+
+enum MonseeNotice {
+    static func message(_ text: String, russian: Bool) -> String {
+        let s = text.lowercased()
+        guard s.contains("freefall") || s.contains("brain") else { return text }
+        if s == "starting the brain" { return russian ? "Запуск Monsee…" : "Starting Monsee…" }
+        if s.contains("accessibility") {
+            return russian ? "Разрешите Monsee универсальный доступ в системных настройках." : "Allow Monsee in System Settings → Accessibility."
+        }
+        if s.contains("password") {
+            return russian ? "Не могу проверить защиту поля пароля. Перейдите в другое окно." : "Cannot verify password protection. Switch windows."
+        }
+        if s.contains("port") || s.contains("connect") || s.contains("brain") {
+            return russian ? "Нет безопасного соединения с локальным помощником. Перезапустите Monsee." : "No secure connection to the local assistant. Restart Monsee."
+        }
+        return text.replacingOccurrences(of: "Freefall", with: "Monsee", options: .caseInsensitive)
+    }
+}
