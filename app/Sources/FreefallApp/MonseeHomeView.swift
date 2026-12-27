@@ -27,7 +27,7 @@ struct MonseeHomeView: View {
                         .foregroundStyle(muted)
                 }
                 .padding(14)
-                .background(card, in: RoundedRectangle(cornerRadius: 18))
+                .background(card, in: RoundedRectangle(cornerRadius: 8))
                 answerBlock
                 footer
             }
@@ -35,8 +35,7 @@ struct MonseeHomeView: View {
         }
         .frame(width: 428)
         .frame(maxHeight: maximumHeight)
-        .background(LinearGradient(colors: [Color(red: 0.09, green: 0.14, blue: 0.21), canvas],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing))
+        .background(canvas)
         .preferredColorScheme(.dark)
         .defaultFocus($focus, .command)
         .task {
@@ -53,15 +52,16 @@ struct MonseeHomeView: View {
         }
     }
 
-    private let canvas = Color(red: 0.07, green: 0.09, blue: 0.16)
-    private let card = Color(red: 0.11, green: 0.15, blue: 0.23)
-    private let muted = Color(red: 0.74, green: 0.80, blue: 0.87)
-    private let mint = Color(red: 0.66, green: 0.88, blue: 0.84)
-    private let alert = Color(red: 1, green: 0.68, blue: 0.69)
+    private let canvas = Color(nsColor: NSColor(hex: 0x111922))
+    private let card = Color(nsColor: NSColor(hex: 0x17212B))
+    private let controlFill = Color(nsColor: NSColor(hex: 0x212D38))
+    private let muted = Color(nsColor: NSColor(hex: 0xB5BEC7))
+    private let accent = Color(nsColor: NSColor(hex: 0x9BBCB6))
+    private let alert = Color(nsColor: NSColor(hex: 0xE0ACA8))
 
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
-            MonseeMark(size: 50)
+            MonseeMark(size: 50, cornerRadius: 6)
             VStack(alignment: .leading, spacing: 4) {
                 Text("Monsee")
                     .font(.system(size: 27, weight: .semibold))
@@ -73,17 +73,14 @@ struct MonseeHomeView: View {
             }
             Spacer(minLength: 4)
             HStack(spacing: 6) {
-                Circle().fill(state.status == .connected ? mint : alert)
+                Circle().fill(state.status == .connected ? accent : alert)
                     .frame(width: 6, height: 6)
                     .accessibilityHidden(true)
                 Text(statusLine)
                     .font(.callout.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .foregroundStyle(mint)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
-            .background(mint.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+            .foregroundStyle(muted)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Monsee. \(statusLine). \(modelLine)")
@@ -114,7 +111,7 @@ struct MonseeHomeView: View {
         } label: {
             Image(systemName: state.voiceOn ? "speaker.wave.2.fill" : "speaker.slash")
                 .frame(width: 30, height: 30)
-                .background(card, in: RoundedRectangle(cornerRadius: 8))
+                .background(card, in: RoundedRectangle(cornerRadius: 5))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(state.spoken("Озвучивание ответов", "Spoken answers"))
@@ -129,7 +126,7 @@ struct MonseeHomeView: View {
                 state.listening ? state.stopListening() : state.startListening()
             } label: {
                 actionLabel(state.listening ? state.spoken("Готово", "Finish") : state.spoken("Говорить", "Talk"),
-                            icon: state.listening ? "stop.circle" : "mic.fill", foreground: canvas, fill: mint)
+                            icon: state.listening ? "stop.circle" : "mic.fill", foreground: canvas, fill: accent)
             }
             .buttonStyle(.plain)
             .accessibilityHint(state.spoken("Начинает или завершает запись команды.", "Starts or finishes recording the request."))
@@ -137,7 +134,7 @@ struct MonseeHomeView: View {
             keyboardButton(.describe) {
                 state.ask(state.spoken("Опиши экран", "Describe this screen"))
             } label: {
-                actionLabel(state.spoken("Опиши экран", "Describe screen"), icon: "eye", foreground: mint, fill: mint.opacity(0.10))
+                actionLabel(state.spoken("Опиши экран", "Describe screen"), icon: "eye", foreground: .white, fill: controlFill)
             }
             .buttonStyle(.plain)
 
@@ -146,8 +143,8 @@ struct MonseeHomeView: View {
             } label: {
                 let paused = state.label == .paused
                 actionLabel(paused ? state.spoken("Продолжить", "Continue") : state.spoken("Стоп", "Stop"),
-                            icon: paused ? "play.fill" : "stop.fill", foreground: paused ? mint : alert,
-                            fill: (paused ? mint : alert).opacity(0.12))
+                            icon: paused ? "play.fill" : "stop.fill", foreground: paused ? accent : alert,
+                            fill: controlFill)
             }
             .buttonStyle(.plain)
             .accessibilityHint(state.spoken("Останавливает речь, запись и задачу или снимает паузу.", "Stops speech, recording and the task, or resumes from pause."))
@@ -155,12 +152,18 @@ struct MonseeHomeView: View {
     }
 
     private func actionLabel(_ text: String, icon: String, foreground: Color, fill: Color) -> some View {
-        Label(text, systemImage: icon)
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(foreground)
-            .padding(.horizontal, 5)
-            .frame(maxWidth: .infinity, minHeight: 42)
-            .background(fill, in: RoundedRectangle(cornerRadius: 10))
+        HStack(alignment: .center, spacing: 6) {
+            Image(systemName: icon)
+                .frame(width: 17)
+                .accessibilityHidden(true)
+            Text(text)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .font(.system(size: 13, weight: .semibold))
+        .foregroundStyle(foreground)
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, minHeight: 42)
+        .background(fill, in: RoundedRectangle(cornerRadius: 5))
     }
 
     private func confirmationBlock(_ confirmation: BuddyModel.Confirm) -> some View {
@@ -184,7 +187,7 @@ struct MonseeHomeView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(card, in: RoundedRectangle(cornerRadius: 12))
+        .background(card, in: RoundedRectangle(cornerRadius: 8))
     }
 
     private var answerBlock: some View {
@@ -201,7 +204,7 @@ struct MonseeHomeView: View {
                             .font(.callout)
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(mint)
+                    .foregroundStyle(accent)
                     .accessibilityLabel(state.spoken("Повторить ответ", "Repeat answer"))
                 }
             }
@@ -221,7 +224,7 @@ struct MonseeHomeView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(card, in: RoundedRectangle(cornerRadius: 16))
+        .background(card, in: RoundedRectangle(cornerRadius: 8))
     }
 
     private var askField: some View {
@@ -248,15 +251,15 @@ struct MonseeHomeView: View {
                 Image(systemName: "arrow.up").font(.headline)
                     .foregroundStyle(ready ? canvas : muted)
                     .frame(width: 32, height: 32)
-                    .background(ready ? mint : card, in: RoundedRectangle(cornerRadius: 8))
+                    .background(ready ? accent : controlFill, in: RoundedRectangle(cornerRadius: 4))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(state.spoken("Отправить", "Send"))
         }
         .padding(.leading, 12)
         .padding([.vertical, .trailing], 5)
-        .background(canvas, in: RoundedRectangle(cornerRadius: 11))
-        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(focus == .command ? mint : muted.opacity(0.32)))
+        .background(canvas, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(focus == .command ? accent : muted.opacity(0.32)))
     }
 
     private var footer: some View {
@@ -269,7 +272,7 @@ struct MonseeHomeView: View {
             speakToggle
             keyboardButton(.quit) { NSApp.terminate(nil) } label: {
                 Image(systemName: "power").frame(width: 30, height: 30)
-                    .background(card, in: RoundedRectangle(cornerRadius: 8))
+                    .background(card, in: RoundedRectangle(cornerRadius: 5))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(state.spoken("Выйти", "Quit"))

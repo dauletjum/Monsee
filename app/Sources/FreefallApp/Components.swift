@@ -24,6 +24,7 @@ enum MonseeArtwork {
 
 struct MonseeMark: View {
     var size: CGFloat = 16
+    var cornerRadius: CGFloat?
     var body: some View {
         Group {
             if let logo = MonseeArtwork.logo {
@@ -33,7 +34,7 @@ struct MonseeMark: View {
             }
         }
         .frame(width: size, height: size)
-        .clipShape(.rect(cornerRadius: size * 0.22))
+        .clipShape(.rect(cornerRadius: cornerRadius ?? size * 0.22))
         .accessibilityHidden(true)
     }
 }
