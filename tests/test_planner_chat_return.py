@@ -18,12 +18,12 @@ import json
 
 import pytest
 
-from freefall.brain.loop import Brain, BrainConfig, keeps_app
-from freefall.server.dispatch import SessionBrain
-from freefall.commands import parse_line
-from freefall.decide.fake import FakeDecider
-from freefall.providers.fake import FakeProvider
-from freefall.safety.gate import EDITOR_APPS, SafetyGate, return_may_send
+from monsee.brain.loop import Brain, BrainConfig, keeps_app
+from monsee.server.dispatch import SessionBrain
+from monsee.commands import parse_line
+from monsee.decide.fake import FakeDecider
+from monsee.providers.fake import FakeProvider
+from monsee.safety.gate import EDITOR_APPS, SafetyGate, return_may_send
 
 from brain_host import as_brain_host
 from test_elements import client, payload
@@ -53,7 +53,7 @@ async def replay(monkeypatch, elements, script, *, task, decider, risk=None, sta
     if risk is not None:
         monkeypatch.setenv("FREEFALL_FAKE_ANSWERS", json.dumps({"risk": risk, "step_done": step_done}))
     planner = FakeProvider(script=script)
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+    monkeypatch.setattr("monsee.server.session.get_provider", lambda *_: planner)
     ran, asked = [], []
     as_brain_host(monkeypatch, "macos")
     async with client(decider=decider, platform="macos") as (ws, s):

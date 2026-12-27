@@ -124,7 +124,7 @@ public enum BrainLaunch {
     }
 
     /// Who signs an owner proof. The two labels keep the app's proof from
-    /// being replayed as the brain's (src/freefall/server/__init__.py).
+    /// being replayed as the brain's (src/monsee/server/__init__.py).
     public enum OwnerRole: String, Sendable {
         case app = "freefall owner app\n"
         case brain = "freefall owner brain\n"
@@ -189,7 +189,7 @@ public enum BrainLaunch {
         return note
     }
 
-    /// Auth schemes beyond Bearer and Basic (src/freefall/redact.py
+    /// Auth schemes beyond Bearer and Basic (src/monsee/redact.py
     /// `_AUTH_SCHEMES`): after `Authorization:` the token is the word after
     /// the scheme.
     static let authSchemes = #"(?:Token|ApiKey|API-Key|OAuth|Digest|Negotiate|Hawk|Mutual|HOBA|MAC|HMAC|AWS4-HMAC-SHA256|SCRAM-SHA-[0-9]+)"#
@@ -411,7 +411,7 @@ public enum BrainLaunch {
     public static func command(install: Install?, bundlePath: String, uvCandidates: [String],
                                host: String, port: Int, providerSpec: String, extraArguments: [String] = [],
                                exists: (String) -> Bool) throws -> Command {
-        let serve = ["-m", "freefall.cli", "serve", "--host", host, "--port", String(port), "--app-provider", providerSpec]
+        let serve = ["-m", "monsee.cli", "serve", "--host", host, "--port", String(port), "--app-provider", providerSpec]
             + extraArguments
         return try pythonCommand(serve, install: install, bundlePath: bundlePath, uvCandidates: uvCandidates,
                                  exists: exists)
@@ -421,12 +421,12 @@ public enum BrainLaunch {
     /// same Python as the brain: the one bundled in the app first.
     public static func tool(install: Install?, bundlePath: String, uvCandidates: [String], arguments: [String],
                             exists: (String) -> Bool) throws -> Command {
-        try pythonCommand(["-m", "freefall.cli"] + arguments, install: install, bundlePath: bundlePath,
+        try pythonCommand(["-m", "monsee.cli"] + arguments, install: install, bundlePath: bundlePath,
                           uvCandidates: uvCandidates, exists: exists)
     }
 
     /// The same interpreter search for any `python ARGS` (the updater runs
-    /// `-m freefall.cli update ...` with it).
+    /// `-m monsee.cli update ...` with it).
     public static func pythonCommand(_ pythonArguments: [String], install: Install?, bundlePath: String,
                                      uvCandidates: [String], exists: (String) -> Bool) throws -> Command {
         let cli = pythonArguments

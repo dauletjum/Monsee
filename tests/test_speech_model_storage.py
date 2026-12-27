@@ -5,8 +5,8 @@ import sys
 
 import pytest
 
-from freefall.audio import local_speech
-from freefall.cli import main
+from monsee.audio import local_speech
+from monsee.cli import main
 
 SPEC = "whisper:small"
 

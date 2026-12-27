@@ -38,7 +38,7 @@ printf '%s\n' 'say "Type what you want to find in the search box at the top."' \
 
 echo "== brain: serve --provider fake:scripted (port $PORT)"
 FREEFALL_FAKE_SCRIPT_FILE="$LOG/script.txt" PYTHONPATH="$ROOT/src" "$PY" \
-  -c 'import sys; from freefall.cli import main; sys.exit(main())' \
+  -c 'import sys; from monsee.cli import main; sys.exit(main())' \
   serve --port "$PORT" --provider fake:scripted --decider local >"$LOG/brain.log" 2>&1 &
 BRAINPID=$!
 sleep 2

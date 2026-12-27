@@ -21,11 +21,11 @@ from pathlib import Path
 
 import pytest
 
-from freefall import cli
-from freefall import config as config_mod
-from freefall import server as server_mod
-from freefall.config import Config
-from freefall.server.dispatch import MissingKey
+from monsee import cli
+from monsee import config as config_mod
+from monsee import server as server_mod
+from monsee.config import Config
+from monsee.server.dispatch import MissingKey
 
 HOSTED_DECIDER = Config().decider
 HOSTED_STT = Config().stt
@@ -136,9 +136,9 @@ def test_speech_to_text_turned_off_stays_off_with_a_deepseek_planner(env):
 def test_session_created_reports_speech_to_text():
     from jsonschema import Draft202012Validator
 
-    from freefall.server.session import Session
+    from monsee.server.session import Session
 
-    spec = json.loads((Path(__file__).resolve().parents[1] / "protocol" / "freefall-protocol.v1.json").read_text())
+    spec = json.loads((Path(__file__).resolve().parents[1] / "protocol" / "monsee-protocol.v1.json").read_text())
 
     class WS:
         def __init__(self):

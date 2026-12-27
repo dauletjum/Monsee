@@ -10,14 +10,14 @@ import pytest
 from brain_host import as_brain_host
 from ws_test_server import socket_dir, ws_connection
 
-from freefall import instant, platforms
-from freefall.brain.prompt import SYSTEM_PROMPT, GUIDE_PROMPT, system_prompt
-from freefall.commands import parse_line
-from freefall.config import Config
-from freefall.safety.gate import SafetyGate
-from freefall.server import Hub
-from freefall.server.dispatch import WireGate
-from freefall.server.session import PLATFORMS, Session
+from monsee import instant, platforms
+from monsee.brain.prompt import SYSTEM_PROMPT, GUIDE_PROMPT, system_prompt
+from monsee.commands import parse_line
+from monsee.config import Config
+from monsee.safety.gate import SafetyGate
+from monsee.server import Hub
+from monsee.server.dispatch import WireGate
+from monsee.server.session import PLATFORMS, Session
 from test_server import frame, send, until
 
 

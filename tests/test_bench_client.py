@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from freefall.bench_live import Bench
-from freefall.config import Config
+from monsee.bench_live import Bench
+from monsee.config import Config
 
 
 class _Hub:

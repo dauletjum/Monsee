@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from freefall.config import Config
-from freefall.server.session import Session
-from freefall.types import Frame
+from monsee.config import Config
+from monsee.server.session import Session
+from monsee.types import Frame
 
 
 def app_fields(mcp):

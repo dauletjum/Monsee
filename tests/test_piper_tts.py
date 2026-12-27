@@ -1,4 +1,4 @@
-from freefall.audio.piper_tts import has_cyrillic, voice_name
+from monsee.audio.piper_tts import has_cyrillic, voice_name
 
 
 def test_russian_letters_pick_irina():

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from freefall import monsee_advice as service
+from monsee import monsee_advice as service
 
 
 def test_public_questions_and_no_tools(monkeypatch):
@@ -45,7 +45,7 @@ def test_no_api_key_account(monkeypatch):
 
 
 def test_monsee_local_identity(monkeypatch):
-    from freefall.brain.prompt import system_prompt
+    from monsee.brain.prompt import system_prompt
 
     monkeypatch.setenv("MONSEE_LOCAL_APP", "1")
     assert system_prompt().startswith("You are Monsee")

@@ -6,9 +6,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from freefall.audio import local_speech
-from freefall.audio.stt import make_stt
-from freefall.config import Config
+from monsee.audio import local_speech
+from monsee.audio.stt import make_stt
+from monsee.config import Config
 
 CANARY = "canary:180m-flash"
 PCM = bytes(6400)

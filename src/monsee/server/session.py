@@ -1396,7 +1396,7 @@ class Session:
     }
 
     def start_instant(self, text, intent, mode=None, decider=None, user=False, *, request_id=None):
-        """Run an instant command as a task of its own (src/freefall/instant.py)."""
+        """Run an instant command as a task of its own (src/monsee/instant.py)."""
         self.mode = mode or self.mode
         t = self.tasks.add(text, activate=True)
         if user:

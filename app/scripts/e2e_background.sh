@@ -23,7 +23,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 echo "== brain: freefall serve --provider fake:scripted --decider local"
-PYTHONPATH="$ROOT/src" "$PY" -c 'import sys; from freefall.cli import main; sys.exit(main())' \
+PYTHONPATH="$ROOT/src" "$PY" -c 'import sys; from monsee.cli import main; sys.exit(main())' \
   serve --port 8765 --provider fake:scripted --decider local >"$LOG/brain.log" 2>&1 &
 BRAINPID=$!
 sleep 2

@@ -4,9 +4,9 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from freefall.brain import RunResult
-from freefall.config import Config
-from freefall.server.session import Session
+from monsee.brain import RunResult
+from monsee.config import Config
+from monsee.server.session import Session
 
 
 def test_asked_is_noted_not_an_error():

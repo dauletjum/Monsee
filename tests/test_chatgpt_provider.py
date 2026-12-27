@@ -20,13 +20,13 @@ from PIL import Image
 from websockets.asyncio.client import unix_connect
 from websockets.asyncio.server import unix_serve
 
-from freefall.cli import _key_vendor, chatgpt_plan_check
-from freefall.config import Config
-from freefall.providers import chatgpt, get_provider
-from freefall.providers.base import Message, ProviderError
-from freefall.server import Hub
-from freefall.server.session import HEADER
-from freefall.types import Frame
+from monsee.cli import _key_vendor, chatgpt_plan_check
+from monsee.config import Config
+from monsee.providers import chatgpt, get_provider
+from monsee.providers.base import Message, ProviderError
+from monsee.server import Hub
+from monsee.server.session import HEADER
+from monsee.types import Frame
 
 STUB = Path(__file__).with_name("codex_stub.py")
 MSGS = [Message("system", "SYSTEM PROMPT"), Message("user", "Task: open a new Safari tab")]
@@ -161,7 +161,7 @@ def test_relative_empty_and_current_folder_path_entries_never_run(tmp_path, monk
 
 
 def test_a_cloned_repo_config_cannot_choose_the_codex_binary(tmp_path, monkeypatch, capsys):
-    import freefall.config as config
+    import monsee.config as config
 
     planted = make_exe(tmp_path / "repo/tools/codex")
     monkeypatch.setattr(config, "CONFIG_PATHS", [tmp_path / "none.toml", config.CWD_CONFIG])
@@ -888,7 +888,7 @@ def test_open_a_new_safari_tab_reaches_a_dry_run_action_on_fixture_app(codex):
 
 
 def test_monsee_premium_preview_matches_the_only_sent_text(monkeypatch):
-    from freefall import monsee_advice
+    from monsee import monsee_advice
 
     async def check():
         transport = MemoryTransport()

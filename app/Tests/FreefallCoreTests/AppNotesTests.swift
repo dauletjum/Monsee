@@ -22,10 +22,10 @@ import Testing
     }
 
     @Test func runsTheBrainsNotesCommandWithTheChosenName() {
-        #expect(AppNotes.listArguments == ["-m", "freefall.cli", "notes", "--json", "list"])
+        #expect(AppNotes.listArguments == ["-m", "monsee.cli", "notes", "--json", "list"])
         #expect(AppNotes.addArguments(app: "Courrier", note: "Signe « Sam »")
-            == ["-m", "freefall.cli", "notes", "--json", "add", "--", "Courrier", "Signe « Sam »"])
-        #expect(AppNotes.removeArguments(app: "Courrier") == ["-m", "freefall.cli", "notes", "--json", "remove", "--", "Courrier"])
+            == ["-m", "monsee.cli", "notes", "--json", "add", "--", "Courrier", "Signe « Sam »"])
+        #expect(AppNotes.removeArguments(app: "Courrier") == ["-m", "monsee.cli", "notes", "--json", "remove", "--", "Courrier"])
     }
 
     @Test func aNameOrNoteThatStartsWithADashIsNeverAnOption() {

@@ -13,12 +13,12 @@ import asyncio
 import pytest
 from test_ptt_overlay_fits import VOICED, _listen, _Raises, _Says
 
-from freefall.audio import local_speech
-from freefall.audio.local_speech import LocalSpeechError
-from freefall.audio.stt import AudioTooLong, MissingSTTKey, SpeechOff
-from freefall.config import Config
-from freefall.server import session as session_mod
-from freefall.server.session import Session
+from monsee.audio import local_speech
+from monsee.audio.local_speech import LocalSpeechError
+from monsee.audio.stt import AudioTooLong, MissingSTTKey, SpeechOff
+from monsee.config import Config
+from monsee.server import session as session_mod
+from monsee.server.session import Session
 
 
 def _route(monkeypatch, configured, local=None, downloaded="parakeet:v3"):

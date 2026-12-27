@@ -73,7 +73,7 @@ public enum ModelChoice {
     }
 
     /// Ollama model names that take images. Kept in step with
-    /// `VISION_HINTS` in src/freefall/first_model.py.
+    /// `VISION_HINTS` in src/monsee/first_model.py.
     static let visionHints = ["qwen3-vl", "qwen2.5vl", "qwen3.5", "holo", "llava", "llama3.2-vision", "minicpm-v",
                               "moondream", "gemma3", "granite3.2-vision", "mistral-small3", "-vl", "vision"]
 

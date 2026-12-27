@@ -152,7 +152,7 @@ public enum LiveProviders {
     }
 }
 
-/// A speech model the brain can run on this Mac (src/freefall/audio/local_speech.py).
+/// A speech model the brain can run on this Mac (src/monsee/audio/local_speech.py).
 public struct LocalSpeechModel: Equatable, Sendable, Identifiable {
     public let id: String  // the brain's --stt spec
     public let name: String
@@ -746,6 +746,6 @@ public enum Freefall {
     public static let eventTag: Int64 = 0x05C7_D1FE
     public static let defaultBrainURL = "ws://127.0.0.1:8765/v1/session"
     public static let capabilities = ["ax.query", "ax.elements", "live", "voice.out"]
-    /// Instant commands that need no model or key (src/freefall/instant.py).
+    /// Instant commands that need no model or key (src/monsee/instant.py).
     public static let instantExamples = ["scroll down", "next tab", "zoom in", "open Safari", "again"]
 }

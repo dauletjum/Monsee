@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from freefall import cli
-from freefall.safety import acting
-from freefall.safety.acting import AgentActing
+from monsee import cli
+from monsee.safety import acting
+from monsee.safety.acting import AgentActing
 
 from test_brain import make
 
@@ -21,7 +21,7 @@ real_lock_path = acting.lock_path  # before the per-test fixture swaps it
 HOLDER = """
 import sys
 from pathlib import Path
-from freefall.safety import acting
+from monsee.safety import acting
 acting.lock_path = lambda: Path(sys.argv[1])
 with acting.acting():
     print("held", flush=True)
@@ -139,7 +139,7 @@ def test_a_routine_replay_takes_it_before_it_dispatches():
     # A saved routine's replay dispatches lines itself, outside Brain.run.
     from types import SimpleNamespace
 
-    from freefall.server import routines
+    from monsee.server import routines
 
     dispatched = []
 

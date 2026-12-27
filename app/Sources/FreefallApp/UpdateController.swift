@@ -2,7 +2,7 @@ import AppKit
 import FreefallClient
 import FreefallCore
 
-/// "Check for Updates..." and the opt-in daily check (design: src/freefall/update.py).
+/// "Check for Updates..." and the opt-in daily check (design: src/monsee/update.py).
 ///
 /// Flow: check (one GET, in the brain), then "Freefall X is available (you
 /// have Y). Download?", download with progress in the menu (the brain checks

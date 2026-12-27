@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from freefall.bench_live import Bench
-from freefall.config import Config
+from monsee.bench_live import Bench
+from monsee.config import Config
 
 
 @pytest.fixture

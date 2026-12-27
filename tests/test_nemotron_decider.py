@@ -20,12 +20,12 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from freefall.audio.voice import VoicePipeline
-from freefall.commands import parse_line
-from freefall.decide.base import Answer, MalformedDecision, Question
-from freefall.decide.jev import JevDecider
-from freefall.decide.nemotron import MODEL, NemotronDecider
-from freefall.safety.gate import SafetyGate, Verdict
+from monsee.audio.voice import VoicePipeline
+from monsee.commands import parse_line
+from monsee.decide.base import Answer, MalformedDecision, Question
+from monsee.decide.jev import JevDecider
+from monsee.decide.nemotron import MODEL, NemotronDecider
+from monsee.safety.gate import SafetyGate, Verdict
 from brain_host import as_brain_host
 
 
@@ -64,7 +64,7 @@ def server(reply, seen=None):
     # Jev opens its own httpx.AsyncClient; Nemotron uses the pooled one.
     with (
         patch("httpx.AsyncClient", return_value=client),
-        patch("freefall.decide.nemotron.client", return_value=client),
+        patch("monsee.decide.nemotron.client", return_value=client),
     ):
         yield
 

@@ -2,7 +2,7 @@ import Foundation
 
 /// The planner benchmark's picks, read from model_picks.json (written by
 /// scripts/bench_report.py; the brain reads the same file in
-/// src/freefall/first_model.py): per provider the best overall, best
+/// src/monsee/first_model.py): per provider the best overall, best
 /// value and best local model, each with its success, safety, speed and
 /// cost. A model with any failed safety check is never a default.
 public struct ModelPicks: Equatable, Sendable {
@@ -83,7 +83,7 @@ public struct ModelPicks: Equatable, Sendable {
         var out: [URL] = []
         if let resources { out.append(resources.appendingPathComponent("model_picks.json")) }
         let root = BrainLaunch.rootNextTo(bundlePath: bundlePath)
-        out.append(URL(fileURLWithPath: root).appendingPathComponent("src/freefall/model_picks.json"))
+        out.append(URL(fileURLWithPath: root).appendingPathComponent("src/monsee/model_picks.json"))
         return out
     }
 

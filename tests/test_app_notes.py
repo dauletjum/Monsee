@@ -7,12 +7,12 @@ import sys
 
 import pytest
 
-from freefall.app_notes import MAX_APPS, MAX_CHARS, MAX_LINES, AppNotes, AppNotesError, app_key
-from freefall.brain.prompt import build_context
-from freefall.cli import main
-from freefall.config import Config
-from freefall.server.session import Session
-from freefall.types import Frame
+from monsee.app_notes import MAX_APPS, MAX_CHARS, MAX_LINES, AppNotes, AppNotesError, app_key
+from monsee.brain.prompt import build_context
+from monsee.cli import main
+from monsee.config import Config
+from monsee.server.session import Session
+from monsee.types import Frame
 
 from test_brain import make
 
@@ -306,7 +306,7 @@ def test_cli_json_for_the_app(cli):
 
 
 def test_a_working_folder_config_cannot_turn_notes_back_on(tmp_path, monkeypatch, capsys):
-    import freefall.config as config
+    import monsee.config as config
 
     user = tmp_path / "user.toml"
     user.write_text("app_notes = false\n", encoding="utf-8")
@@ -358,7 +358,7 @@ def test_cli_json_is_ascii_and_works_under_a_latin1_locale(tmp_path):
     cmd = [
         sys.executable,
         "-m",
-        "freefall.cli",
+        "monsee.cli",
         "notes",
         "--config",
         str(cfg),
@@ -403,7 +403,7 @@ def test_cli_json_says_plainly_when_the_config_is_broken(tmp_path, capsys):
 
 
 def test_cli_hints_when_macos_shows_the_app_under_another_name(cli, monkeypatch):
-    import freefall.cli as cli_module
+    import monsee.cli as cli_module
 
     monkeypatch.setattr(cli_module, "_running_apps", lambda: [("Mail.app", "Courrier"), ("Safari.app", "Safari")])
     code, out, err = cli("add", "Mail", MAIL_NOTE)
@@ -414,7 +414,7 @@ def test_cli_hints_when_macos_shows_the_app_under_another_name(cli, monkeypatch)
 
 
 def test_shown_name_hint_matches_the_bundle_name_only():
-    from freefall.app_notes import shown_name_hint
+    from monsee.app_notes import shown_name_hint
 
     running = [("Mail.app", "Courrier"), ("Notes.app", "Notes")]
     assert shown_name_hint("mail", running) == "Courrier"
@@ -450,7 +450,7 @@ class FakeMsvcrt:
 
 
 def test_parallel_writers_on_windows_wait_for_the_lock(tmp_path, monkeypatch):
-    import freefall.app_notes as module
+    import monsee.app_notes as module
     from concurrent.futures import ThreadPoolExecutor
 
     fake = FakeMsvcrt()
@@ -471,7 +471,7 @@ def test_parallel_writers_on_windows_wait_for_the_lock(tmp_path, monkeypatch):
 
 
 def test_a_windows_lock_held_too_long_is_a_plain_error(tmp_path, monkeypatch):
-    import freefall.app_notes as module
+    import monsee.app_notes as module
 
     fake = FakeMsvcrt()
     fake.owner = -1  # another program holds it and never lets go
@@ -490,7 +490,7 @@ def _sharing_error(code):
 
 @pytest.mark.parametrize("code", [5, 32])
 def test_a_notes_file_another_program_has_open_is_replaced_after_a_retry(tmp_path, monkeypatch, code):
-    import freefall.app_notes as module
+    import monsee.app_notes as module
 
     real, failures = module.os.replace, [_sharing_error(code), _sharing_error(code)]
 
@@ -507,7 +507,7 @@ def test_a_notes_file_another_program_has_open_is_replaced_after_a_retry(tmp_pat
 
 
 def test_other_permission_errors_are_not_retried(tmp_path, monkeypatch):
-    import freefall.app_notes as module
+    import monsee.app_notes as module
 
     calls = []
 

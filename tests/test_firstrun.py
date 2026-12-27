@@ -11,7 +11,7 @@ import pytest
 
 from ws_test_server import APP_OWNER_TOKEN, owner_fields, socket_dir, ws_connection
 
-from freefall.cli import (
+from monsee.cli import (
     app_selection,
     build_parser,
     doctor_fixes,
@@ -21,13 +21,13 @@ from freefall.cli import (
     selected_key_report,
     serve_notes,
 )
-from freefall.commands import Command, parse_all, parse_line
-from freefall.config import Config
-from freefall.providers import get_provider
-from freefall.providers.fake import DEMO_SCRIPT
-from freefall.server import Hub
-from freefall.server.dispatch import DryRunOnly, WireSink
-from freefall.server.session import HEADER, Session
+from monsee.commands import Command, parse_all, parse_line
+from monsee.config import Config
+from monsee.providers import get_provider
+from monsee.providers.fake import DEMO_SCRIPT
+from monsee.server import Hub
+from monsee.server.dispatch import DryRunOnly, WireSink
+from monsee.server.session import HEADER, Session
 
 FAKE_OR_KEY = "sk-or-v1-" + "x" * 24  # synthetic, built at runtime
 ALL_OK = [
@@ -240,7 +240,7 @@ def test_serve_treats_off_and_none_pointer_as_disabled(monkeypatch, capsys):
     async def fake_serve(*args, **kwargs):
         return None
 
-    monkeypatch.setattr("freefall.server.serve", fake_serve)
+    monkeypatch.setattr("monsee.server.serve", fake_serve)
     for value in ("off", "none"):
         args = build_parser().parse_args(["serve", "--provider", "fake:demo", "--decider", "local", "--pointer", value])
         assert args.func(args) in (None, 0)
@@ -365,7 +365,7 @@ def test_scripted_sink_refuses_each_line_outside_dry_run():
 def test_serve_explains_a_busy_port_on_any_platform(monkeypatch, capsys):
     import errno
 
-    import freefall.server as server
+    import monsee.server as server
 
     async def busy(*args, **kwargs):
         raise OSError(errno.EADDRINUSE, "address already in use")
@@ -390,7 +390,7 @@ def test_cli_live_without_a_terminal_aborts_cleanly(monkeypatch, capsys):
         raise AssertionError("_run_async should not be reached without a terminal")
 
     monkeypatch.setattr("builtins.input", no_tty)
-    monkeypatch.setattr("freefall.cli._run_async", fail_run)
+    monkeypatch.setattr("monsee.cli._run_async", fail_run)
     assert main(["run", "--live", "--provider", "openai:gpt-test", "--text", "hi"]) == 2
     assert "no terminal" in capsys.readouterr().out
 

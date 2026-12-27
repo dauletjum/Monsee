@@ -6,10 +6,10 @@ import asyncio
 import pytest
 from test_firstrun import _session
 
-from freefall import config as config_mod
-from freefall.config import Config
-from freefall.safety import egress
-from freefall.server.session import LiveStartError
+from monsee import config as config_mod
+from monsee.config import Config
+from monsee.safety import egress
+from monsee.server.session import LiveStartError
 
 
 def _cfg(**kw):

@@ -11,13 +11,13 @@ from unittest.mock import AsyncMock
 import pytest
 from PIL import Image
 
-from freefall.config import Config
-from freefall.live import DEFAULT_LIVE, FALLBACKS, TOOLS, fallbacks, make_backend
-from freefall.live import interactions as ia
-from freefall.live.fake import FakeLiveBackend
-from freefall.providers.base import ProviderError
-from freefall.server.session import Session
-from freefall.types import Frame
+from monsee.config import Config
+from monsee.live import DEFAULT_LIVE, FALLBACKS, TOOLS, fallbacks, make_backend
+from monsee.live import interactions as ia
+from monsee.live.fake import FakeLiveBackend
+from monsee.providers.base import ProviderError
+from monsee.server.session import Session
+from monsee.types import Frame
 
 KEY = "synthetic-gemini-key-123"
 
@@ -422,9 +422,9 @@ def _duplex_agent(model="gemini-live-duplex-1"):
     from contextlib import contextmanager
     from types import SimpleNamespace
 
-    from freefall.capture.ring import FrameRing
-    from freefall.clock import SessionClock
-    from freefall.live.agent import LiveAgent
+    from monsee.capture.ring import FrameRing
+    from monsee.clock import SessionClock
+    from monsee.live.agent import LiveAgent
 
     sock = FakeSocket()
     b, _ = backend(sock, model=model)

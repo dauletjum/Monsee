@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from freefall.brain import hybrid
+from monsee.brain import hybrid
 from test_chatgpt_provider import MemoryTransport, fake_codex, note
 from test_instant import ack, client, send, until
 
@@ -107,7 +107,7 @@ def test_real_wire_planner_receives_private_hint_or_falls_back(monkeypatch, spok
     monkeypatch.setenv("MONSEE_LOCAL_APP", "1")
     monkeypatch.setattr(hybrid, "classify", classify)
     monkeypatch.setattr(hybrid, "consult", consult)
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *a: Planner())
+    monkeypatch.setattr("monsee.server.session.get_provider", lambda *a: Planner())
 
     async def run():
         async with client("drive", provider=hybrid.MODEL, decider="fake") as (ws, s):
@@ -230,7 +230,7 @@ def test_wire_stop_while_waiting_for_gpt(monkeypatch):
         monkeypatch.setenv("MONSEE_LOCAL_APP", "1")
         monkeypatch.setattr(hybrid, "classify", classify)
         monkeypatch.setattr(hybrid, "consult", consult)
-        monkeypatch.setattr("freefall.server.session.get_provider", lambda *a: SimpleNamespace(name=hybrid.MODEL))
+        monkeypatch.setattr("monsee.server.session.get_provider", lambda *a: SimpleNamespace(name=hybrid.MODEL))
         async with client("drive", provider=hybrid.MODEL, decider="fake") as (ws, s):
             rid = str(uuid.uuid4())
             await send(ws, "input.text.append", text="Compare the messages", request_id=rid, hybrid=True)

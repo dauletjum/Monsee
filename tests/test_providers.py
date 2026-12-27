@@ -4,11 +4,11 @@ import json
 import httpx
 import pytest
 
-from freefall.config import Config, load_config, split_spec
-from freefall.decide import get_decider
-from freefall.providers import _http, get_provider
-from freefall.providers.base import Message, ProviderError
-from freefall.types import Frame
+from monsee.config import Config, load_config, split_spec
+from monsee.decide import get_decider
+from monsee.providers import _http, get_provider
+from monsee.providers.base import Message, ProviderError
+from monsee.types import Frame
 
 FRAME = Frame(b"jpg", 4, 2, 0.0)
 MSGS = [Message("system", "sys"), Message("user", "do it")]
@@ -244,7 +244,7 @@ def test_ollama_gateway_uses_a_separate_key_env(mock, monkeypatch, tmp_path):
 
 
 def test_working_directory_config_cannot_reroute_keys_or_weaken_checks(monkeypatch, tmp_path, capsys):
-    import freefall.config as config
+    import monsee.config as config
 
     user = tmp_path / "user.toml"
     user.write_text('[base_urls]\nollama = "http://localhost:9999/v1"\n', encoding="utf-8")
@@ -274,7 +274,7 @@ def test_working_folder_config_cannot_pick_where_voice_or_screen_go(tmp_path, mo
     # A cloned repo's freefall.toml could otherwise send terminal-run voice
     # to DeepSeek (or the screen to another planner) while the user picked
     # someone else.
-    import freefall.config as config
+    import monsee.config as config
 
     monkeypatch.setattr(config, "CONFIG_PATHS", [config.CWD_CONFIG])
     monkeypatch.chdir(tmp_path)
@@ -311,7 +311,7 @@ def test_working_folder_config_cannot_pick_where_voice_or_screen_go(tmp_path, mo
     ],
 )
 def test_working_folder_config_cannot_pick_where_frames_voice_or_logs_go(tmp_path, monkeypatch, capsys, key, value):
-    import freefall.config as config
+    import monsee.config as config
 
     monkeypatch.setattr(config, "CONFIG_PATHS", [config.CWD_CONFIG])
     monkeypatch.chdir(tmp_path)
@@ -334,7 +334,7 @@ def test_working_folder_config_cannot_pick_where_frames_voice_or_logs_go(tmp_pat
     ],
 )
 def test_working_folder_config_only_adds_capture_exclusions(tmp_path, monkeypatch, cwd_list, expected):
-    import freefall.config as config
+    import monsee.config as config
 
     user = tmp_path / "user.toml"
     user.write_text('exclude_bundle_ids = ["com.1password.app", "com.bank.app"]\n', encoding="utf-8")
@@ -455,7 +455,7 @@ def test_gemini_reuses_encoded_frames_only_within_a_retry(mock, monkeypatch, gem
 
 
 def test_gemini_thinking_defaults_and_400_retry(mock, monkeypatch):
-    from freefall.providers.gemini import default_thinking
+    from monsee.providers.gemini import default_thinking
 
     assert default_thinking("gemini-2.5-flash") == {"thinkingBudget": 0}
     assert default_thinking("gemini-3.5-flash-lite") == {"thinkingLevel": "minimal"}

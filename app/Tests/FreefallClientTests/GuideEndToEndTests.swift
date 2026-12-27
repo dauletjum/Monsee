@@ -77,7 +77,7 @@ import UniformTypeIdentifiers
     func startBrain(port: Int, script: URL) throws -> Process {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: BrainProcessTests.venvPython)
-        p.arguments = ["-c", "import sys; from freefall.cli import main; sys.exit(main())",
+        p.arguments = ["-c", "import sys; from monsee.cli import main; sys.exit(main())",
                        "serve", "--port", String(port), "--provider", "fake:scripted", "--decider", "local"]
         var env = Self.env.filter { !$0.key.hasSuffix("_API_KEY") }  // no key reaches this brain
         env["PYTHONPATH"] = Self.root + "/src"

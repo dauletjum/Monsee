@@ -7,9 +7,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from freefall.config import Config
-from freefall.providers.fake import FakeProvider
-from freefall.server.session import HEADER, Session
+from monsee.config import Config
+from monsee.providers.fake import FakeProvider
+from monsee.server.session import HEADER, Session
 
 from test_server import frame
 
@@ -77,8 +77,8 @@ def test_stop_cancels_the_planner_before_waiting_for_speech_cleanup(monkeypatch,
                 commands.extend(c["line"] for c in event["data"]["cmds"])
                 settled.set()
 
-        monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: Planner())
-        monkeypatch.setattr("freefall.server.session.make_stt", lambda *_: SimpleNamespace(transcribe=transcribe))
+        monkeypatch.setattr("monsee.server.session.get_provider", lambda *_: Planner())
+        monkeypatch.setattr("monsee.server.session.make_stt", lambda *_: SimpleNamespace(transcribe=transcribe))
         session = Session(Config(provider="fake", decider="fake", stt="fake"), ws=SimpleNamespace(send=send))
         try:
             await session.receive(frame())

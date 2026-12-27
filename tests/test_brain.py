@@ -1,17 +1,17 @@
 import asyncio
 from unittest.mock import patch
 
-from freefall.act.ax import AXElement
-from freefall.act.executor import Executor
-from freefall.act.quartz import DryRunBackend
-from freefall.brain import Brain, BrainConfig, timing_table
-from freefall.capture.ring import FrameRing
-from freefall.clock import SessionClock
-from freefall.decide.fake import FakeDecider
-from freefall.providers.fake import FakeProvider
-from freefall.safety.gate import SafetyGate
-from freefall.safety.killswitch import KillSwitch
-from freefall.types import DisplayGeometry, Frame
+from monsee.act.ax import AXElement
+from monsee.act.executor import Executor
+from monsee.act.quartz import DryRunBackend
+from monsee.brain import Brain, BrainConfig, timing_table
+from monsee.capture.ring import FrameRing
+from monsee.clock import SessionClock
+from monsee.decide.fake import FakeDecider
+from monsee.providers.fake import FakeProvider
+from monsee.safety.gate import SafetyGate
+from monsee.safety.killswitch import KillSwitch
+from monsee.types import DisplayGeometry, Frame
 
 DISPLAY = DisplayGeometry(1, 0, 0, 1512, 982, 2.0)
 
@@ -305,7 +305,7 @@ def test_step_done_timeout_does_not_report_success_or_repeat_an_action():
 
 
 def test_missing_step_done_probability_is_unverified():
-    from freefall.decide.base import Answer
+    from monsee.decide.base import Answer
 
     class NoProbability(FakeDecider):
         async def decide(self, questions, **kwargs):

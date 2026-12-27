@@ -1,6 +1,6 @@
 # Monsee protocol
 
-`freefall-protocol.v1.json` is the wire contract between the Mac app and the local helper, written as JSON Schema (draft 2020-12). One WebSocket per session at `ws://127.0.0.1:8765/v1/session`.
+`monsee-protocol.v1.json` is the wire contract between the Mac app and the local helper, written as JSON Schema (draft 2020-12). One WebSocket per session at `ws://127.0.0.1:8765/v1/session`.
 Each text frame is one JSON envelope `{type, id, session, ts, data}` and
 validates against the schema; binary frames carry media with a 13-byte header
 (`x-media`).

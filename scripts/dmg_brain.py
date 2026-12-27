@@ -295,7 +295,7 @@ def write_lock(root: Path = ROOT, target: str = "macos") -> None:
     log(f"wrote {lock_file.relative_to(root)} ({len(pins)} packages with hashes)")
 
 
-def check_report(report: dict, pins: dict[str, str], project: str = "freefall") -> list[dict]:
+def check_report(report: dict, pins: dict[str, str], project: str = "monsee") -> list[dict]:
     """Every distribution pip installed must be an exact pin (or the brain
     itself). Returns name, version and archive hash for the manifest."""
     rows, bad = [], []
@@ -523,7 +523,7 @@ def leak_needles(root: Path = ROOT, home: str | None = None) -> list[bytes]:
 
 
 # The brain's own import package inside the bundled runtime's site-packages.
-PACKAGE = "freefall"
+PACKAGE = "monsee"
 
 
 def _files(top: Path) -> list[Path]:
@@ -543,7 +543,7 @@ def own_files(app: Path) -> list[Path]:
     binaries = [p for p in outside if contents / "MacOS" in p.parents]
     sites = sorted(runtime.glob("lib/python*/site-packages"))
     package = [p for s in sites for p in _files(s / PACKAGE)]
-    dist = [p for s in sites for d in sorted(s.glob("freefall-*.dist-info")) for p in _files(d)]
+    dist = [p for s in sites for d in sorted(s.glob("monsee-*.dist-info")) for p in _files(d)]
     missing = [
         name
         for name, group in (
@@ -574,8 +574,8 @@ def leaks(app: Path, needles: list[bytes], own_needles: list[bytes] | None = Non
 
 SMOKE_IMPORTS = (
     "sys",
-    "freefall.cli",
-    "freefall.server",
+    "monsee.cli",
+    "monsee.server",
     "websockets",
     "PIL",
     "mss",

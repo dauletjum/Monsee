@@ -12,9 +12,9 @@ from types import SimpleNamespace
 import pytest
 from test_firstrun import ALL_OK, _clear_keys, _send, _session
 
-from freefall.audio.stt import make_stt, missing_key
-from freefall.cli import _voice_start, doctor_fixes, selected_key_report
-from freefall.config import Config
+from monsee.audio.stt import make_stt, missing_key
+from monsee.cli import _voice_start, doctor_fixes, selected_key_report
+from monsee.config import Config
 
 SPEECH = b"\x00\x10\x00\xf0" * 80
 

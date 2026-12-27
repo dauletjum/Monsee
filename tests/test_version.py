@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-import freefall
+import monsee
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
@@ -20,7 +20,7 @@ def test_the_version_is_a_release_version():
 
 
 def test_the_package_reports_it():
-    assert freefall.__version__ == VERSION
+    assert monsee.__version__ == VERSION
 
 
 def test_the_mac_app_carries_it():

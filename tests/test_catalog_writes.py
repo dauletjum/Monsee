@@ -7,9 +7,9 @@ from pathlib import Path
 import httpx
 import pytest
 
-from freefall import catalog
-from freefall.cli import main
-from freefall.config import Config
+from monsee import catalog
+from monsee.cli import main
+from monsee.config import Config
 
 
 def refresh(cfg, model):

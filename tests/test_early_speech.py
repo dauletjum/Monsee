@@ -1,4 +1,4 @@
-from freefall.brain.loop import first_spoken_sentence, unspoken_tail
+from monsee.brain.loop import first_spoken_sentence, unspoken_tail
 
 
 def test_first_spoken_sentence_waits_for_a_finished_clause():

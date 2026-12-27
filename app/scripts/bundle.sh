@@ -117,7 +117,7 @@ make_app() {
   if [ "$name" = Monsee ]; then
     # The benchmark's model picks (best overall, best value, best local per
     # provider), read by the app for its defaults and the Models page.
-    cp ../src/freefall/model_picks.json "$app/Contents/Resources/model_picks.json"
+    cp ../src/monsee/model_picks.json "$app/Contents/Resources/model_picks.json"
     cp Resources/monsee.toml "$app/Contents/Resources/monsee.toml"
     cp ../assets/monsee-logo.png "$app/Contents/Resources/MonseeLogo.png"
     cp ../LICENSE "$app/Contents/Resources/LICENSE"

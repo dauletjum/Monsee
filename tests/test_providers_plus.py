@@ -13,13 +13,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from freefall import catalog
-from freefall.cli import main
-from freefall.config import Config, load_config
-from freefall.providers import get_provider
-from freefall.providers.base import Frame, Message, ProviderError, ToolSpec
-from freefall.providers.openai_compatible import is_ollama
-from freefall.providers.vercel import tool_call_line
+from monsee import catalog
+from monsee.cli import main
+from monsee.config import Config, load_config
+from monsee.providers import get_provider
+from monsee.providers.base import Frame, Message, ProviderError, ToolSpec
+from monsee.providers.openai_compatible import is_ollama
+from monsee.providers.vercel import tool_call_line
 
 KEY = "vck_test0000secret0000value0000"
 OR_KEY = "sk-or-v1-test0000secret0000value"
@@ -231,7 +231,7 @@ def test_run_dry_run_with_vercel_against_the_fake_gateway(offline, server, monke
     )
     server.routes[("POST", "/v1/chat/completions")] = lambda body: sse(*next(turns))
     vercel_cfg(monkeypatch, server)
-    monkeypatch.setattr("freefall.act.backend.live_backend", lambda: pytest.fail("unexpected live input"))
+    monkeypatch.setattr("monsee.act.backend.live_backend", lambda: pytest.fail("unexpected live input"))
     conf = tmp_path / "c.toml"
     conf.write_text(f'data_dir = "{tmp_path.as_posix()}"\nruns_dir = "{(tmp_path / "runs").as_posix()}"\n')
     _fake_capture(monkeypatch)
@@ -493,7 +493,7 @@ def test_ollama_is_detected_by_spec_or_its_loopback_port():
 
 
 def test_doctor_lists_the_vercel_key_by_name_only(monkeypatch, capsys):
-    from freefall import cli
+    from monsee import cli
 
     monkeypatch.setenv("AI_GATEWAY_API_KEY", KEY)
     monkeypatch.setattr(cli, "_perm_checks", lambda: [])
@@ -517,7 +517,7 @@ def test_doctor_lists_the_vercel_key_by_name_only(monkeypatch, capsys):
 
 
 def test_vercel_key_shape_is_redacted():
-    from freefall.redact import redact
+    from monsee.redact import redact
 
     assert redact("bad key vck_AbCdEf0123456789xyz here") == "bad key [redacted] here"
 
@@ -565,7 +565,7 @@ def test_ollama_thinking_off_wins_over_reasoning_effort():
 
 
 def test_a_cloned_repo_config_cannot_set_reasoning_effort(tmp_path, monkeypatch, capsys):
-    import freefall.config as config
+    import monsee.config as config
 
     repo = tmp_path / "repo"
     repo.mkdir()

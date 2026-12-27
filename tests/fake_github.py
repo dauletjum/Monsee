@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from freefall.update import FEED_REPO as REPO  # the one place the feed repo is named
+from monsee.update import FEED_REPO as REPO  # the one place the feed repo is named
 
 MANIFEST = "freefall-update.json"
 NAMES = {

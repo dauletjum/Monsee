@@ -55,10 +55,10 @@ LEAKS="$(grep -r -l -a -F -e "$ROOT" "$APP" 2>/dev/null | head -5 || true)"
 RUNTIME="$APP/Contents/Resources/brain/python"
 OWN_PKG=""
 OWN_DIST=""
-for d in "$RUNTIME"/lib/python3*/site-packages/freefall; do [ -d "$d" ] && OWN_PKG="$d"; done
-for d in "$RUNTIME"/lib/python3*/site-packages/freefall-*.dist-info; do [ -d "$d" ] && OWN_DIST="$d"; done
-[ -n "$OWN_PKG" ] || fail "no brain package (site-packages/freefall) inside the app"
-[ -n "$OWN_DIST" ] || fail "no freefall dist-info in the app's site-packages"
+for d in "$RUNTIME"/lib/python3*/site-packages/monsee; do [ -d "$d" ] && OWN_PKG="$d"; done
+for d in "$RUNTIME"/lib/python3*/site-packages/monsee-*.dist-info; do [ -d "$d" ] && OWN_DIST="$d"; done
+[ -n "$OWN_PKG" ] || fail "no brain package (site-packages/monsee) inside the app"
+[ -n "$OWN_DIST" ] || fail "no monsee dist-info in the app's site-packages"
 LEAKS="$({
   find "$APP" -path "$RUNTIME" -prune -o -type f -exec grep -l -a -F -e "$HOME" -e "$HOME_P" {} +
   grep -r -l -a -F -e "$HOME" -e "$HOME_P" "$OWN_PKG" "$OWN_DIST"
@@ -109,7 +109,7 @@ LOGGED="${LOGGED%% (Python *}"
 [ "$GATE" = "true" ] || fail "something connected before the disclosure was accepted"
 [ "$BUNDLED" = "true" ] && [ "$(resolve "$EXE")" = "$PY_R" ] || fail "the app did not start its bundled brain"
 case "$LINE" in
-  "brain python: "*" (Python "*", bundled in Freefall.app)") ;;
+  "brain python: "*" (Python "*", bundled in Monsee.app)") ;;
   *) fail "the brain's startup log does not name the bundled interpreter" ;;
 esac
 [ "$(resolve "$LOGGED")" = "$PY_R" ] || fail "the brain's startup log names another interpreter: $LOGGED"

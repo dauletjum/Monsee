@@ -327,7 +327,7 @@ class Bench:
         timeout_s: float,
         client: str = "headless",
     ) -> RunResult:
-        import freefall.server.session as session_mod
+        import monsee.server.session as session_mod
 
         from .telemetry import Telemetry, read_run
 

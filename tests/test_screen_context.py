@@ -3,9 +3,9 @@ import json
 
 import pytest
 
-from freefall.providers.fake import FakeProvider
-from freefall.screen_context import ScreenContext, read_ocr
-from freefall.types import Frame
+from monsee.providers.fake import FakeProvider
+from monsee.screen_context import ScreenContext, read_ocr
+from monsee.types import Frame
 
 from brain_host import as_brain_host
 from test_elements import FIELD, SEARCH, H, W, client, payload, table
@@ -130,8 +130,8 @@ def test_private_frame_ocr_is_merged_in_the_planner_without_action_ids():
 
 
 def test_local_session_ignores_client_ocr():
-    from freefall.config import Config
-    from freefall.server.session import Session
+    from monsee.config import Config
+    from monsee.server.session import Session
 
     async def run():
         session = Session(Config(provider="fake", decider="fake"))

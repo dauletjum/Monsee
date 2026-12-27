@@ -5,8 +5,8 @@ import sys
 
 import pytest
 
-from freefall.server import socket_path
-from freefall.tasks import TaskStore
+from monsee.server import socket_path
+from monsee.tasks import TaskStore
 
 
 def mode(path):

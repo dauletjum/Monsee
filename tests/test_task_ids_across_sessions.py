@@ -25,9 +25,9 @@ from contextlib import asynccontextmanager
 from test_server import send, until
 from ws_test_server import APP_OWNER_TOKEN, owner_fields, socket_dir, ws_connection
 
-from freefall.config import Config
-from freefall.server import Hub
-from freefall.tasks import TaskStore
+from monsee.config import Config
+from monsee.server import Hub
+from monsee.tasks import TaskStore
 
 
 class _Writer:

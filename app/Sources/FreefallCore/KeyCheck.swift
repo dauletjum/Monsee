@@ -36,7 +36,7 @@ public enum KeyCheck {
         }
     }
 
-    /// The brain's vendor and default base URL for a provider (src/freefall/config.py
+    /// The brain's vendor and default base URL for a provider (src/monsee/config.py
     /// DEFAULT_BASE_URLS), the check's path under it and the key's header.
     struct Route {
         let vendor: String
@@ -65,7 +65,7 @@ public enum KeyCheck {
     public static func vendor(provider: String) -> String? { route(provider)?.vendor }
 
     /// Would the brain send keys to this base URL? The same rule as
-    /// `check_base_url` in src/freefall/config.py: http or https with a
+    /// `check_base_url` in src/monsee/config.py: http or https with a
     /// host, no credentials in the URL, and cleartext http only to this Mac
     /// (or with FREEFALL_ALLOW_CLEARTEXT_BASE_URL=1).
     public static func brainAllows(baseURL: String, allowCleartext: Bool = false) -> Bool {

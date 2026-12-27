@@ -18,9 +18,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent))
 
 from fake_github import FakeGitHub, keygen, keys_json, manifest_for, sign, write_release  # noqa: E402
-from freefall import update  # noqa: E402
-from freefall.cli import build_parser, main  # noqa: E402
-from freefall.update import Feed, UpdateError  # noqa: E402
+from monsee import update  # noqa: E402
+from monsee.cli import build_parser, main  # noqa: E402
+from monsee.update import Feed, UpdateError  # noqa: E402
 
 DMG = b"fake dmg bytes " * 1000
 

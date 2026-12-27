@@ -1,6 +1,6 @@
 import pytest
 
-from freefall.config import ConfigError, load_config
+from monsee.config import ConfigError, load_config
 
 
 @pytest.mark.parametrize(

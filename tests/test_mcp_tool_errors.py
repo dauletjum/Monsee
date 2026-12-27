@@ -13,7 +13,7 @@ import asyncio
 import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from freefall.mcp import build
+from monsee.mcp import build
 from test_server import client
 
 BAD_CALLS = [

@@ -119,7 +119,7 @@ public enum AgentAccount: Equatable, Sendable {
 ///
 /// The CLI starts in a process group of its own (posix_spawn with
 /// POSIX_SPAWN_SETPGROUP), so a timeout stops the whole group: a child it
-/// left behind is stopped too, as `run_status` does in src/freefall/accounts.py.
+/// left behind is stopped too, as `run_status` does in src/monsee/accounts.py.
 /// No other descriptor of this app reaches it (POSIX_SPAWN_CLOEXEC_DEFAULT).
 public enum CLIProbe {
     public struct Result: Equatable, Sendable {

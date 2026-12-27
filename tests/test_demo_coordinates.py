@@ -4,10 +4,10 @@ import asyncio
 
 import pytest
 
-from freefall.capture.gate import fit_size
-from freefall.commands import Command, parse_all
-from freefall.providers.fake import DEMO_SCRIPT, FakeProvider, create
-from freefall.types import Frame
+from monsee.capture.gate import fit_size
+from monsee.commands import Command, parse_all
+from monsee.providers.fake import DEMO_SCRIPT, FakeProvider, create
+from monsee.types import Frame
 
 
 def reply(provider, *images):

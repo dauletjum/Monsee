@@ -1,9 +1,9 @@
 import Foundation
 
-/// Built-in updates, the app's half of the check (design: src/freefall/update.py). The
+/// Built-in updates, the app's half of the check (design: src/monsee/update.py). The
 /// network, the signed manifest and the SHA-256 live in the brain
 /// (`freefall/update.py`); the app runs it as
-/// `python -I -m freefall.cli update check|download --json` and reads one
+/// `python -I -m monsee.cli update check|download --json` and reads one
 /// JSON object. Everything here except `Runner` is pure and unit tested.
 public enum UpdateCheck {
     // MARK: - Versions
@@ -123,7 +123,7 @@ public enum UpdateCheck {
 
     // MARK: - Commands
 
-    public static let module = ["-m", "freefall.cli", "update"]
+    public static let module = ["-m", "monsee.cli", "update"]
 
     public static func checkArguments(current: String) -> [String] {
         module + ["check", "--json", "--current", current, "--platform", "macos-arm64"]

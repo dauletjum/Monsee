@@ -24,7 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from brain_ctl import call  # noqa: E402
 
-from freefall.privacy import box_around, check  # noqa: E402
+from monsee.privacy import box_around, check  # noqa: E402
 
 DEBUG_CLIENT = Path(__file__).resolve().parents[1] / ".build/debug/freefall-client"
 FREEFALL_CLIENT = os.environ.get("FREEFALL_CLIENT", str(DEBUG_CLIENT))

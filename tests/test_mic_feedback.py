@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from freefall import audio, cli
-from freefall.config import Config
-from freefall.decide import Answer
+from monsee import audio, cli
+from monsee.config import Config
+from monsee.decide import Answer
 
 SPEECH = "private speech"
 

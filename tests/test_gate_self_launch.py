@@ -14,9 +14,9 @@ import time
 
 import pytest
 
-from freefall.commands import MAX_TYPE_CHARS, parse_line
-from freefall.decide.fake import FakeDecider
-from freefall.safety.gate import LINE_BREAKS, SafetyGate, starts_freefall_agent
+from monsee.commands import MAX_TYPE_CHARS, parse_line
+from monsee.decide.fake import FakeDecider
+from monsee.safety.gate import LINE_BREAKS, SafetyGate, starts_freefall_agent
 
 from brain_host import as_brain_host
 
@@ -42,7 +42,7 @@ DENY = [
     'freefall run --live --text "open Notes; type a, b & c" --yes-live',
     # An interpreter by path, and the -m form with .cli the app itself uses.
     ".venv/bin/python -m freefall run --live --yes-live",
-    "/usr/bin/python3 -I -B -m freefall.cli run --live --no-confirm",
+    "/usr/bin/python3 -I -B -m monsee.cli run --live --no-confirm",
     "echo hi\nfreefall run --live --yes-live --text hi",  # not freefall: the export renames \bosk\b only
     "`freefall run --live --yes-live --text hi`",  # raw Markdown pasted into a shell substitutes it
     "cd x; (freefall run --live --yes-live --text hi)",
@@ -59,7 +59,7 @@ CONFIRM = [
     "freefall serve --port 8765",
     "freefall-client connect --mode drive",
     "freefall mcp",
-    "python3 -I -B -u -m freefall.cli serve --host 127.0.0.1",
+    "python3 -I -B -u -m monsee.cli serve --host 127.0.0.1",
     # In prose, Markdown code or a docs table the command asks; only the start
     # of a shell command (a line, or after ; & | $( ) refuses.
     "| Command line `freefall run` | Dry-run; `--live` posts real input after you type `live` | `--yes-live` skips that prompt |",

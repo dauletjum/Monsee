@@ -119,7 +119,7 @@ import Testing
         #expect(BrainLaunch.localEndpoint("not a url") == nil)
     }
 
-    let app = "/src/freefall/app/build/Freefall.app"
+    let app = "/src/monsee/app/build/Freefall.app"
 
     func command(_ install: BrainLaunch.Install?, files: Set<String>) throws -> BrainLaunch.Command {
         try BrainLaunch.command(install: install, bundlePath: app, uvCandidates: ["/u/.local/bin/uv", "/opt/homebrew/bin/uv"],
@@ -127,22 +127,22 @@ import Testing
     }
 
     @Test func prefersRecordedVenvThenVenvNextToTheApp() throws {
-        #expect(BrainLaunch.rootNextTo(bundlePath: app) == "/src/freefall")
+        #expect(BrainLaunch.rootNextTo(bundlePath: app) == "/src/monsee")
         let recorded = try command(.init(python: "/x/.venv/bin/python", root: "/x"), files: ["/x/.venv/bin/python", "/x/pyproject.toml"])
         #expect(recorded.executable == "/x/.venv/bin/python")
-        #expect(recorded.arguments == ["-m", "freefall.cli", "serve", "--host", "127.0.0.1", "--port", "8765", "--app-provider", "fake:demo"])
-        let near = try command(nil, files: ["/src/freefall/pyproject.toml", "/src/freefall/.venv/bin/python"])
-        #expect(near.executable == "/src/freefall/.venv/bin/python")
+        #expect(recorded.arguments == ["-m", "monsee.cli", "serve", "--host", "127.0.0.1", "--port", "8765", "--app-provider", "fake:demo"])
+        let near = try command(nil, files: ["/src/monsee/pyproject.toml", "/src/monsee/.venv/bin/python"])
+        #expect(near.executable == "/src/monsee/.venv/bin/python")
     }
 
     @Test func prefersTheBrainBundledInTheApp() throws {
         let bundled = BrainLaunch.bundledPython(bundlePath: app)
-        #expect(bundled == "/src/freefall/app/build/Freefall.app/Contents/Resources/brain/python/bin/python3")
+        #expect(bundled == "/src/monsee/app/build/Freefall.app/Contents/Resources/brain/python/bin/python3")
         // Even with a recorded venv and a repo next to the app, the DMG build uses its own brain.
         let cmd = try command(.init(python: "/x/.venv/bin/python", root: "/x"),
-                              files: [bundled, "/x/.venv/bin/python", "/x/pyproject.toml", "/src/freefall/pyproject.toml"])
+                              files: [bundled, "/x/.venv/bin/python", "/x/pyproject.toml", "/src/monsee/pyproject.toml"])
         #expect(cmd.executable == bundled && cmd.bundled)
-        #expect(cmd.arguments == ["-I", "-B", "-u", "-m", "freefall.cli", "serve", "--host", "127.0.0.1",
+        #expect(cmd.arguments == ["-I", "-B", "-u", "-m", "monsee.cli", "serve", "--host", "127.0.0.1",
                                   "--port", "8765", "--app-provider", "fake:demo"])
         // Without it, the source-build order is unchanged and not marked bundled.
         let venv = try command(.init(python: "/x/.venv/bin/python", root: "/x"), files: ["/x/.venv/bin/python", "/x/pyproject.toml"])
@@ -209,9 +209,9 @@ import Testing
     }
 
     @Test func fallsBackToUvThenExplains() throws {
-        let uv = try command(nil, files: ["/src/freefall/pyproject.toml", "/opt/homebrew/bin/uv"])
+        let uv = try command(nil, files: ["/src/monsee/pyproject.toml", "/opt/homebrew/bin/uv"])
         #expect(uv.executable == "/opt/homebrew/bin/uv")
-        #expect(Array(uv.arguments.prefix(5)) == ["run", "--quiet", "--project", "/src/freefall", "python"])
+        #expect(Array(uv.arguments.prefix(5)) == ["run", "--quiet", "--project", "/src/monsee", "python"])
         #expect(throws: BrainLaunch.LaunchError.notInstalled) { try command(nil, files: ["/opt/homebrew/bin/uv"]) }
         #expect(throws: BrainLaunch.LaunchError.notInstalled) { try command(.init(python: "/gone/python"), files: []) }
     }

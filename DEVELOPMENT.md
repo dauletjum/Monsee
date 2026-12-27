@@ -4,7 +4,7 @@
 
 ## Основа
 
-Monsee использует Freefall (MIT) с коммита `c26bf1704a3a969326e42ae3b0af01fd5c56168a`. В `app/` находится Swift Package для macOS 14+ на Apple Silicon. В `src/freefall/` находится Python-координатор. Они взаимодействуют по протоколу в `protocol/`. Полные требования в [ТЗ](docs/monsee/SPEC.md).
+Monsee использует Freefall (MIT) с коммита `c26bf1704a3a969326e42ae3b0af01fd5c56168a`. В `app/` находится Swift Package для macOS 14+ на Apple Silicon. В `src/monsee/` находится Python-координатор. Они взаимодействуют по протоколу в `protocol/`. Полные требования в [ТЗ](docs/monsee/SPEC.md).
 
 Приватный `origin` — [dauletjum/Monsee](https://github.com/dauletjum/Monsee). У этой локальной копии есть SSH-ключ с правом записи только в Monsee. Он хранится вне checkout. При работе с другой машины используй авторизацию своего GitHub-клиента. В новой копии при необходимости добавь `upstream` командой `git remote add upstream https://github.com/walidboulanouar/freefall.git`.
 
@@ -13,7 +13,7 @@ Monsee использует Freefall (MIT) с коммита `c26bf1704a3a969326
 | Захват экрана, ввод, голос и разрешения | `app/Sources/FreefallClient/` |
 | Парсер, события и остановка | `app/Sources/FreefallCore/` |
 | SwiftUI, настройки и onboarding | `app/Sources/FreefallApp/` |
-| Диалог, сессия, действия и локальный Ollama | `src/freefall/brain/`, `src/freefall/server/`, `src/freefall/providers/` |
+| Диалог, сессия, действия и локальный Ollama | `src/monsee/brain/`, `src/monsee/server/`, `src/monsee/providers/` |
 
 ## Сборка и проверки на Mac
 

@@ -8,11 +8,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from freefall.capture.ring import FrameRing
-from freefall.clock import SessionClock
-from freefall.live.agent import ACT_LINE_LIMIT, TOOLS, LiveAgent
-from freefall.live.base import LiveEvent
-from freefall.live.fake import FakeLiveBackend
+from monsee.capture.ring import FrameRing
+from monsee.clock import SessionClock
+from monsee.live.agent import ACT_LINE_LIMIT, TOOLS, LiveAgent
+from monsee.live.base import LiveEvent
+from monsee.live.fake import FakeLiveBackend
 
 
 def recording_agent():

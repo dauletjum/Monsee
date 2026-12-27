@@ -80,7 +80,7 @@ public enum ChatGPTPlan {
 
     /// The usual install folders, searched before PATH so an earlier PATH
     /// folder cannot shadow a normal install. Kept in step with
-    /// `_candidate_dirs` in src/freefall/providers/chatgpt.py.
+    /// `_candidate_dirs` in src/monsee/providers/chatgpt.py.
     public static func candidateDirectories(home: String, nvmBins: [String] = []) -> [String] {
         ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "\(home)/.npm-global/bin",
          "\(home)/.bun/bin", "\(home)/.volta/bin", "\(home)/.cargo/bin"] + nvmBins.sorted(by: >)

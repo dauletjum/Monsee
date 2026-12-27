@@ -3,9 +3,9 @@
 import httpx
 import pytest
 
-from freefall import cli
-from freefall.cli import doctor_fixes, main
-from freefall.config import Config
+from monsee import cli
+from monsee.cli import doctor_fixes, main
+from monsee.config import Config
 
 ALL_OK = [
     ("Screen Recording", "ok", ""),

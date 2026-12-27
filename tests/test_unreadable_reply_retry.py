@@ -12,9 +12,9 @@ fake provider, a recording input backend, no model or real input.
 
 import asyncio
 
-from freefall.decide.fake import FakeDecider
-from freefall.providers.base import ProviderError, unreadable_reply
-from freefall.providers.fake import FakeProvider
+from monsee.decide.fake import FakeDecider
+from monsee.providers.base import ProviderError, unreadable_reply
+from monsee.providers.fake import FakeProvider
 from test_brain import _clicks, _live
 
 # What providers/openai_compatible.py raises on Ollama's error event.

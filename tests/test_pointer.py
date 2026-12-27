@@ -12,25 +12,25 @@ from PIL import Image
 
 from ws_test_server import socket_dir, ws_connection, ws_endpoint
 
-from freefall.act.executor import Executor
-from freefall.act.quartz import DryRunBackend
-from freefall.brain import Brain, BrainConfig
-from freefall.capture.ring import FrameRing
-from freefall.cli import pointer_check
-from freefall.clock import SessionClock
-from freefall.commands import Command, Rejected, parse_line
-from freefall.config import Config, load_config
-from freefall.decide.fake import FakeDecider
-from freefall.point import PointerError, get_pointer, guard_for, pointer_url
-from freefall.point.dexter import DexterPointer, PointResult, cleartext_remote, probe
-from freefall.point.gestures import Gesture, Lane, classify
-from freefall.point.wire import Rect, WireError, decode
-from freefall.privacy import box_around
-from freefall.providers.fake import FakeProvider
-from freefall.safety.gate import SafetyGate
-from freefall.safety.killswitch import KillSwitch
-from freefall.server.session import Session
-from freefall.types import Frame
+from monsee.act.executor import Executor
+from monsee.act.quartz import DryRunBackend
+from monsee.brain import Brain, BrainConfig
+from monsee.capture.ring import FrameRing
+from monsee.cli import pointer_check
+from monsee.clock import SessionClock
+from monsee.commands import Command, Rejected, parse_line
+from monsee.config import Config, load_config
+from monsee.decide.fake import FakeDecider
+from monsee.point import PointerError, get_pointer, guard_for, pointer_url
+from monsee.point.dexter import DexterPointer, PointResult, cleartext_remote, probe
+from monsee.point.gestures import Gesture, Lane, classify
+from monsee.point.wire import Rect, WireError, decode
+from monsee.privacy import box_around
+from monsee.providers.fake import FakeProvider
+from monsee.safety.gate import SafetyGate
+from monsee.safety.killswitch import KillSwitch
+from monsee.server.session import Session
+from monsee.types import Frame
 from brain_host import as_brain_host
 
 
@@ -241,7 +241,7 @@ def test_pointer_streams_masked_capture_and_maps_steps_to_lines():
 
 
 def test_pointer_times_out_without_the_last_command_ack(monkeypatch):
-    monkeypatch.setattr("freefall.point.dexter.STEP_TIMEOUT_S", 0.01)
+    monkeypatch.setattr("monsee.point.dexter.STEP_TIMEOUT_S", 0.01)
     steps = [(rows(0.5, 0.5, left=(1, 0, 0, 0)), None), (rows(0.5, 0.5), "complete")]
     lines = []
 
@@ -402,8 +402,8 @@ def test_pointer_lines_cannot_nest_a_point():
 def test_background_point_goes_through_session_brain_and_wire_sink(monkeypatch):
     """A point line in background mode: each pointer line gets a cmd id, the
     gate and a computer.commands round trip in background mode; nothing else."""
-    from freefall.server import Hub
-    from freefall.server.session import HEADER
+    from monsee.server import Hub
+    from monsee.server.session import HEADER
 
     pointer = ScriptedPointer(["move 150 100", "click 200 150"])
     monkeypatch.setattr(Session, "pointer", lambda self: pointer if self.target_app else None)
@@ -520,7 +520,7 @@ def test_pointer_config_and_url_rules(monkeypatch, empty_config):
 
 
 def test_url_errors_never_print_a_secret():
-    from freefall.point.dexter import check_url
+    from monsee.point.dexter import check_url
 
     at = chr(64)
     bad = [
@@ -589,7 +589,7 @@ def test_probe_handshake_sends_no_frames():
 
 
 def test_mcp_point_tool_quotes_the_instruction():
-    from freefall.mcp import build
+    from monsee.mcp import build
 
     class Bridge:
         async def call(self, op, **args):
