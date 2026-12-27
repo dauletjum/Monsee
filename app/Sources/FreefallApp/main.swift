@@ -608,6 +608,9 @@ if let i = argv.firstIndex(of: "--check-live-action"), i + 1 < argv.count {
 if let i = argv.firstIndex(of: "--check-live-cancel"), i + 1 < argv.count {
     MainActor.assumeIsolated { FoundationCheck.runCancel(to: argv[i + 1]) }
 }
+if let i = argv.firstIndex(of: "--check-public-web"), i + 1 < argv.count {
+    MainActor.assumeIsolated { FoundationCheck.runPublicWeb(to: argv[i + 1]) }
+}
 if let i = argv.firstIndex(of: "--check-product"), i + 1 < argv.count {
     MainActor.assumeIsolated { FoundationCheck.runProduct(to: argv[i + 1]) }
 }

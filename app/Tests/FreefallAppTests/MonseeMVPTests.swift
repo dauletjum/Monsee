@@ -42,6 +42,33 @@ import FreefallCore
         #expect(ScreenDescribe.prompt(for: query).contains("colors and positions"))
     }
 
+    @Test func headlineRequestsPreserveTheCount() {
+        let request = "Read the first three news headlines on this page"
+        #expect(MonseeRoute.resolve(request, replay: false) == .describe)
+        #expect(ScreenDescribe.headlineCount(request) == 3)
+        #expect(!ScreenDescribe.wantsExactRead(request))
+        #expect(ScreenDescribe.headlineCount("Прочитай первые два заголовка") == 2)
+        #expect(ScreenDescribe.headlineCount("Прочитай заголовки и открой вторую ссылку") == nil)
+    }
+
+    @Test func askingForAnOfficialSiteStartsAWebSearch() {
+        #expect(SpokenTask.browser("Найди официальный сайт Национального музея")
+                == .search("официальный сайт Национального музея"))
+        #expect(SpokenTask.browser("Найди официальный сайт музея и отправь ссылку") == nil)
+    }
+
+    @Test func openingAnArticleSectionRequiresALinkInTheSameDocument() {
+        let request = "Перейди к разделу «Транспорт»"
+        #expect(MonseeRoute.resolve(request, replay: false) == .action)
+        #expect(SpokenTask.sectionOnPage(request) == "Транспорт")
+        #expect(SpokenTask.sectionOnPage(request + " и закрой окно") == nil)
+        let page = URL(string: "https://example.org/article?edition=local#top")!
+        #expect(ScreenDescribe.sameDocument(URL(string: "https://example.org/article?edition=local#transport")!, page))
+        #expect(!ScreenDescribe.sameDocument(URL(string: "https://example.org/other#transport")!, page))
+        #expect(!ScreenDescribe.sameDocument(URL(string: "https://another.example/article?edition=local#transport")!, page))
+        #expect(!ScreenDescribe.sameDocument(URL(string: "https://example.org/article?edition=other#transport")!, page))
+    }
+
     @Test func ownSettingsCommandsUseTheLocalEntryPoint() {
         let id = UUID().uuidString
         let store = UserDefaults(suiteName: id)!

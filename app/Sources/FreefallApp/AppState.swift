@@ -1527,6 +1527,10 @@ final class AppState: ObservableObject {
             await runDirect(direct)
             return
         }
+        if let section = SpokenTask.sectionOnPage(request) {
+            await openSectionOnPage(section)
+            return
+        }
         if let browser = SpokenTask.browser(request) {
             await runBrowser(browser)
             return
@@ -1608,6 +1612,29 @@ final class AppState: ObservableObject {
     private enum NamedTarget {
         case point(ScreenLayout.Target)
         case openSection
+    }
+
+    private func openSectionOnPage(_ section: String) async {
+        guard await sharpFrame() != nil, let app = Self.activeScreenApplication(),
+              session?.permitsScreenTarget(pid: app.pid) == true else {
+            await speakTaskOutcome(lead: spoken("Не вижу активную страницу.", "The current page is unavailable."),
+                                   problem: true, describe: false)
+            return
+        }
+        let url = await Task.detached(priority: .userInitiated) {
+            Self.focusedActionWindow(pid: app.pid).flatMap { ScreenDescribe.sectionURL(window: $0, title: section) }
+        }.value
+        guard !Task.isCancelled else { return }
+        guard let url, Self.activeScreenApplication()?.pid == app.pid else {
+            await speakTaskOutcome(lead: spoken("Не нашёл ссылку на этот раздел страницы.",
+                                                "I could not find a link to this section of the page."), problem: true)
+            return
+        }
+        let opened = await runInstant("open \"\(url.absoluteString)\"")
+        await speakTaskOutcome(lead: opened
+                               ? spoken("Перехожу к разделу «\(section)».", "Opening the “\(section)” section.")
+                               : spoken("Не получилось перейти к разделу.", "Could not open the section."),
+                               problem: !opened, describe: !opened)
     }
 
     nonisolated private static func namedTarget(_ labels: [String], pid: pid_t, mapping: Mapping, jpeg: Data,
@@ -1868,7 +1895,9 @@ final class AppState: ObservableObject {
                 showProblem(spoken("Не получилось собрать поисковый запрос.", "Could not build the search."))
                 return
             }
-            _ = await runInstant("open Safari")
+            if Self.activeScreenApplication()?.app.bundleIdentifier != "com.apple.Safari" {
+                _ = await runInstant("open Safari")
+            }
             ok = await runInstant("open \"\(url)\"")
             lead = ok
                 ? spoken("Ищу: \(query).", "Searching for \(query).")
@@ -1974,6 +2003,17 @@ final class AppState: ObservableObject {
         do {
             let lead = afterOutcome ? answer : nil
             let problem = answerIsProblem
+            if let count = ScreenDescribe.headlineCount(request),
+               let app = Self.activeScreenApplication(), session?.permitsScreenTarget(pid: app.pid) == true {
+                let headlines = await Task.detached(priority: .userInitiated) {
+                    Self.focusedActionWindow(pid: app.pid).map { ScreenDescribe.webHeadlines(window: $0, limit: count) } ?? []
+                }.value
+                guard !Task.isCancelled else { return }
+                if headlines.count == count, Self.activeScreenApplication()?.pid == app.pid {
+                    await speakTaskOutcome(lead: headlines.joined(separator: ". "), problem: false, describe: false)
+                    return
+                }
+            }
             let full = try await ScreenDescribe.stream(jpeg: jpeg, request: request) { [weak self] sentence in
                 guard !Task.isCancelled, let self else { return }
                 self.showSpokenAnswer(sentence)

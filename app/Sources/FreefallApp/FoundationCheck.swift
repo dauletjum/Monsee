@@ -36,6 +36,10 @@ final class FoundationCheck {
         write(path) { await ProductCheck.run() }
     }
 
+    static func runPublicWeb(to path: String) -> Never {
+        write(path) { await PublicWebCheck.run() }
+    }
+
     private static func write(_ path: String, _ body: @escaping () async -> [String: Any]) -> Never {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)

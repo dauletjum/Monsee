@@ -16,6 +16,19 @@ import Testing
         #expect(try EventPlanner.plan(c, mapping: nil, held: &held).isEmpty)  // no input events
     }
 
+    @Test func acceptsLongPercentEncodedWebQueriesWithoutChangingTheLocalNameLimit() throws {
+        var parts = URLComponents(string: "https://www.google.com/search")!
+        parts.queryItems = [URLQueryItem(name: "q", value: "официальный сайт Национального музея Республики Казахстан")]
+        let url = try #require(parts.string)
+        #expect(url.count > 200)
+        #expect(CommandParser.parse("open \"\(url)\"")?.command == .open(target: url))
+        #expect(try OpenTarget.linkURL(url)?.absoluteString == url)
+        let tooLong = url + String(repeating: "a", count: 2_000)
+        #expect(CommandParser.parse("open \"\(tooLong)\"")?.command == nil)
+        #expect(throws: OpenTarget.LinkError.invalid) { try OpenTarget.linkURL(tooLong) }
+        #expect(CommandParser.parse("open \"\(String(repeating: "a", count: 201))\"")?.command == nil)
+    }
+
     let home = "/Homes/me"
     let folders: Set<String> = ["/Homes/me", "/Homes/me/Downloads", "/Homes/me/Desktop", "/Homes/me/Projects", "/Applications"]
     let apps: [String: [String]] = [

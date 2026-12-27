@@ -93,6 +93,10 @@ enum SpokenTask {
         return ["Next results page", "Next page", "Следующая страница результатов", "Следующая страница"]
     }
 
+    static func sectionOnPage(_ text: String) -> String? {
+        parts(text, lead + #"(?:перейди к разделу|go to section|jump to section)\s+"# + quoted + #"[.!]?$"#)?.first
+    }
+
     /// Exact labels only, optionally scoped to a named application.
     static func namedClick(_ text: String) -> String? {
         if let match = parts(text, lead + #"(?:click|tap|нажми|нажать)\s+(?:the\s+|кнопку\s+|ссылку\s+)?"# + quoted + #"[.!]?$"#) {
@@ -149,6 +153,9 @@ enum SpokenTask {
     }
 
     static func searchQuery(in text: String) -> String? {
+        if single(text), let subject = parts(text, lead + #"(?:найди|найти)\s+официальный сайт\s+([^"«»“”\r\n]+)$"#)?.first {
+            return "официальный сайт " + subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         let verb = #"(?:загугли(?:ть)?|google|найди в интернете|найди информацию(?: о| про)?|find information(?: about)?|search for)\s+"#
         if let query = parts(text, lead + verb + quoted + #"[.!]?$"#)?.first { return query }
         guard single(text), let query = parts(text, lead + verb + #"([^;"«»“”\r\n]+)$"#)?.first else { return nil }
