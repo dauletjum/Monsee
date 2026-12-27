@@ -331,14 +331,14 @@ struct SettingsView: View {
     var statusDot: some View {
         let (text, color): (String, Color) = {
             switch state.status {
-            case .connected: return ("Connected", P.landed)
-            case .connecting: return ("Connecting", P.hold)
-            case .unreachable: return ("Not reachable", P.cutaway)
-            case .off: return ("Not connected", P.ink3)
+            case .connected: return (state.localOnly ? state.spoken("Подключено", "Connected") : "Connected", P.landed)
+            case .connecting: return (state.localOnly ? state.spoken("Подключение…", "Connecting") : "Connecting", P.hold)
+            case .unreachable: return (state.localOnly ? state.spoken("Помощник недоступен", "Not reachable") : "Not reachable", P.cutaway)
+            case .off: return (state.localOnly ? state.spoken("Нет подключения", "Not connected") : "Not connected", P.ink3)
             }
         }()
         return HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 6, height: 6)
+            Circle().fill(color).frame(width: 6, height: 6).accessibilityHidden(true)
             Text(text).font(T.caption).foregroundStyle(P.ink2)
         }
     }

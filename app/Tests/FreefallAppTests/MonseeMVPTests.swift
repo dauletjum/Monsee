@@ -35,6 +35,14 @@ import FreefallCore
         #expect(MonseeControl.resolve("Разреши доступ Monsee") == nil)
     }
 
+    @Test func ownCommandsRequireTheWholeUserRequest() {
+        #expect(MonseeControl.resolve("Выключи озвучивание.") == .speechOff)
+        #expect(MonseeControl.resolve("Turn speech on.") == .speechOn)
+        #expect(MonseeControl.resolve("Открой настройки и найди параметры микрофона") == nil)
+        #expect(MonseeControl.resolve("Explain what close settings means") == nil)
+        #expect(MonseeControl.resolve("Open Safari and turn speech off") == nil)
+    }
+
     @Test func defaultsAndConsent() {
         let id = UUID().uuidString
         let preferences = UserDefaults(suiteName: id)!
