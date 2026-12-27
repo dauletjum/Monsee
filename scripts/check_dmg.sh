@@ -1,10 +1,10 @@
 #!/bin/sh
-# Prove a Freefall.dmg works on this Mac without any outside Python:
+# Prove a Monsee.dmg works on this Mac without any outside Python:
 # mount it read-only, run the app's own self-test from the mounted volume with
 # a PATH that has no Homebrew, pyenv, uv or system Python, and check that the
 # app started its bundled brain, picked the Demo model and finished a dry run.
 #
-#   scripts/check_dmg.sh [path/to/Freefall.dmg]      default: dist/Freefall.dmg
+#   scripts/check_dmg.sh [path/to/Monsee.dmg]      default: dist/Monsee.dmg
 #
 # Uses only tools every Mac has (hdiutil, codesign, plutil, grep). Writes the
 # self-test output (result.json, brain.log, three onboarding PNGs) to
@@ -15,7 +15,7 @@ set -eu
 # Resolved (pwd -P), as dmg_brain.py resolves the paths it builds from, so a
 # checkout reached through a symlink is still found by the leak check below.
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
-DMG="${1:-$ROOT/dist/Freefall.dmg}"
+DMG="${1:-$ROOT/dist/Monsee.dmg}"
 OUTPUT_ROOT="${FREEFALL_CHECK_OUT:-$ROOT/build/dmg/check}"
 MNT="$ROOT/build/dmg/mnt"
 CLEAN_PATH=/bin:/sbin

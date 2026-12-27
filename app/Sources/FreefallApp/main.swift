@@ -132,6 +132,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
 
         state.runOnboarding = { [weak self] in self?.rerunOnboarding() }
+        state.showMonseePanel = { [weak self] in self?.openCommandBox() }
+        state.showMonseeSettings = { [weak self] in self?.show("settings") }
+        state.closeMonseeSettings = { [weak self] in self?.windows["settings"]?.close() }
         state.shortcutsChanged = { [weak self] in self?.registerShortcuts() }
         registerShortcuts()
         state.recordStatus()  // what `freefall-client doctor` reports for this app, not for a terminal
@@ -513,15 +516,11 @@ enum StatusIcon {
         let size = NSSize(width: 18, height: 18)
         let img = NSImage(size: size, flipped: true) { _ in
             if MonseeApp.active {
-                NSColor.black.setStroke()
-                let outer = NSBezierPath(ovalIn: NSRect(x: 2.2, y: 2.2, width: 13.6, height: 13.6))
-                outer.lineWidth = 1.4
-                outer.stroke()
-                let inner = NSBezierPath(ovalIn: NSRect(x: 5.4, y: 5.4, width: 7.2, height: 7.2))
-                inner.lineWidth = 1.2
-                inner.stroke()
+                let bounds = NSRect(x: 0, y: 0, width: 18, height: 18)
+                (MonseeArtwork.logo ?? NSImage(systemSymbolName: "scope", accessibilityDescription: nil))?
+                    .draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
                 if running {
-                    NSColor(srgbRed: 0.06, green: 0.43, blue: 0.42, alpha: 1).setFill()
+                    NSColor(srgbRed: 0.67, green: 0.93, blue: 0.86, alpha: 1).setFill()
                     NSBezierPath(ovalIn: NSRect(x: 13, y: 13, width: 4, height: 4)).fill()
                 }
                 return true
@@ -543,7 +542,7 @@ enum StatusIcon {
             }
             return true
         }
-        img.isTemplate = !running
+        img.isTemplate = !MonseeApp.active && !running
         return img
     }
 }

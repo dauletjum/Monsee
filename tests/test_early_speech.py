@@ -5,7 +5,7 @@ def test_first_spoken_sentence_waits_for_a_finished_clause():
     assert first_spoken_sentence('say "FixtureApp is open') == ""
     assert first_spoken_sentence('say "FixtureApp is open. Search is') == "FixtureApp is open."
     assert first_spoken_sentence('answer "The Search button is visible. OPTICAL') == "The Search button is visible."
-    assert first_spoken_sentence('click 10 10\n') == ""
+    assert first_spoken_sentence("click 10 10\n") == ""
 
 
 def test_unspoken_tail_keeps_only_what_was_not_said_yet():

@@ -46,6 +46,26 @@ from ..decide.base import Decider
 from ..open_links import SCHEME
 from ..providers.base import Message, Provider, ProviderError, blip_delay, next_step, unreadable_reply
 
+from ..redact import error_text
+from ..safety.gate import (
+    AX_FOCUS_FAILED,
+    CHORD_MODIFIERS,
+    FOCUS_KEYS,
+    MODIFIER_KEYS,
+    SafetyGate,
+    Verdict,
+    leaves_field_at,
+)
+from ..safety.acting import acting
+from ..safety.killswitch import KillSwitch
+from ..tasks import TaskStore
+from ..telemetry import Telemetry
+from ..types import Frame
+from ..platforms import resolve_platform
+from .prompt import build_context, system_prompt
+from .stream_guard import StreamGuard
+
+
 _SPOKEN_LINE = re.compile(r'^(say|answer)\s+"(.*)$', re.S)
 _SENTENCE_END = re.compile(r"^(.+?[.!?])(?:\s+|$)")
 
@@ -86,24 +106,7 @@ def unspoken_tail(full: str, spoken: str) -> str:
     if full.startswith(spoken):
         return full[len(spoken) :].strip()
     return full
-from ..redact import error_text
-from ..safety.gate import (
-    AX_FOCUS_FAILED,
-    CHORD_MODIFIERS,
-    FOCUS_KEYS,
-    MODIFIER_KEYS,
-    SafetyGate,
-    Verdict,
-    leaves_field_at,
-)
-from ..safety.acting import acting
-from ..safety.killswitch import KillSwitch
-from ..tasks import TaskStore
-from ..telemetry import Telemetry
-from ..types import Frame
-from ..platforms import resolve_platform
-from .prompt import build_context, system_prompt
-from .stream_guard import StreamGuard
+
 
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
 # How long a run or batch that ends on an error, a cancel or a closed
@@ -1800,7 +1803,9 @@ class Brain:
             if self._frames_held_now() or (self.frame_ready and not self.frame_ready(frame)):
                 return 0, True
             current = self.elements.for_frame(frame.width, frame.height) if self.elements else None
-            screen = ScreenContext.for_frame(frame, current if current is not None and current.frame_seq == frame.seq else snapshot)
+            screen = ScreenContext.for_frame(
+                frame, current if current is not None and current.frame_seq == frame.seq else snapshot
+            )
             self.table = screen.accessibility
         table = self.table
         request_t = self.clock.now()

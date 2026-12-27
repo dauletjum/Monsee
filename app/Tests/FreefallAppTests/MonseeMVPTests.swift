@@ -15,6 +15,26 @@ import FreefallCore
         #expect(!ScreenDescribe.wantsExactRead("Что на фото слева?"))
     }
 
+    @Test func ownSettingsCommandsUseTheLocalEntryPoint() {
+        let id = UUID().uuidString
+        let store = UserDefaults(suiteName: id)!
+        defer { store.removePersistentDomain(forName: id) }
+        let state = AppState(store: store, localOnly: true)
+        state.voiceOn = false
+        var opened = 0
+        var closed = 0
+        state.showMonseeSettings = { opened += 1 }
+        state.closeMonseeSettings = { closed += 1 }
+        state.ask("Открой настройки Monsee.", fromSpeech: true)
+        state.ask("Close settings.")
+        state.ask("Open Settings", replay: true)
+        #expect(opened == 1)
+        #expect(closed == 1)
+        #expect(MonseeControl.resolve("Open Monsee") == .openPanel)
+        #expect(MonseeControl.resolve("Открой настройки macOS") == nil)
+        #expect(MonseeControl.resolve("Разреши доступ Monsee") == nil)
+    }
+
     @Test func defaultsAndConsent() {
         let id = UUID().uuidString
         let preferences = UserDefaults(suiteName: id)!

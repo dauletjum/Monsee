@@ -111,9 +111,10 @@ def test_private_frame_ocr_is_merged_in_the_planner_without_action_ids():
             assert frame is not None and frame.meta.get("screen_ocr")
             assert frame.meta["screen_ocr"][0].text == "Off scope"
 
-        async with server_client(
-            mode="dry-run", target_app="FixtureApp", capture="screen", platform="macos"
-        ) as (ws, session):
+        async with server_client(mode="dry-run", target_app="FixtureApp", capture="screen", platform="macos") as (
+            ws,
+            session,
+        ):
             await send(
                 ws,
                 "media.frame.meta",

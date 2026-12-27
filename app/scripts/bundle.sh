@@ -28,7 +28,7 @@ cd "$(dirname "$0")/.."
 
 CONFIG="${FREEFALL_CONFIG:-release}"
 SIGN_ID="${FREEFALL_SIGN_ID:-}"
-OUT="build"
+OUT="${FREEFALL_BUNDLE_OUT:-build}"
 # A secure timestamp needs a certificate Apple's timestamp server accepts; a local one has none.
 TIMESTAMP="--timestamp"
 SIGN_KC=""
@@ -119,6 +119,7 @@ make_app() {
     # provider), read by the app for its defaults and the Models page.
     cp ../src/freefall/model_picks.json "$app/Contents/Resources/model_picks.json"
     cp Resources/monsee.toml "$app/Contents/Resources/monsee.toml"
+    cp ../assets/monsee-logo.png "$app/Contents/Resources/MonseeLogo.png"
     cp ../LICENSE "$app/Contents/Resources/LICENSE"
   fi
   printf 'APPL????' > "$app/Contents/PkgInfo"
@@ -146,7 +147,7 @@ plutil -lint "$OUT/Monsee.app/Contents/Info.plist" "$OUT/FixtureApp.app/Contents
 echo "==> done: $OUT/Monsee.app $OUT/FixtureApp.app $OUT/freefall-client"
 if [ -z "$SIGN_ID" ]; then
   echo "    signing: ad hoc. Each rebuild drops macOS permissions (Screen Recording, Accessibility, Microphone)."
-  echo "    make app signs with a stable identity so they stay; FREEFALL_SIGN_ID signs with a Developer ID (docs/app.md)."
+  echo "    make app signs with a stable identity so they stay; FREEFALL_SIGN_ID signs with a Developer ID (DEVELOPMENT.md)."
 elif [ "$SIGNING" = stable ] && [ "$SIGNED_WITH" != "the identity in FREEFALL_SIGN_ID" ]; then
   echo "    signing: $SIGNED_WITH."
   echo "    Why: macOS ties Screen Recording, Accessibility and Microphone to the signature, so with a stable"

@@ -27,7 +27,7 @@ from freefall.act import keys
 from freefall.elements import ElementTable
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE = ROOT / "clients/brain/lines/tests/fixtures/lines_cases.json"
+FIXTURE = ROOT / "tests/fixtures/lines_cases.json"
 SENTINEL = "⟦c⟧"
 REPR_SENTINEL = "⟦r⟧"
 ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_"

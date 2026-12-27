@@ -42,7 +42,7 @@ struct PopoverView: View {
                 sending.padding(.horizontal, 14).padding(.bottom, 10)
             }
             if MonseeApp.active {
-                MonseeModelStatus().padding(.horizontal, 14).padding(.bottom, 10)
+                MonseeModelStatus(russian: state.spoken("ru", "en") == "ru").padding(.horizontal, 14).padding(.bottom, 10)
             }
             if let offer = state.modelOffer {
                 modelOffer(offer).padding(.horizontal, 14).padding(.bottom, 10)

@@ -16,17 +16,24 @@ struct DropMark: View {
     }
 }
 
-/// Monsee mark: an open aperture, used wherever Freefall showed the Drop.
+/// The same supplied artwork is used for the app icon and product surfaces.
+enum MonseeArtwork {
+    static let logo: NSImage? = Bundle.main.url(forResource: "MonseeLogo", withExtension: "png")
+        .flatMap { NSImage(contentsOf: $0) }
+}
+
 struct MonseeMark: View {
     var size: CGFloat = 16
     var body: some View {
-        ZStack {
-            Circle().stroke(P.canopy, lineWidth: max(1.4, size * 0.09))
-            Circle().stroke(P.canopyDeep, lineWidth: max(1.1, size * 0.07))
-                .padding(size * 0.22)
-            Circle().fill(P.canopy).frame(width: size * 0.22, height: size * 0.22)
+        Group {
+            if let logo = MonseeArtwork.logo {
+                Image(nsImage: logo).resizable().scaledToFit()
+            } else {
+                Image(systemName: "scope").resizable().scaledToFit()
+            }
         }
         .frame(width: size, height: size)
+        .clipShape(.rect(cornerRadius: size * 0.22))
         .accessibilityHidden(true)
     }
 }

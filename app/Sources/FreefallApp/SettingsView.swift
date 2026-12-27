@@ -48,8 +48,8 @@ struct SettingsView: View {
 
     @ObservedObject var state: AppState
     @ViewState var pane: Pane?
-    @State private var askHybridConsent = false
-    @State private var helperPermissions: InputReadiness.Permissions?
+    @ViewState private var askHybridConsent = false
+    @ViewState private var helperPermissions: InputReadiness.Permissions?
 
     init(state: AppState, pane: Pane = .general) {
         self.state = state
@@ -283,7 +283,7 @@ struct SettingsView: View {
     var brainSection: some View {
         Section(header: FormHeader(state.localOnly ? state.spoken("На этом Mac", "On this Mac") : "Brain")) {
             if state.localOnly {
-                MonseeModelStatus()
+                MonseeModelStatus(russian: state.spoken("ru", "en") == "ru")
                 LabeledContent(state.spoken("Соединение", "Connection")) { statusDot }
                 if case .unreachable = state.status { Button(state.spoken("Повторить", "Retry")) { state.connect() } }
                 if let note = state.brainNote { Text(MonseeNotice.message(note, russian: state.spoken("да", "no") == "да")).font(T.callout).textSelection(.enabled) }
@@ -506,10 +506,17 @@ struct SettingsView: View {
                     }
                 }
                 Text(state.sendingText + ".").font(T.callout).foregroundStyle(P.ink2)
-                Text(state.captureMode == .screen
-                     ? "Every window on the display you are using streams to the model while \(MonseeApp.name) runs, plus your voice and the text of the app you are using."
-                     : "Only that app's windows are sent; everything else is blacked out, and \(MonseeApp.name) reads and acts in that app only.")
-                    .font(T.callout).foregroundStyle(P.ink2)
+                if state.localOnly {
+                    Text(state.captureMode == .screen
+                         ? state.spoken("Monsee анализирует видимый экран на этом Mac.", "Monsee analyzes the visible screen on this Mac.")
+                         : state.spoken("Monsee анализирует только выбранное приложение на этом Mac.", "Monsee analyzes only the selected app on this Mac."))
+                        .font(T.callout).foregroundStyle(P.ink2)
+                } else {
+                    Text(state.captureMode == .screen
+                         ? "Every window on the display you are using streams to the model while \(MonseeApp.name) runs, plus your voice and the text of the app you are using."
+                         : "Only that app's windows are sent; everything else is blacked out, and \(MonseeApp.name) reads and acts in that app only.")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                }
                 if state.companion.memoryEnabled {
                     Text(state.shownRecipients.isEmpty ? Disclosure.memoryLocal : Disclosure.memorySent)
                         .font(T.callout).foregroundStyle(P.ink2)

@@ -434,7 +434,7 @@ def test_ollama_native_stream_ignores_thinking_text(offline, server, tmp_path):
         (
             json.dumps({"message": {"thinking": "say hidden", "content": ""}, "done": False})
             + "\n"
-            + json.dumps({"message": {"content": "say \"Search\"\n"}, "done": False})
+            + json.dumps({"message": {"content": 'say "Search"\n'}, "done": False})
             + "\n"
             + json.dumps({"message": {"content": ""}, "done": True})
             + "\n"
@@ -449,9 +449,9 @@ def test_ollama_think_false_recovers_answer_filed_as_thinking(offline, server, t
         200,
         "application/x-ndjson",
         (
-            json.dumps({"message": {"thinking": "<think>plan</think>\nsay \"Search\"\n", "content": ""}, "done": False})
+            json.dumps({"message": {"thinking": '<think>plan</think>\nsay "Search"\n', "content": ""}, "done": False})
             + "\n"
-            + json.dumps({"message": {"thinking": "done \"FixtureApp\"", "content": ""}, "done": True})
+            + json.dumps({"message": {"thinking": 'done "FixtureApp"', "content": ""}, "done": True})
             + "\n"
         ).encode(),
     )

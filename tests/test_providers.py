@@ -21,8 +21,12 @@ def sse(events):
 
 def ollama_chat(*chunks, done_reason="stop"):
     lines = [json.dumps({"message": {"role": "assistant", "content": chunk}, "done": False}) for chunk in chunks]
-    lines.append(json.dumps({"message": {"role": "assistant", "content": ""}, "done": True, "done_reason": done_reason}))
-    return httpx.Response(200, content=("\n".join(lines) + "\n").encode(), headers={"content-type": "application/x-ndjson"})
+    lines.append(
+        json.dumps({"message": {"role": "assistant", "content": ""}, "done": True, "done_reason": done_reason})
+    )
+    return httpx.Response(
+        200, content=("\n".join(lines) + "\n").encode(), headers={"content-type": "application/x-ndjson"}
+    )
 
 
 @pytest.fixture
@@ -215,7 +219,11 @@ def test_ollama_gateway_uses_a_separate_key_env(mock, monkeypatch, tmp_path):
     # public #1276, #1285: an Ollama gateway and an OpenAI-compatible server
     # each get their own key, at their own address.
     seen = mock(
-        lambda r: ollama_chat("ok") if r.url.path.endswith("/api/chat") else sse([{"choices": [{"delta": {"content": "ok"}}]}])
+        lambda r: (
+            ollama_chat("ok")
+            if r.url.path.endswith("/api/chat")
+            else sse([{"choices": [{"delta": {"content": "ok"}}]}])
+        )
     )
     monkeypatch.setenv("OLLAMA_API_KEY", "fixture-ollama")
     monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "fixture-compatible")

@@ -79,9 +79,7 @@ class ScreenContext:
             if key and not any(_same_position(observation.rect, other) for other in known.get(key, [])):
                 extra.append(observation)
                 known.setdefault(key, []).append(observation.rect)
-        return cls(
-            frame.seq, frame.meta["screen_app"], frame.width, frame.height, frame.t, table, tuple(extra)
-        )
+        return cls(frame.seq, frame.meta["screen_app"], frame.width, frame.height, frame.t, table, tuple(extra))
 
     def ocr_lines(self, space: str) -> list[str]:
         lines = []

@@ -92,7 +92,7 @@ extension OnboardingView {
         VStack(alignment: .leading, spacing: 16) {
             firstLookSection
             if state.localOnly {
-                MonseeModelStatus()
+                MonseeModelStatus(russian: state.spoken("ru", "en") == "ru")
             } else {
                 signedInSection
                 manualSection

@@ -353,6 +353,9 @@ final class AppState: ObservableObject {
 
     /// Opens onboarding again (Settings > General). Set by the app delegate.
     var runOnboarding: () -> Void = {}
+    var showMonseePanel: () -> Void = {}
+    var showMonseeSettings: () -> Void = {}
+    var closeMonseeSettings: () -> Void = {}
 
     /// Shortcuts, microphone and memory (one JSON value in UserDefaults).
     @Published var companion: CompanionSettings {
@@ -1279,7 +1282,7 @@ final class AppState: ObservableObject {
             if e.code == "capture_start" || n.full != n.short { self?.showProblem(n.full) }
         }
         s.events.clock = { [weak self] c in self?.clock(c) }
-        s.events.log = { NSLog("Freefall: %@", $0) }
+        s.events.log = { NSLog("%@: %@", MonseeApp.name, $0) }
     }
 
     /// `replay`: History's "Replay in Dry-run". The title may have been written
@@ -1304,6 +1307,11 @@ final class AppState: ObservableObject {
             return
         }
         if !replay, SpokenTask.direct(t) == .repeatAnswer { repeatLastAnswer(); draft = ""; return }
+        if !replay, localOnly, let control = MonseeControl.resolve(t) {
+            draft = ""
+            applyMonseeControl(control)
+            return
+        }
         if !disclosureAccepted {
             needsDisclosure = true
             showDisclosure()
@@ -1328,6 +1336,39 @@ final class AppState: ObservableObject {
         foreground.start { [weak self] in
             await self?.sendWhenScreenReady(t, replay: replay, spokenInput: fromSpeech, planner: true)
         }
+    }
+
+    private func applyMonseeControl(_ control: MonseeControl) {
+        let reply: String
+        switch control {
+        case .openPanel:
+            showMonseePanel()
+            reply = spoken("Окно Monsee открыто.", "Monsee is open.")
+        case .openSettings:
+            showMonseeSettings()
+            reply = spoken("Настройки Monsee открыты.", "Monsee settings are open.")
+        case .closeSettings:
+            closeMonseeSettings()
+            reply = spoken("Настройки закрыты.", "Settings are closed.")
+        case .speechOn:
+            voiceOn = true
+            reply = spoken("Озвучивание включено.", "Spoken answers are on.")
+        case .speechOff:
+            voiceOn = false
+            reply = spoken("Озвучивание выключено.", "Spoken answers are off.")
+        case .resume:
+            resumeFromStop()
+            reply = spoken("Готов к новой команде.", "Ready for your next command.")
+        case .help:
+            reply = spoken(
+                "Скажите «Покажи окно», «Открой настройки», «Закрой настройки», «Включи озвучивание», «Выключи озвучивание», «Стоп» или «Продолжи».",
+                "Say Show window, Open settings, Close settings, Turn speech on, Turn speech off, Stop, or Resume."
+            )
+        }
+        answer = reply
+        answerNote = nil
+        answerIsProblem = false
+        speakNow(reply)
     }
 
     func offerAdvice() {
@@ -1702,7 +1743,8 @@ final class AppState: ObservableObject {
             return
         }
         let ok = await runInstant(command, clickTarget: target)
-        await speakTaskOutcome(lead: ok ? done : failed, problem: !ok)
+        let needsDescription = !ok || job != .downloads
+        await speakTaskOutcome(lead: ok ? done : failed, problem: !ok, describe: needsDescription)
     }
 
     private func translateSelection() async {

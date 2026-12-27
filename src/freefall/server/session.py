@@ -651,7 +651,9 @@ class Session:
         tags dropped, a stop word stops, anything else is the user's task)."""
         await self.listen(b"", transcript=text, **routing)
 
-    async def listen(self, pcm, early=None, transcript: str | None = None, *, route_transcript=False, request_id=None, hybrid=False):
+    async def listen(
+        self, pcm, early=None, transcript: str | None = None, *, route_transcript=False, request_id=None, hybrid=False
+    ):
         try:
             failure = None
             text = transcript
@@ -814,9 +816,11 @@ class Session:
                 # were released (instant commands).
                 self.request_pointer = _point(d.get("pointer"))
                 early, self.early = self.early, None
-                options = {"route_transcript": True} if (
-                    d.get("route_transcript") is True and "route_transcript" in self.capabilities
-                ) else {}
+                options = (
+                    {"route_transcript": True}
+                    if (d.get("route_transcript") is True and "route_transcript" in self.capabilities)
+                    else {}
+                )
                 self.transcription = asyncio.create_task(self.listen(bytes(self.audio), early, **options))
                 self.audio.clear()
             case "input.text.append":
@@ -1189,12 +1193,21 @@ class Session:
         if request_id:
             self.request_ids[t.id] = request_id
         if (
-            hybrid and request_id and user and not routine and key is None and provider is None
-            and self.owner and not self.local and self.mode == "drive" and os.getenv("MONSEE_LOCAL_APP") == "1"
+            hybrid
+            and request_id
+            and user
+            and not routine
+            and key is None
+            and provider is None
+            and self.owner
+            and not self.local
+            and self.mode == "drive"
+            and os.getenv("MONSEE_LOCAL_APP") == "1"
         ):
             from ..brain.hybrid import MODEL, HybridPlanner
 
             if self.cfg.provider == MODEL:
+
                 async def route_status(detail):
                     if self.current == t.id and not self.stopping:
                         await self.emit("computer.label.updated", label="Thinking", detail=detail)

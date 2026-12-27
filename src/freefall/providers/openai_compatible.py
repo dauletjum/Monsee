@@ -96,11 +96,7 @@ class OpenAICompatibleProvider:
         # Ollama 0.40's qwen3-vl-thinking renderer ignores think=false unless
         # the assistant turn starts with an empty think block. Instruct
         # models return an empty reply if that prefill is present.
-        if (
-            self.think_off
-            and _needs_think_prefill(self.model)
-            and (not out or out[-1]["role"] != "assistant")
-        ):
+        if self.think_off and _needs_think_prefill(self.model) and (not out or out[-1]["role"] != "assistant"):
             out.append({"role": "assistant", "content": "<think>\n\n</think>\n"})
         payload: dict = {
             "model": self.model,
@@ -111,7 +107,9 @@ class OpenAICompatibleProvider:
             # counts toward num_predict. Instruct models keep the configured limit.
             "options": {
                 "temperature": 0.2,
-                "num_predict": max(max_tokens, 2048) if self.think_off and _needs_think_prefill(self.model) else max_tokens,
+                "num_predict": max(max_tokens, 2048)
+                if self.think_off and _needs_think_prefill(self.model)
+                else max_tokens,
             },
         }
         if self.think_off:

@@ -40,6 +40,8 @@ Hold the Talk shortcut shown in the main window, or type a request.
 
 An optional Arduino Uno controller supports four commands over USB. S4 describes the screen, S8 records a command, S12 repeats the answer and S16 stops the current task.
 
+To control Monsee itself, say or type **“Open settings”**, **“Close settings”**, **“Turn speech off”** or **“Show window”**. The same controls work in Russian.
+
 ## Local processing and Premium
 
 After setup, core features work offline. Qwen3-VL 4B runs through Ollama, Parakeet v3 recognizes speech and Piper reads replies aloud. Screen images and voice recordings stay on your Mac.

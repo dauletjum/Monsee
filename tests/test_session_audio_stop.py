@@ -14,16 +14,19 @@ from freefall.server.session import HEADER, Session
 from test_server import frame
 
 
-@pytest.mark.parametrize(("text", "opt_in", "capability", "event", "starts"), [
-    ("Open Safari", True, True, {"text": "Open Safari"}, False),
-    ("Открой Finder и прочитай имена файлов", True, True, {"text": "Открой Finder и прочитай имена файлов"}, False),
-    ("Подтверждаю", True, True, {"text": "Подтверждаю"}, False),
-    ("stop", True, True, {"text": "stop", "stop": True}, False),
-    ("стоп", True, True, {"text": "стоп", "stop": True}, False),
-    ("[BLANK_AUDIO]", True, True, None, False),
-    ("Open Safari", True, False, None, True),
-    ("Open Safari", False, True, None, True),
-])
+@pytest.mark.parametrize(
+    ("text", "opt_in", "capability", "event", "starts"),
+    [
+        ("Open Safari", True, True, {"text": "Open Safari"}, False),
+        ("Открой Finder и прочитай имена файлов", True, True, {"text": "Открой Finder и прочитай имена файлов"}, False),
+        ("Подтверждаю", True, True, {"text": "Подтверждаю"}, False),
+        ("stop", True, True, {"text": "stop", "stop": True}, False),
+        ("стоп", True, True, {"text": "стоп", "stop": True}, False),
+        ("[BLANK_AUDIO]", True, True, None, False),
+        ("Open Safari", True, False, None, True),
+        ("Open Safari", False, True, None, True),
+    ],
+)
 def test_push_to_talk_is_routed_once_before_any_planner(monkeypatch, text, opt_in, capability, event, starts):
     async def run():
         s = Session(Config(provider="fake", decider="fake", stt="fake"), ws=None)

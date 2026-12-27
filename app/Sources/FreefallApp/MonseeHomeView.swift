@@ -2,7 +2,7 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
-/// Monsee's main window for a blind user: large spoken controls, no hidden status.
+/// The voice command window. Its controls also work with the keyboard and VoiceOver.
 struct MonseeHomeView: View {
     @ObservedObject var state: AppState
     var openSettings: () -> Void = {}
@@ -12,25 +12,32 @@ struct MonseeHomeView: View {
     }
 
     @FocusState private var focus: Control?
-    @State private var confirmation: BuddyModel.Confirm?
+    @ViewState private var confirmation: BuddyModel.Confirm?
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 18) {
                 header
-                actionRow
-                describeButton
                 if let confirmation { confirmationBlock(confirmation) }
-                askField
+                VStack(alignment: .leading, spacing: 12) {
+                    askField
+                    actionRow
+                    Text(shortcutHint)
+                        .font(.callout)
+                        .foregroundStyle(muted)
+                }
+                .padding(14)
+                .background(card, in: RoundedRectangle(cornerRadius: 18))
                 answerBlock
-                speakToggle
                 footer
             }
-            .padding(22)
+            .padding(20)
         }
-        .frame(width: 420)
+        .frame(width: 428)
         .frame(maxHeight: maximumHeight)
-        .background(P.surface)
+        .background(LinearGradient(colors: [Color(red: 0.09, green: 0.14, blue: 0.21), canvas],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing))
+        .preferredColorScheme(.dark)
         .defaultFocus($focus, .command)
         .task {
             if confirmation == nil { focus = .command }
@@ -46,25 +53,40 @@ struct MonseeHomeView: View {
         }
     }
 
+    private let canvas = Color(red: 0.07, green: 0.09, blue: 0.16)
+    private let card = Color(red: 0.11, green: 0.15, blue: 0.23)
+    private let muted = Color(red: 0.74, green: 0.80, blue: 0.87)
+    private let mint = Color(red: 0.66, green: 0.88, blue: 0.84)
+    private let alert = Color(red: 1, green: 0.68, blue: 0.69)
+
     private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                MonseeMark(size: 28).accessibilityHidden(true)
-                Text("Monsee 2").font(.system(size: 26, weight: .semibold)).foregroundStyle(P.ink)
+        HStack(alignment: .center, spacing: 12) {
+            MonseeMark(size: 50)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Monsee")
+                    .font(.system(size: 27, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .accessibilityAddTraits(.isHeader)
+                Text(modelLine)
+                    .font(.callout)
+                    .foregroundStyle(muted)
             }
-            Text(statusLine)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(P.ink)
-                .accessibilityAddTraits(.isHeader)
-            Text(modelLine)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(P.ink2)
-            Text(shortcutHint)
-                .font(.system(size: 13))
-                .foregroundStyle(P.ink2)
+            Spacer(minLength: 4)
+            HStack(spacing: 6) {
+                Circle().fill(state.status == .connected ? mint : alert)
+                    .frame(width: 6, height: 6)
+                    .accessibilityHidden(true)
+                Text(statusLine)
+                    .font(.callout.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(mint)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(mint.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Monsee. \(statusLine). \(modelLine). \(shortcutHint)")
+        .accessibilityLabel("Monsee. \(statusLine). \(modelLine)")
         .onAppear { state.refreshModelStatus() }
     }
 
@@ -90,67 +112,55 @@ struct MonseeHomeView: View {
             state.voiceOn.toggle()
             if state.voiceOn { state.speakNow(state.spoken("Речь включена", "Speech on")) }
         } label: {
-            Text(state.voiceOn ? state.spoken("Речь включена", "Speech on") : state.spoken("Речь выключена", "Speech off"))
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(state.voiceOn ? .white : P.ink)
-                .frame(maxWidth: .infinity)
-                .frame(height: 48)
-                .background(RoundedRectangle(cornerRadius: 12).fill(state.voiceOn ? OB.action : P.surfaceSunken))
+            Image(systemName: state.voiceOn ? "speaker.wave.2.fill" : "speaker.slash")
+                .frame(width: 30, height: 30)
+                .background(card, in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(state.spoken("Озвучивание ответов", "Spoken answers"))
         .accessibilityValue(state.voiceOn ? state.spoken("Включено", "On") : state.spoken("Выключено", "Off"))
-        .accessibilityHint(state.spoken("Включает или выключает голос Monsee.", "Turns Monsee speech on or off."))
         .accessibilityAddTraits(state.voiceOn ? .isSelected : [])
-    }
-
-    private var describeButton: some View {
-        keyboardButton(.describe) {
-            state.ask(state.spoken("Опиши экран", "Describe this screen"))
-        } label: {
-            Text(state.spoken("Опиши экран", "Describe screen"))
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .frame(height: 56)
-                .background(RoundedRectangle(cornerRadius: 14).fill(OB.action))
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint(state.spoken("Рассказывает, что сейчас на экране.", "Speaks what is on the screen."))
+        .help(state.spoken("Озвучивание ответов", "Spoken answers"))
     }
 
     private var actionRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 6) {
             keyboardButton(.talk) {
                 state.listening ? state.stopListening() : state.startListening()
             } label: {
-                Text(state.listening ? state.spoken("Хватит слушать", "Stop listening") : state.spoken("Говорить", "Talk"))
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(P.ink)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 48)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(P.surfaceSunken))
+                actionLabel(state.listening ? state.spoken("Готово", "Finish") : state.spoken("Говорить", "Talk"),
+                            icon: state.listening ? "stop.circle" : "mic.fill", foreground: canvas, fill: mint)
             }
             .buttonStyle(.plain)
-            .accessibilityHint(state.listening
-                ? state.spoken("Завершает запись и отправляет команду.", "Finishes recording and sends the request.")
-                : state.spoken("Начинает запись. Нажмите снова, чтобы отправить команду.", "Starts recording. Activate it again to send the request."))
+            .accessibilityHint(state.spoken("Начинает или завершает запись команды.", "Starts or finishes recording the request."))
+
+            keyboardButton(.describe) {
+                state.ask(state.spoken("Опиши экран", "Describe this screen"))
+            } label: {
+                actionLabel(state.spoken("Опиши экран", "Describe screen"), icon: "eye", foreground: mint, fill: mint.opacity(0.10))
+            }
+            .buttonStyle(.plain)
 
             keyboardButton(.stop) {
                 if state.label == .paused { state.resumeFromStop() } else { state.stop() }
             } label: {
-                Text(state.label == .paused ? state.spoken("Продолжить", "Continue") : state.spoken("Стоп", "Stop"))
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 48)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(state.label == .paused ? OB.action : Color(nsColor: NSColor(hex: 0xA51C39))))
+                let paused = state.label == .paused
+                actionLabel(paused ? state.spoken("Продолжить", "Continue") : state.spoken("Стоп", "Stop"),
+                            icon: paused ? "play.fill" : "stop.fill", foreground: paused ? mint : alert,
+                            fill: (paused ? mint : alert).opacity(0.12))
             }
             .buttonStyle(.plain)
-            .accessibilityHint(state.label == .paused
-                ? state.spoken("Позволяет дать новую команду.", "Leaves pause so the next command can run.")
-                : state.spoken("Прерывает речь, запись и текущую задачу.", "Stops speech, recording and the current task."))
+            .accessibilityHint(state.spoken("Останавливает речь, запись и задачу или снимает паузу.", "Stops speech, recording and the task, or resumes from pause."))
         }
+    }
+
+    private func actionLabel(_ text: String, icon: String, foreground: Color, fill: Color) -> some View {
+        Label(text, systemImage: icon)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(foreground)
+            .padding(.horizontal, 5)
+            .frame(maxWidth: .infinity, minHeight: 42)
+            .background(fill, in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func confirmationBlock(_ confirmation: BuddyModel.Confirm) -> some View {
@@ -174,83 +184,104 @@ struct MonseeHomeView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(P.surfaceSunken, in: RoundedRectangle(cornerRadius: 12))
+        .background(card, in: RoundedRectangle(cornerRadius: 12))
     }
 
     private var answerBlock: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(state.answerIsProblem ? state.spoken("Что случилось", "What happened") : state.spoken("Последний ответ", "Last answer"))
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(P.ink2)
-                .accessibilityAddTraits(.isHeader)
-            Text(state.spokenAnswer ?? state.spoken("Ответа пока нет.", "No answer yet."))
-                .font(.system(size: 17))
-                .foregroundStyle(P.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-            if state.premiumEnabled && state.answerIsProblem && !state.describing && confirmation == nil {
-                keyboardButton(.advice, enabled: !state.requestingAdvice) { state.offerAdvice() } label: {
-                    Text(state.spoken("Совет GPT", "Ask GPT"))
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text(state.answerIsProblem ? state.spoken("Что случилось", "What happened") : state.spoken("Последний ответ", "Last answer"))
+                    .font(.headline)
+                    .foregroundStyle(state.answerIsProblem ? alert : muted)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                if state.spokenAnswer != nil {
+                    keyboardButton(.repeatAnswer) { state.repeatLastAnswer() } label: {
+                        Label(state.spoken("Повторить", "Repeat"), systemImage: "arrow.counterclockwise")
+                            .font(.callout)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(mint)
+                    .accessibilityLabel(state.spoken("Повторить ответ", "Repeat answer"))
                 }
             }
-            keyboardButton(.repeatAnswer, enabled: state.spokenAnswer != nil) {
-                state.repeatLastAnswer()
-            } label: {
-                Text(state.spoken("Повторить ответ", "Repeat answer"))
+            if let answer = state.spokenAnswer {
+                Text(answer).foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            } else {
+                Text(state.spoken("Ответ появится здесь.", "Answers appear here."))
+                    .foregroundStyle(muted)
             }
-                .buttonStyle(.plain)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(P.ink)
-                .accessibilityHint(state.spoken("Зачитывает последний ответ Monsee.", "Speaks the last Monsee answer again."))
+            if state.premiumEnabled && state.answerIsProblem && !state.describing && confirmation == nil {
+                keyboardButton(.advice, enabled: !state.requestingAdvice) { state.offerAdvice() } label: {
+                    Label(state.spoken("Совет GPT", "Ask GPT"), systemImage: "sparkle")
+                }
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(card, in: RoundedRectangle(cornerRadius: 16))
     }
 
     private var askField: some View {
-        VStack(alignment: .trailing, spacing: 6) {
-            TextField(state.spoken("Спроси или дай команду", "Ask a question or give a command"), text: $state.draft)
-            .textFieldStyle(.plain)
-            .font(.system(size: 17))
-            .foregroundStyle(P.ink)
-            .focused($focus, equals: .command)
-            .onSubmit { state.ask(state.draft) }
-            .padding(.horizontal, 14)
-            .frame(height: 48)
-            .background(RoundedRectangle(cornerRadius: 12).fill(P.surfaceSunken))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(focus == .command ? P.canopy : P.hairline, lineWidth: focus == .command ? 2 : 1))
-            .accessibilityLabel(state.spoken("Спроси или дай команду", "Ask a question or give a command"))
-            keyboardButton(.send, enabled: !state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+        let prompt = state.spoken("Спроси или дай команду", "Ask a question or give a command")
+        let ready = !state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return HStack(spacing: 8) {
+            ZStack(alignment: .leading) {
+                if state.draft.isEmpty {
+                    Text(prompt).foregroundStyle(muted)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                TextField("", text: $state.draft)
+                    .textFieldStyle(.plain)
+                    .foregroundStyle(.white)
+                    .focused($focus, equals: .command)
+                    .onSubmit { state.ask(state.draft) }
+                    .accessibilityLabel(prompt)
+            }
+            keyboardButton(.send, enabled: ready) {
                 state.ask(state.draft)
                 focus = .command
             } label: {
-                Text(state.spoken("Отправить", "Send"))
+                Image(systemName: "arrow.up").font(.headline)
+                    .foregroundStyle(ready ? canvas : muted)
+                    .frame(width: 32, height: 32)
+                    .background(ready ? mint : card, in: RoundedRectangle(cornerRadius: 8))
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(state.spoken("Отправить", "Send"))
         }
+        .padding(.leading, 12)
+        .padding([.vertical, .trailing], 5)
+        .background(canvas, in: RoundedRectangle(cornerRadius: 11))
+        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(focus == .command ? mint : muted.opacity(0.32)))
     }
 
     private var footer: some View {
-        HStack {
+        HStack(spacing: 12) {
             keyboardButton(.settings, action: openSettings) {
-                Text(state.spoken("Настройки", "Settings"))
+                Label(state.spoken("Настройки", "Settings"), systemImage: "gearshape")
             }
-                .buttonStyle(.plain)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(P.ink)
+            .buttonStyle(.plain)
             Spacer()
-            keyboardButton(.quit) {
-                NSApp.terminate(nil)
-            } label: {
-                Text(state.spoken("Выйти", "Quit"))
+            speakToggle
+            keyboardButton(.quit) { NSApp.terminate(nil) } label: {
+                Image(systemName: "power").frame(width: 30, height: 30)
+                    .background(card, in: RoundedRectangle(cornerRadius: 8))
             }
-                .buttonStyle(.plain)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(P.ink)
+            .buttonStyle(.plain)
+            .accessibilityLabel(state.spoken("Выйти", "Quit"))
+            .help(state.spoken("Выйти из Monsee", "Quit Monsee"))
         }
+        .foregroundStyle(muted)
     }
 
     private var shortcutHint: String {
         let talk = state.companion.talk.display
-        return state.spoken("Удерживайте \(talk), чтобы говорить. Дважды Esc — стоп.",
-                            "Hold \(talk) to talk. Press Escape twice to stop.")
+        return state.spoken("Удерживайте \(talk), чтобы говорить · Esc дважды — стоп",
+                            "Hold \(talk) to talk · Escape twice to stop")
     }
 
     private var statusLine: String {
@@ -262,7 +293,7 @@ struct MonseeHomeView: View {
         case .unreachable: return state.spoken("Нет связи", "Not reachable")
         case .connected:
             let label = state.menuBarActivity.displayLabel
-            if label == .paused { return state.spoken("Остановлено. Можно снова говорить или описать экран.", "Stopped. Talk or describe to continue.") }
+            if label == .paused { return state.spoken("На паузе", "Paused") }
             if label == .idle { return state.spoken("Готов", "Ready") }
             if label == .thinking { return state.spoken("Смотрю", "Looking") }
             if label == .working { return state.spoken("Делаю", "Acting") }

@@ -43,10 +43,11 @@ extension OnboardingView {
                                    }))
                     }
                     Button { state.playTestReply() } label: {
-                        Label("Play a test reply", systemImage: "speaker.wave.2.fill").labelStyle(.titleAndIcon)
+                        Label(testVoiceTitle, systemImage: "speaker.wave.2.fill").labelStyle(.titleAndIcon)
                     }
                     .buttonStyle(OBSecondaryButton())
-                    .obControl("Play a test reply", hint: "Speaks one sample line in the chosen voice. No microphone needed.")
+                    .obControl(testVoiceTitle,
+                               hint: state.spoken("Микрофон для примера не нужен.", "The sample does not need the microphone."))
                 }
                 Text(voiceNote).font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
             }
@@ -54,7 +55,14 @@ extension OnboardingView {
         .onAppear { if !isStatic { speech.refresh() } }
     }
 
+    private var testVoiceTitle: String {
+        state.localOnly ? state.spoken("Прослушать пример", "Play a test reply") : "Play a test reply"
+    }
+
     var voiceNote: String {
+        if state.localOnly {
+            return state.spoken("Monsee озвучивает ответы на этом Mac.", "Monsee speaks replies on this Mac.")
+        }
         if state.voiceEngine == .system { return "Spoken on this Mac. Nothing leaves it." }
         return state.keyIsSaved("OPENAI_API_KEY")
             ? "Each reply's text goes to OpenAI." : "Needs an OpenAI key. Until then it speaks on this Mac."
@@ -90,7 +98,11 @@ extension OnboardingView {
     }
 
     var speechNote: String {
-        state.speechModel.isEmpty
+        if state.localOnly {
+            return state.spoken("Monsee распознаёт речь на этом Mac. Модель можно сменить в настройках голоса.",
+                                "Monsee recognizes speech on this Mac. You can change the model in Voice settings.")
+        }
+        return state.speechModel.isEmpty
             ? "Nothing downloads until you pick a model. You can continue without one and pick it later in Settings > Voice."
             : "Your voice stays on this Mac, so Live mode stays off. The text of what you say still goes to your model."
     }

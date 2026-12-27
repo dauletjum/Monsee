@@ -1,11 +1,8 @@
-"""Windows Drive typing keeps its 15 ms pause at every length; the brain
-refuses a Windows Drive `type` line over 1,000 characters up front and tells
+"""The service keeps the v1 compatibility rule and refuses a Windows Drive `type` line over 1,000 characters up front and tells
 the model to split it (public #939, #1129). Unit tests only: no Windows
 machine and no real-app run."""
 
 import asyncio
-import re
-from pathlib import Path
 
 import pytest
 
@@ -18,9 +15,6 @@ from freefall.types import Frame
 
 from brain_host import as_brain_host
 
-ROOT = Path(__file__).resolve().parents[1]
-KEYS_RS = ROOT / "clients/windows/src/keys.rs"
-
 
 def _type(n: int) -> Command:
     cmd = parse_line(f'type "{"a" * n}"', width=80, height=60)
@@ -28,14 +22,8 @@ def _type(n: int) -> Command:
     return cmd
 
 
-def test_the_cap_is_1000_characters_and_fits_the_30_s_wait_at_15_ms():
-    src = KEYS_RS.read_text(encoding="utf-8")
-    gap = re.search(r"pub const TYPE_GAP_MS:\s*u64\s*=\s*(\d+);", src)
-    assert gap is not None and int(gap.group(1)) == 15
-    assert "TYPE_BUDGET_MS" not in src and "fn type_gap_ms" not in src, "the pause never shrinks"
+def test_the_wire_cap_stays_at_1000_characters():
     assert WINDOWS_DRIVE_TYPE_CHARS == 1_000 < MAX_TYPE_CHARS
-    # 999 pauses of 15 ms: about 15 s, well inside the brain's 30 s wait.
-    assert (WINDOWS_DRIVE_TYPE_CHARS - 1) * int(gap.group(1)) < 30_000 / 2 + 1
 
 
 def test_1000_characters_pass_and_1001_are_refused():

@@ -102,6 +102,26 @@ enum MonseeRoute: Equatable {
     }
 }
 
+/// Exact local commands from typed input or the user's recorded speech.
+enum MonseeControl {
+    case openPanel, openSettings, closeSettings, speechOn, speechOff, resume, help
+
+    static func resolve(_ text: String) -> Self? {
+        let words = text.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+        if ["открой монси", "открой monsee", "open monsee"].contains(words) { return .openPanel }
+        switch SpokenTask.bare(text) {
+        case "покажи окно", "открой окно", "show window", "open window": return .openPanel
+        case "открой настройки", "покажи настройки", "open settings", "show settings": return .openSettings
+        case "закрой настройки", "close settings": return .closeSettings
+        case "включи озвучивание", "включи голос", "turn speech on", "enable speech": return .speechOn
+        case "выключи озвучивание", "выключи голос", "turn speech off", "disable speech": return .speechOff
+        case "продолжи", "продолжить", "resume": return .resume
+        case "какие команды ты знаешь", "покажи команды", "команды", "show commands", "what can i say": return .help
+        default: return nil
+        }
+    }
+}
+
 enum MonseeNotice {
     static func message(_ text: String, russian: Bool) -> String {
         let s = text.lowercased()
