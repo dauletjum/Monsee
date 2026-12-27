@@ -35,6 +35,16 @@ import Testing
         #expect(!ScreenDescribe.wantsExactRead(ScreenDescribe.afterFailedCommand(russian: true)))
     }
 
+    @Test func failureDiagnosisDistinguishesPendingPermissionFromDenial() {
+        let russian = ScreenDescribe.prompt(for: ScreenDescribe.afterFailedCommand(russian: true))
+        let english = ScreenDescribe.prompt(for: ScreenDescribe.afterFailedCommand(russian: false))
+        #expect(russian.contains("Ожидающий запрос ещё не означает отказ"))
+        #expect(russian.contains("точно назови приложение и вид доступа"))
+        #expect(english.contains("A pending prompt does not mean access was denied"))
+        #expect(english.contains("only if they are legible"))
+        #expect(!ScreenDescribe.prompt(for: "Describe this screen").contains("permission prompt"))
+    }
+
     @Test func aListPromptAsksForEveryVisibleItem() {
         let prompt = ScreenDescribe.prompt(for: "назови какие видео в ленте")
         #expect(prompt.contains("назови все пункты") || prompt.contains("Назови все пункты") || prompt.contains("по одному в строке"))

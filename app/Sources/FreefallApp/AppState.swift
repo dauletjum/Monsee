@@ -1702,8 +1702,8 @@ final class AppState: ObservableObject {
             command = "open \"Downloads\""
             done = spoken("Открыл Загрузки.", "Opened Downloads.")
             failed = spoken(
-                "Не удалось подтвердить открытие папки «Загрузки». Если macOS спрашивает доступ, выберите «Разрешить» и повторите команду.",
-                "I couldn't confirm that Downloads opened. If macOS asks for access, choose Allow and repeat the command."
+                "Не удалось подтвердить открытие папки «Загрузки».",
+                "I couldn't confirm that Downloads opened."
             )
         case .closeWindow:
             command = "press cmd+w"
