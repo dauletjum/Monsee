@@ -49,6 +49,7 @@ struct SettingsView: View {
     @ObservedObject var state: AppState
     @ViewState var pane: Pane?
     @State private var askHybridConsent = false
+    @State private var helperPermissions: InputReadiness.Permissions?
 
     init(state: AppState, pane: Pane = .general) {
         self.state = state
@@ -459,6 +460,40 @@ struct SettingsView: View {
 
     var privacy: some View {
         Form {
+            Section(header: FormHeader(state.spoken("Настройка с помощником", "Setup with a helper"))) {
+                let granted = helperPermissions ?? state.currentPermissions()
+                Text(state.spoken(
+                    "Помощник может один раз выдать необходимые разрешения для голосового управления. macOS сохраняет выданный доступ для этой сборки Monsee.",
+                    "A helper can grant the permissions for voice control once. macOS keeps the grants for this build of Monsee."
+                )).font(T.callout)
+                permissionRow(state.spoken("Микрофон", "Microphone"), mic.status == .authorized) {
+                    Task {
+                        await mic.resolve { PermissionsModel.open("Privacy_Microphone") }
+                        refreshHelperPermissions()
+                    }
+                }
+                .disabled(mic.requesting)
+                permissionRow(state.spoken("Запись экрана", "Screen Recording"), granted.screenRecordingWorks) {
+                    PermissionsModel.open("Privacy_ScreenCapture")
+                }
+                permissionRow(state.spoken("Управление Mac", "Control your Mac"), granted.accessibility) {
+                    PermissionsModel.open("Privacy_Accessibility")
+                }
+                if let note = ControlPermission.note() {
+                    Text(note).font(T.callout).foregroundStyle(P.ink2)
+                }
+                if let stale = InputReadiness.staleGrantNote(granted) {
+                    Text(stale).font(T.callout).foregroundStyle(P.ink2)
+                }
+                Button(state.spoken("Открыть «Файлы и папки»", "Open Files and Folders")) {
+                    PermissionsModel.open("Privacy_FilesAndFolders")
+                }
+                Button(state.spoken("Проверить разрешения", "Check permissions"), action: refreshHelperPermissions)
+            }
+            .onAppear { refreshHelperPermissions() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                refreshHelperPermissions()
+            }
             Section(header: FormHeader(state.spoken("Область анализа", "Capture area"))) {
                 Picker(state.spoken("Анализировать", "Capture"), selection: $state.captureMode) {
                     Text(state.spoken("Весь экран", "Whole screen")).tag(CaptureMode.screen)
@@ -490,30 +525,7 @@ struct SettingsView: View {
             }
             memorySection
             appNotesSection
-            Section(header: FormHeader("Permissions")) {
-                let granted = state.currentPermissions()
-                permissionRow("Screen Recording", granted.screenRecordingWorks) {
-                    PermissionsModel.open("Privacy_ScreenCapture")
-                }
-                permissionRow(ControlPermission.name(), granted.accessibility) {
-                    PermissionsModel.open("Privacy_Accessibility")
-                }
-                if let note = ControlPermission.note() {
-                    Text(note).font(T.callout).foregroundStyle(P.ink2)
-                }
-                if let stale = InputReadiness.staleGrantNote(granted) {
-                    Text(stale).font(T.callout).foregroundStyle(P.ink2)
-                }
-                permissionRow("Microphone", mic.status == .authorized,
-                              button: mic.status == .notDetermined ? "Allow" : "Open") {
-                    Task { await mic.resolve { PermissionsModel.open("Privacy_Microphone") } }
-                }
-                .disabled(mic.requesting)
-                .onAppear { mic.refresh() }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                    mic.refresh()
-                }
-            }
+
         }
     }
 
@@ -524,11 +536,19 @@ struct SettingsView: View {
         return apps
     }
 
-    func permissionRow(_ name: String, _ ok: Bool, button: String = "Open", action: @escaping () -> Void) -> some View {
+    private func refreshHelperPermissions() {
+        mic.refresh()
+        helperPermissions = state.currentPermissions()
+    }
+
+    func permissionRow(_ name: String, _ ok: Bool, action: @escaping () -> Void) -> some View {
         LabeledContent(name) {
             HStack {
                 Image(systemName: ok ? "checkmark.circle.fill" : "circle").foregroundStyle(ok ? P.landed : P.ink3)
-                Button(button, action: action)
+                    .accessibilityHidden(true)
+                Text(ok ? state.spoken("Доступ есть", "Granted") : state.spoken("Нужен доступ", "Access needed"))
+                Button(state.spoken("Настроить", "Configure"), action: action)
+                    .accessibilityLabel(state.spoken("Настроить доступ", "Configure access") + " — " + name)
             }
         }
     }
