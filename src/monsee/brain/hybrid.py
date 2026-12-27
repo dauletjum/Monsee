@@ -217,7 +217,7 @@ def local_strategy(raw):
 async def consult(brief: Brief):
     payload = brief.payload()
     with tempfile.TemporaryDirectory() as folder:
-        provider = Advisor(model="gpt-5.4-mini", effort="low", codex_bin=chatgpt.find_codex(),
+        provider = Advisor(model="gpt-6-luna", effort="low", codex_bin=chatgpt.find_codex(),
                            workdir=folder, turn_timeout_s=8)
         provider.instructions = (
             "Plan a macOS accessibility task from anonymous semantic roles. Choose the best sequence "

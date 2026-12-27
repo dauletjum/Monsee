@@ -186,29 +186,48 @@ enum PublicWebCheck {
             if let initial = searchState(), initial.term == "solar energy", initial.offset == 0 {
                 var before = Set<String>()
                 _ = await until(8) {
-                    before = webArea().map { articlePaths(in: $0) } ?? []
+                    before = Set(webArea().map { articleLinks(in: $0).map { $0.path } } ?? [])
                     return before.count >= 3
                 }
                 let (advanced, timing) = await ask("Следующая страница результатов") {
                     searchState().map { $0.term == initial.term && $0.offset > initial.offset } == true
                 }
-                var after = Set<String>()
+                var after: [(path: String, title: String)] = []
                 if advanced {
                     _ = await until(6) {
-                        after = webArea().map { articlePaths(in: $0) } ?? []
-                        return after.subtracting(before).count >= 3
+                        after = webArea().map { articleLinks(in: $0) } ?? []
+                        return after.filter { !before.contains($0.path) && !$0.title.isEmpty }.count >= 3
                     }
                     _ = await until(8) { state.answer != nil && !state.describing }
                 }
-                let changed = !before.isEmpty && after.subtracting(before).count >= 3
+                let expected = after.filter { !before.contains($0.path) && !$0.title.isEmpty }.prefix(3)
+                let changed = !before.isEmpty && expected.count == 3
                 let answer = state.answer ?? ""
                 let outcome = answer.contains("Не нашёл единственную") ? "next_control_ambiguous_or_missing" :
                     answer.contains("Не получилось открыть") ? "open_failed" :
                     answer.contains("Не получилось нажать") ? "click_failed" :
                     answer.contains("Открыта следующая страница") ? "open_confirmed" :
                     state.answerIsProblem ? "app_reported_error" : "no_action_confirmation"
-                record("02", site: "en.wikipedia.org", status: advanced && changed && !state.answerIsProblem ? "partial" : "failed",
-                       detail: "query_and_offset_verified_\(advanced); new_result_links_verified_\(changed); start_links_\(before.count); \(outcome); reading_unchecked",
+                let navigated = advanced && changed && outcome == "open_confirmed"
+                var hits = 0
+                var readingTime: Int?
+                let resultsReadyAt = Date()
+                let freshResultsFrame = navigated ? await until(8) {
+                    (state.session?.lastScreenFrameAt ?? .distantPast) >= resultsReadyAt
+                } : false
+                if freshResultsFrame {
+                    let (complete, elapsed) = await ask("Прочитай названия первых трёх результатов поиска на текущей странице Wikipedia") {
+                        !state.describing && state.answer != nil && state.answer != answer
+                    }
+                    readingTime = elapsed
+                    if complete && !state.answerIsProblem {
+                        let spoken = " " + normalized(state.answer ?? "") + " "
+                        hits = expected.filter { spoken.contains(" " + $0.title + " ") }.count
+                    }
+                }
+                record("02", site: "en.wikipedia.org",
+                       status: navigated && hits == 3 ? "passed" : navigated ? "partial" : "failed",
+                       detail: "query_and_offset_verified_\(advanced); new_result_links_verified_\(changed); start_links_\(before.count); \(outcome); fresh_results_frame_\(freshResultsFrame); titles_verified_\(hits)_of_3; reading_ms_\(readingTime ?? -1)",
                        time: timing)
             } else {
                 record("02", site: "en.wikipedia.org", status: "blocked", detail: "initial_search_results_unverified")
@@ -546,20 +565,24 @@ enum PublicWebCheck {
         return headings
     }
 
-    private static func articlePaths(in page: AXNode) -> Set<String> {
+    private static func articleLinks(in page: AXNode) -> [(path: String, title: String)] {
         var pending = [page]
         var visited = Set<AXUIElement>()
         var paths = Set<String>()
+        var links: [(path: String, title: String)] = []
         let deadline = ProcessInfo.processInfo.systemUptime + 1.2
         while let node = pending.popLast(), visited.count < 2_000, ProcessInfo.processInfo.systemUptime < deadline {
             guard visited.insert(node.element).inserted else { continue }
             if node.role == "AXLink", let url = node.attr(kAXURLAttribute) as? URL,
                url.host == "en.wikipedia.org", url.path.hasPrefix("/wiki/"), !url.path.contains(":") {
-                paths.insert(url.path)
+                if paths.insert(url.path).inserted {
+                    let title = normalized(node.title.isEmpty ? node.label : node.title)
+                    links.append((url.path, title))
+                }
             }
             pending.append(contentsOf: node.children.reversed())
         }
-        return paths
+        return links
     }
 
     private static func normalized(_ text: String) -> String {
