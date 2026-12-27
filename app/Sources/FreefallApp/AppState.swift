@@ -1559,8 +1559,9 @@ final class AppState: ObservableObject {
             }
             freshFrameAfter = Date()
         }
-        guard let label = SpokenTask.namedClick(request),
-              let jpeg = await sharpFrame(), let mapping = session?.screenMapping else {
+        let pageLabels = SpokenTask.nextPageLabels(request)
+        let labels = SpokenTask.namedClick(request).map { [$0] } ?? pageLabels
+        guard !labels.isEmpty, let jpeg = await sharpFrame(), let mapping = session?.screenMapping else {
             await speakTaskOutcome(
                 lead: spoken("Экран сейчас недоступен.", "The screen is not available yet."),
                 problem: true, describe: false
@@ -1575,7 +1576,7 @@ final class AppState: ObservableObject {
         }
         let openingSection = SpokenTask.namedSection(request) != nil
         let resolution = await Task.detached(priority: .userInitiated) {
-            Self.namedTarget(label, pid: pid, mapping: mapping, jpeg: jpeg, openingSection: openingSection)
+            Self.namedTarget(labels, pid: pid, mapping: mapping, jpeg: jpeg, openingSection: openingSection)
         }.value
         guard !Task.isCancelled else { return }
         guard session?.screenMapping == mapping, Self.activeScreenApplication()?.pid == pid else {
@@ -1590,6 +1591,7 @@ final class AppState: ObservableObject {
             return
         }
         guard case .point(let found) = resolution else {
+            guard let label = labels.first else { return }
             await speakTaskOutcome(lead: spoken("Раздел «\(label)» открыт.", "The “\(label)” section is open."),
                                    problem: false, describe: false)
             return
@@ -1608,13 +1610,13 @@ final class AppState: ObservableObject {
         case openSection
     }
 
-    nonisolated private static func namedTarget(_ label: String, pid: pid_t, mapping: Mapping, jpeg: Data,
+    nonisolated private static func namedTarget(_ labels: [String], pid: pid_t, mapping: Mapping, jpeg: Data,
                                                openingSection: Bool) -> NamedTarget? {
         if let window = focusedActionWindow(pid: pid) {
             let bounds = window.frame
             var pending = [window]
             var visited = Set<AXUIElement>()
-            var target: (x: Int, y: Int, enabled: Bool)?
+            var target: (point: ScreenLayout.Target, enabled: Bool)?
             var openSections = 0
             let deadline = ProcessInfo.processInfo.systemUptime + 1.2
             let controls = ["AXButton", "AXLink", "AXMenuItem", "AXRow", "AXCheckBox", "AXRadioButton"]
@@ -1624,9 +1626,6 @@ final class AppState: ObservableObject {
                 let children = node.children
                 let isSection = openingSection && ["AXList", "AXTabGroup", "AXOutline"].contains(role) && !children.isEmpty
                 if controls.contains(role) || isSection {
-                    func exact(_ text: String) -> Bool {
-                        text.compare(label, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame
-                    }
                     let names = [node.title, node.label, node.value ?? ""]
                     // Some links append roles or status to their AX name.
                     // Their first visible text also serves as an exact label.
@@ -1634,7 +1633,11 @@ final class AppState: ObservableObject {
                         $0.role == "AXStaticText" && $0.frame.map { !$0.isEmpty } == true
                     }) : nil
                     let visibleName = visibleTitle.flatMap { $0.value ?? ($0.title.isEmpty ? nil : $0.title) }
-                    if names.contains(where: exact) || visibleName.map(exact) == true,
+                    if let label = labels.first(where: { label in
+                        (names + [visibleName ?? ""]).contains {
+                            $0.compare(label, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame
+                        }
+                    }),
                        let frame = node.frame, !frame.isEmpty,
                        bounds?.contains(CGPoint(x: frame.midX, y: frame.midY)) != false,
                        let point = mapping.toShot(frame.midX, frame.midY) {
@@ -1642,7 +1645,7 @@ final class AppState: ObservableObject {
                             openSections += 1
                         } else {
                             guard target == nil else { return nil }
-                            target = (point.x, point.y, node.enabled)
+                            target = (ScreenLayout.Target(text: label, x: point.x, y: point.y), node.enabled)
                         }
                     }
                 }
@@ -1652,11 +1655,21 @@ final class AppState: ObservableObject {
                 guard pending.isEmpty, openSections <= 1 else { return nil }
                 if openSections == 1 { return .openSection }
                 guard let target, target.enabled else { return nil }
-                return .point(ScreenLayout.Target(text: label, x: target.x, y: target.y))
+                return .point(target.point)
             }
         }
         let lines = ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008)
-        return ScreenLayout.exactTarget(lines: lines, label: label, width: mapping.shotW, height: mapping.shotH).map(NamedTarget.point)
+        if labels.count == 1, let label = labels.first {
+            return ScreenLayout.exactTarget(lines: lines, label: label, width: mapping.shotW,
+                                            height: mapping.shotH).map(NamedTarget.point)
+        }
+        let matching = lines.filter { line in
+            labels.contains { $0.compare(line.text.trimmingCharacters(in: .whitespaces),
+                                         options: [.caseInsensitive, .widthInsensitive]) == .orderedSame }
+        }
+        guard matching.count == 1, let match = matching.first else { return nil }
+        return ScreenLayout.exactTarget(lines: matching, label: match.text,
+                                        width: mapping.shotW, height: mapping.shotH).map(NamedTarget.point)
     }
 
     nonisolated private static func focusedActionWindow(pid: pid_t) -> AXNode? {

@@ -85,6 +85,14 @@ enum SpokenTask {
     private static let lead = #"^(?:(?:monsee|монси|hey|слушай|please|пожалуйста)[,\s]+)*"#
     private static let quoted = #"[«“"]([^«»“”"\r\n\\]+)[»”"]"#
 
+    static func nextPageLabels(_ text: String) -> [String] {
+        let requests = ["go to the next results page", "open the next results page", "next page",
+                        "перейди к следующей странице результатов", "перейди на следующую страницу",
+                        "открой следующую страницу результатов", "следующая страница"]
+        guard requests.contains(bare(text)) else { return [] }
+        return ["Next results page", "Next page", "Следующая страница результатов", "Следующая страница"]
+    }
+
     /// Exact labels only, optionally scoped to a named application.
     static func namedClick(_ text: String) -> String? {
         if let match = parts(text, lead + #"(?:click|tap|нажми|нажать)\s+(?:the\s+|кнопку\s+|ссылку\s+)?"# + quoted + #"[.!]?$"#) {

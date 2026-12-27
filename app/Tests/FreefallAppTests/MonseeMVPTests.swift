@@ -15,6 +15,33 @@ import FreefallCore
         #expect(!ScreenDescribe.wantsExactRead("Что на фото слева?"))
     }
 
+    @Test func routesVisibleComparisonsWithoutTurningThemIntoTranscription() {
+        for query in ["Which laptop on this page has the lowest price?",
+                      "Describe and compare the three laptops on this page by memory and price",
+                      "Сравни эти три ноутбука", "Найди самый дешёвый товар из списка"] {
+            #expect(MonseeRoute.resolve(query, replay: false) == .describe)
+            #expect(!ScreenDescribe.wantsExactRead(query))
+            #expect(ScreenDescribe.prompt(for: query).contains(query))
+        }
+        #expect(MonseeRoute.resolve("Найди в интернете самый дешёвый ноутбук", replay: false) != .describe)
+        #expect(MonseeRoute.resolve("Найди самый дешёвый товар в списке и купи его", replay: false) == .planner)
+    }
+
+    @Test func routesNextResultsPageToAnExplicitVisibleControl() {
+        #expect(MonseeRoute.resolve("Go to the next results page", replay: false) == .action)
+        #expect(SpokenTask.nextPageLabels("Открой следующую страницу результатов").contains("Next page"))
+        #expect(SpokenTask.nextPageLabels("Next").isEmpty)
+        #expect(SpokenTask.nextPageLabels("Next page and submit").isEmpty)
+    }
+
+    @Test func pictureQuestionsUsePixelsAndFollowTheQuestionLanguage() {
+        let query = "What is in this picture?"
+        #expect(MonseeRoute.resolve(query, replay: false) == .describe)
+        #expect(!ScreenDescribe.wantsExactRead(query))
+        #expect(!ScreenDescribe.wantsRussian(query))
+        #expect(ScreenDescribe.prompt(for: query).contains("colors and positions"))
+    }
+
     @Test func ownSettingsCommandsUseTheLocalEntryPoint() {
         let id = UUID().uuidString
         let store = UserDefaults(suiteName: id)!

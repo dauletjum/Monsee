@@ -291,12 +291,13 @@ enum ProductCheck {
             </main>
             """
             try? listHTML.write(to: listPage, atomically: true, encoding: .utf8)
+            let listOpened = Date()
             if await open(listPage, in: "com.apple.Safari") != nil {
                 func contactWindow() -> AXNode? { ax.windows.first { $0.title == listTitle } }
                 let active = await until(5) {
                     safari.isActive && (contactWindow().map { has($0, "Nobody selected") } ?? false)
                 }
-                checks["contact_fixture_open"] = active ? await waitForFixtureFrame(state) : false
+                checks["contact_fixture_open"] = active ? await waitForFixtureFrame(state, after: listOpened) : false
                 if checks["contact_fixture_open"] == true {
                     state.voiceLanguage = "ru"
                     state.ask("Выбери третий контакт слева")
@@ -306,6 +307,23 @@ enum ProductCheck {
                     state.voiceLanguage = "en"
                 }
             }
+            let imagePage = root.appendingPathComponent("image.html")
+            let imageTitle = "Monsee image check \(name)"
+            let imageHTML = """
+            <!doctype html><meta charset="utf-8"><title>\(imageTitle)</title>
+            <p style="margin: 0; font-size: 18px">Second results page</p>
+            <canvas width="420" height="320" id="art" aria-hidden="true"></canvas>
+            <script>
+              const context = document.querySelector('#art').getContext('2d');
+              context.fillStyle = 'white'; context.fillRect(0, 0, 420, 320);
+              context.fillStyle = 'red';
+              context.beginPath(); context.moveTo(210, 25); context.lineTo(145, 130);
+              context.lineTo(275, 130); context.fill();
+              context.fillStyle = 'blue';
+              context.beginPath(); context.arc(210, 225, 61, 0, 2 * Math.PI); context.fill();
+            </script>
+            """
+            try? imageHTML.write(to: imagePage, atomically: true, encoding: .utf8)
             let readPage = root.appendingPathComponent("reading.html")
             let readTitle = "Monsee reading check \(name)"
             let readHTML = """
@@ -320,14 +338,15 @@ enum ProductCheck {
                 <tr><td>Birch laptop</td><td>510</td><td>16 GB</td></tr>
                 <tr><td>Cedar laptop</td><td>680</td><td>32 GB</td></tr>
               </table>
-              <a href="#page-2" onclick="document.querySelector('main').textContent='Second results page'">Next results page</a>
+              <a href="image.html">Next results page</a>
             </main>
             """
             try? readHTML.write(to: readPage, atomically: true, encoding: .utf8)
+            let readingOpened = Date()
             if await open(readPage, in: "com.apple.Safari") != nil {
                 func readWindow() -> AXNode? { ax.windows.first { $0.title == readTitle } }
                 let active = await until(5) { safari.isActive && readWindow() != nil }
-                checks["reading_fixture_open"] = active ? await waitForFixtureFrame(state) : false
+                checks["reading_fixture_open"] = active ? await waitForFixtureFrame(state, after: readingOpened) : false
                 if checks["reading_fixture_open"] == true {
                     func readAnswer(_ request: String, key: String, agrees: (String) -> Bool) async {
                         let start = ProcessInfo.processInfo.systemUptime
@@ -347,7 +366,10 @@ enum ProductCheck {
                         $0.contains("museum opens on monday") && $0.contains("library adds a reading room")
                     }
                     await readAnswer("Which laptop on this page has the lowest price?", key: "cheapest_product_matches_fixture") {
-                        $0.contains("birch") && $0.contains("510") && !$0.contains("juniper") && !$0.contains("cedar")
+                        // Alternatives can appear in an explanation. The comparison
+                        // must still associate the minimum price with Birch.
+                        $0.range(of: #"\bbirch\b(?:(?!juniper|cedar)[\s\S])*?\b510\b"#,
+                                 options: .regularExpression) != nil
                     }
                     await readAnswer("Describe and compare the three laptops on this page by memory and price",
                                      key: "comparison_contains_fixture_facts") { answer in
@@ -359,39 +381,27 @@ enum ProductCheck {
                             return answer[range].contains(price) && answer[range].contains(memory)
                         }
                     }
+                    let imageOpened = Date()
+                    func imageWindow() -> AXNode? { ax.windows.first { $0.title == imageTitle } }
                     state.ask("Go to the next results page")
-                    checks["next_results_page_visible"] = await until(20) {
-                        readWindow().map { has($0, "Second results page") } ?? false
+                    let nextPage = await until(20) {
+                        imageWindow().map { has($0, "Second results page") } ?? false
                     }
-                }
-            }
-            let imagePage = root.appendingPathComponent("image.html")
-            let imageTitle = "Monsee image check \(name)"
-            let imageHTML = """
-            <!doctype html><meta charset="utf-8"><title>\(imageTitle)</title>
-            <canvas width="420" height="320" id="art" aria-hidden="true"></canvas>
-            <script>
-              const context = document.querySelector('#art').getContext('2d');
-              context.fillStyle = 'white'; context.fillRect(0, 0, 420, 320);
-              context.fillStyle = 'red';
-              context.beginPath(); context.moveTo(210, 25); context.lineTo(145, 130);
-              context.lineTo(275, 130); context.fill();
-              context.fillStyle = 'blue';
-              context.beginPath(); context.arc(210, 225, 61, 0, 2 * Math.PI); context.fill();
-            </script>
-            """
-            try? imageHTML.write(to: imagePage, atomically: true, encoding: .utf8)
-            if await open(imagePage, in: "com.apple.Safari") != nil {
-                let active = await until(5) {
-                    safari.isActive && ax.windows.contains { $0.title == imageTitle }
-                }
-                checks["image_fixture_open"] = active ? await waitForFixtureFrame(state) : false
-                if checks["image_fixture_open"] == true {
-                    state.ask("What is in this picture?")
-                    checks["image_visual_facts_match"] = await until(22) {
-                        guard !state.describing, !state.answerIsProblem,
-                              let text = state.answer?.lowercased() else { return false }
-                        return text.contains("red triangle") && text.contains("blue circle")
+                    checks["next_results_page_visible"] = nextPage
+                    if !nextPage {
+                        state.stop()
+                        _ = await open(imagePage, in: "com.apple.Safari")
+                    }
+                    let imageVisible = await until(5) { imageWindow() != nil && safari.isActive }
+                    checks["image_fixture_open"] = imageVisible
+                        ? await waitForFixtureFrame(state, after: imageOpened) : false
+                    if checks["image_fixture_open"] == true {
+                        state.ask("What is in this picture?")
+                        checks["image_visual_facts_match"] = await until(22) {
+                            guard !state.describing, !state.answerIsProblem,
+                                  let text = state.answer?.lowercased() else { return false }
+                            return text.contains("red triangle") && text.contains("blue circle")
+                        }
                     }
                 }
             }
@@ -518,8 +528,7 @@ enum ProductCheck {
         session.endAudio()
     }
 
-    private static func waitForFixtureFrame(_ state: AppState) async -> Bool {
-        let opened = Date()
+    private static func waitForFixtureFrame(_ state: AppState, after opened: Date) async -> Bool {
         return await until(5) {
             guard let captured = state.session?.lastScreenFrameAt else { return false }
             return captured > opened
