@@ -217,7 +217,8 @@ def local_strategy(raw):
 async def consult(brief: Brief):
     payload = brief.payload()
     with tempfile.TemporaryDirectory() as folder:
-        provider = Advisor(codex_bin=chatgpt.find_codex(), workdir=folder, turn_timeout_s=12)
+        provider = Advisor(model="gpt-5.4-mini", effort="low", codex_bin=chatgpt.find_codex(),
+                           workdir=folder, turn_timeout_s=8)
         provider.instructions = (
             "Plan a macOS accessibility task from anonymous semantic roles. Choose the best sequence "
             "for these goals and constraints. If previous strategy failed, prefer alternate routes. "
@@ -247,7 +248,7 @@ class HybridPlanner:
             return
         self.attempted = True
         try:
-            async with asyncio.timeout(9):
+            async with asyncio.timeout(5):
                 if self.abstract is None:
                     self.abstract = await classify(brain.task)
                 brief = Brief.parse(self.abstract, retry)
@@ -257,7 +258,7 @@ class HybridPlanner:
             if brain._stopping():
                 return
             await self.status("monsee.gpt")
-            async with asyncio.timeout(15):
+            async with asyncio.timeout(10):
                 hint = await consult(brief)
             if brain._stopping():
                 return

@@ -245,7 +245,8 @@ public final class Executor {
 
     public func targetPID(at point: CGPoint?) -> pid_t? {
         if let name = targetApp {
-            return Apps.find(name)?.processIdentifier
+            let pid = Apps.find(name)?.processIdentifier
+            return pid == ownPID ? nil : pid
         }
         if let p = point, let pid = Apps.pidAt(p, excluding: [ownPID]) { return pid }
         if let path = launchingPath {
@@ -256,7 +257,7 @@ public final class Executor {
             lastPID = pid
             return pid
         }
-        if let last = lastPID { return last }
+        if let last = lastPID, last != ownPID { return last }
         if let f = Apps.frontmostPID, f != ownPID { return f }
         return nil
     }
@@ -364,6 +365,15 @@ public final class Executor {
                 // A release goes where its key went down.
                 keysTo = keyPID.map { .process($0) }
             }
+            if keysTo == nil, planned.contains(where: { $0.kind == .keyDown || $0.kind == .unicode }) {
+                guard let pid = frontmostPID(), pid != ownPID else {
+                    releaseAll()
+                    return ExecOutcome(ok: false, error: "monsee_window_is_frontmost", via: "none")
+                }
+                keyGuard = { [unowned self] in self.frontmostPID() == pid }
+                keysTo = .process(pid)
+                keyPID = pid
+            }
             let t = clock.now()
             do {
                 try withOwnWindowsClickThrough(at: cursor) {
@@ -419,7 +429,15 @@ public final class Executor {
                 if e.kind == .unicode, shortcutModifierHeld || e.flags & Self.shortcutFlags != 0 {
                     throw RefusedKeys(message: Self.modifiedTypeRefused)
                 }
-                try poster.post(e, to: Self.isKey(e) ? keysTo ?? target : target)
+                let destination = Self.isKey(e) ? keysTo ?? target : target
+                if destination == .process(ownPID) {
+                    throw RefusedKeys(message: "monsee_is_not_an_action_target")
+                }
+                if destination == .system, e.kind == .mouseDown,
+                   let x = e.x, let y = e.y, Apps.pidAt(CGPoint(x: x, y: y), excluding: []) == ownPID {
+                    throw RefusedKeys(message: "monsee_is_not_an_action_target")
+                }
+                try poster.post(e, to: destination)
                 if e.kind != .sleep { postedCount += 1 }
                 let at = e.x.flatMap { x in e.y.map { CGPoint(x: x, y: $0) } }
                 // Track only events actually posted, including partial chords and drags.
@@ -944,7 +962,7 @@ public final class Executor {
         }
         if mode == .guide && !cmd.isGuideSafe { return fail(Self.guideRefusal) }
         guard let name = targetApp, let pid = Apps.find(name)?.processIdentifier else { return fail("no_target_app") }
-        guard expected.pid == pid, node.pid == pid else { return fail("off_target_element") }
+        guard pid != ownPID, expected.pid == pid, node.pid == pid else { return fail("off_target_element") }
         let now = ElementReader.snapshot(node)
         if let why = ElementCheck.changed(expected, now) { return fail("stale_target", why) }
         guard let now else { return fail("stale_target", "element gone") }

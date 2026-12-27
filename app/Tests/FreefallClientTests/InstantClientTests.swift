@@ -7,6 +7,14 @@ import Testing
 /// Instant commands and pointer tolerance on the client. Offline: nothing is
 /// opened, posted or captured (`performOpen` is replaced).
 @Suite struct InstantClientTests {
+    @Test func agentCannotTypeIntoItsOwnFrontmostWindow() {
+        let poster = RecordingPoster()
+        let executor = Executor(mode: .drive, poster: poster)
+        executor.frontmostPID = { ProcessInfo.processInfo.processIdentifier }
+        #expect(!executor.execute(.type(text: "MrBeast"), mapping: nil).ok)
+        #expect(poster.log.isEmpty)
+    }
+
     final class Opens { var calls: [(OpenTarget, Bool)] = [] }
 
     func executor(_ mode: InputMode, target: String? = nil, opens: Opens) -> Executor {

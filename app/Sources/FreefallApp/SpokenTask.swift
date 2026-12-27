@@ -171,10 +171,10 @@ enum SpokenTask {
         if single(text), let subject = parts(text, lead + #"(?:найди|найти)\s+официальный сайт\s+([^"«»“”\r\n]+)$"#)?.first {
             return "официальный сайт " + subject.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        if single(text), let query = parts(text, lead + #"введи\s+([^;"«»“”\r\n]+?)\s+в поисковик[.!?]?$"#)?.first {
+        if single(text), let query = parts(text, lead + #"(?:введи|напечатай)\s+([^;"«»“”\r\n]+?)\s+в (?:поисковик|поиск|гугл)[.!?]?$"#)?.first {
             return query
         }
-        let verb = #"(?:загугли(?:ть)?|google|найди в интернете|найди информацию(?: о| про)?|поищи в интернете|введи в поисковик|найди в поисковике|find information(?: about)?|search for)\s+"#
+        let verb = #"(?:загугли(?:ть)?|google|найди в интернете|найди информацию(?: о| про)?|поищи в интернете|введи в поисковик|введи в поиск|введи в гугл|напечатай в поисковике|найди в поисковике|find information(?: about)?|search for)\s+"#
         if let query = parts(text, lead + verb + quoted + #"[.!]?$"#)?.first { return query }
         guard single(text), let query = parts(text, lead + verb + #"([^;"«»“”\r\n]+)$"#)?.first else { return nil }
         return query.count >= 2 ? query : nil

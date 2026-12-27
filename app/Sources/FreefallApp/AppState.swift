@@ -1243,7 +1243,7 @@ final class AppState: ObservableObject {
             if self.hybridInFlight {
                 switch l.detail {
                 case "monsee.gpt": self.planningStatus = self.spoken("GPT составляет план", "GPT is planning")
-                case "monsee.applied": self.planningStatus = self.spoken("Qwen проверяет план GPT", "Qwen is checking the GPT plan")
+                case "monsee.applied": self.planningStatus = self.spoken("Qwen выполняет задачу по плану GPT", "Qwen is executing the task with the GPT plan")
                 case "monsee.fallback": self.planningStatus = self.spoken("Продолжаю локально", "Continuing locally")
                 default: self.planningStatus = nil
                 }
