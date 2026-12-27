@@ -57,6 +57,17 @@ import FreefallCore
         #expect(SpokenTask.browser("Найди официальный сайт музея и отправь ссылку") == nil)
     }
 
+    @Test func russianChannelAndSearchRequestsHaveDirectRoutes() {
+        #expect(SpokenTask.browser("Открой канал мистера биста") == .channel(name: "MrBeast", handle: "MrBeast"))
+        #expect(SpokenTask.browser("Открой канал @NASA") == .channel(name: "NASA", handle: "NASA"))
+        #expect(SpokenTask.browser("Открой канал Про космос") == .channel(name: "Про космос", handle: nil))
+        #expect(SpokenTask.browser("Введи его в поисковик") == .searchPrevious)
+        #expect(SpokenTask.browser("Введи в поисковик мистер бист") == .search("мистер бист"))
+        #expect(SpokenTask.browser("Введи мистер бист в поисковик") == .search("мистер бист"))
+        #expect(SpokenTask.browser("Открой канал мистера биста и подпишись") == nil)
+        #expect(SpokenTask.youtubeURL(name: "MrBeast", handle: "MrBeast")?.path == "/@MrBeast/videos")
+    }
+
     @Test func openingAnArticleSectionRequiresALinkInTheSameDocument() {
         let request = "Перейди к разделу «Транспорт»"
         #expect(MonseeRoute.resolve(request, replay: false) == .action)

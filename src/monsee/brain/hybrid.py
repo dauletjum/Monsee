@@ -10,6 +10,7 @@ import httpx
 
 from ..monsee_advice import Advisor
 from ..providers import chatgpt
+from ..providers.openai_compatible import MONSEE_VISION_CONTEXT
 from ..types import Message
 
 MODEL = "ollama:qwen3-vl:4b-instruct"
@@ -193,7 +194,7 @@ async def classify(task: str):
                 "stream": False,
                 "think": False,
                 "format": SCHEMA,
-                "options": {"temperature": 0, "num_predict": 180},
+                "options": {"temperature": 0, "num_predict": 180, "num_ctx": MONSEE_VISION_CONTEXT},
                 "messages": [{"role": "system", "content": instructions}, {"role": "user", "content": task}],
             },
         )

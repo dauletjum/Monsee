@@ -17,6 +17,7 @@ from ._http import _safe_error_text, model_not_found_hint, sse_json
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
 OLLAMA_PORT = 11434
+MONSEE_VISION_CONTEXT = 8192
 # Thinking off on Ollama. /v1/chat/completions reads `reasoning_effort`
 # ("none" turns thinking off; GPT-OSS maps it to "low"); the native /api/chat
 # reads `think`. Ollama ignores fields it does not know, so both are sent and
@@ -114,6 +115,10 @@ class OpenAICompatibleProvider:
         }
         if self.think_off:
             payload["think"] = False
+        if self.model.lower() == "qwen3-vl:4b-instruct":
+            # The planner's instructions, AX/OCR and one image already
+            # exceed Ollama's common 4096-token default.
+            payload["options"]["num_ctx"] = MONSEE_VISION_CONTEXT
         return payload
 
     def ollama_chat_url(self) -> str:

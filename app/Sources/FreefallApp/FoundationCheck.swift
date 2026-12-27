@@ -261,6 +261,7 @@ final class FoundationCheck {
             "stream": true,
             "think": false,
             "keep_alive": "10m",
+            "options": ["num_ctx": MonseeApp.modelContext],
             "messages": messages,
         ]
         var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/chat")!)

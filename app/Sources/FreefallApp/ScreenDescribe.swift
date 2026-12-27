@@ -801,6 +801,7 @@ enum ScreenDescribe {
             "options": [
                 "temperature": isPictureQuestion(request) ? 0.0 : 0.2,
                 "num_predict": tokenLimit(for: request),
+                "num_ctx": MonseeApp.modelContext,
             ],
             "messages": [[
                 "role": "user",
@@ -1028,6 +1029,7 @@ enum ScreenDescribe {
             "model": MonseeApp.model,
             "stream": false,
             "think": false,
+            "options": ["num_ctx": MonseeApp.modelContext],
             "messages": [["role": "user", "content": prompt]],
         ]
         var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/chat")!)

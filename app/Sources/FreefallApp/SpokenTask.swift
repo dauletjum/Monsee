@@ -7,6 +7,8 @@ enum SpokenTask {
         case openBrowser
         case openURL(String)
         case search(String)
+        case searchPrevious
+        case channel(name: String, handle: String?)
     }
 
     enum Direct: Equatable {
@@ -148,6 +150,17 @@ enum SpokenTask {
            components.user == nil, components.password == nil {
             return .openURL(url)
         }
+        if ["введи его в поисковик", "введи это в поисковик", "найди его в поисковике",
+            "поискать его в гугле", "search for it", "search it"].contains(bare(text)) {
+            return .searchPrevious
+        }
+        if single(text), let name = parts(text, lead + #"(?:открой|open)(?: the)?\s+(?:(?:ютуб|youtube)\s+)?(?:канал|channel)\s+([^"«»“”\r\n]+?)[.!?]?$"#)?.first {
+            let normalized = bare(name).replacingOccurrences(of: " ", with: "")
+            let known: [String: String] = ["мистербист": "MrBeast", "мистерабиста": "MrBeast", "mrbeast": "MrBeast"]
+            let handle = name.range(of: #"^@[A-Za-z0-9_.-]{3,30}$"#, options: .regularExpression) != nil
+                ? String(name.dropFirst()) : known[normalized]
+            return .channel(name: handle ?? name, handle: handle)
+        }
         if let query = searchQuery(in: text) { return .search(query) }
         if ["открой браузер", "открыть браузер", "open browser", "open the browser",
             "open safari", "открой safari", "открой сафари"].contains(bare(text)) { return .openBrowser }
@@ -158,7 +171,10 @@ enum SpokenTask {
         if single(text), let subject = parts(text, lead + #"(?:найди|найти)\s+официальный сайт\s+([^"«»“”\r\n]+)$"#)?.first {
             return "официальный сайт " + subject.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        let verb = #"(?:загугли(?:ть)?|google|найди в интернете|найди информацию(?: о| про)?|find information(?: about)?|search for)\s+"#
+        if single(text), let query = parts(text, lead + #"введи\s+([^;"«»“”\r\n]+?)\s+в поисковик[.!?]?$"#)?.first {
+            return query
+        }
+        let verb = #"(?:загугли(?:ть)?|google|найди в интернете|найди информацию(?: о| про)?|поищи в интернете|введи в поисковик|найди в поисковике|find information(?: about)?|search for)\s+"#
         if let query = parts(text, lead + verb + quoted + #"[.!]?$"#)?.first { return query }
         guard single(text), let query = parts(text, lead + verb + #"([^;"«»“”\r\n]+)$"#)?.first else { return nil }
         return query.count >= 2 ? query : nil
@@ -173,12 +189,30 @@ enum SpokenTask {
         return url.string?.replacingOccurrences(of: "+", with: "%2B")
     }
 
+    static func youtubeURL(name: String, handle: String?) -> URL? {
+        var url = URLComponents()
+        url.scheme = "https"
+        url.host = "www.youtube.com"
+        if let handle, handle.range(of: #"^[A-Za-z0-9_.-]{3,30}$"#, options: .regularExpression) != nil {
+            url.path = "/@\(handle)/videos"
+        } else {
+            url.path = "/results"
+            url.queryItems = [URLQueryItem(name: "search_query", value: name)]
+        }
+        return url.url
+    }
+
     /// What to say when a task stops. The English brain note is not enough for a blind user.
     static func failure(note: String, steps: [String], russian: Bool) -> String {
         let did = steps.filter { !$0.isEmpty }.suffix(4).joined(separator: ", ")
         if russian {
             let why: String
-            if note.localizedCaseInsensitiveContains("denied") || note.localizedCaseInsensitiveContains("failed") {
+            if note.localizedCaseInsensitiveContains("exceed_context_size")
+                || note.localizedCaseInsensitiveContains("available context size") {
+                why = "локальной модели не хватило места для данных этой задачи"
+            } else if note.localizedCaseInsensitiveContains("Model call failed") {
+                why = "локальная модель не смогла ответить"
+            } else if note.localizedCaseInsensitiveContains("denied") || note.localizedCaseInsensitiveContains("failed") {
                 why = "команда не выполнилась"
             } else if note.localizedCaseInsensitiveContains("repeat") {
                 why = "одни и те же действия повторялись без результата"

@@ -127,6 +127,15 @@ def test_openrouter_and_compatible(mock, monkeypatch):
     assert "authorization" not in seen[1].headers
 
 
+def test_monsee_vision_requests_its_context_instead_of_the_ollama_default(mock, monkeypatch):
+    seen = mock(lambda r: ollama_chat("wait 1\n"))
+    cfg = cfg_with(monkeypatch)
+    collect(get_provider("ollama:qwen3-vl:4b-instruct", cfg), images=())
+    assert json.loads(seen[0].content)["options"]["num_ctx"] == 8192
+    collect(get_provider("ollama:llava", cfg), images=())
+    assert "num_ctx" not in json.loads(seen[1].content)["options"]
+
+
 def test_ollama_uses_ollama_api_key_when_set(mock, monkeypatch):
     # public #1276, #1283.
     seen = mock(lambda r: ollama_chat("wait 1\n"))

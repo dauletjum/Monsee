@@ -7,6 +7,7 @@ public enum MonseeApp {
     public static let active = Bundle.main.bundleIdentifier == identifier
     public static var name: String { active ? "Monsee" : "Freefall" }
     public static let model = "qwen3-vl:4b-instruct"
+    public static let modelContext = 8192
     public static let ollamaURL = "http://127.0.0.1:11434/v1"
     public static let brainURL = "ws://127.0.0.1:8782/v1/session"
     public static var support: URL {

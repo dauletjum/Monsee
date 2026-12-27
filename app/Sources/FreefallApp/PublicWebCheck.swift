@@ -22,6 +22,7 @@ enum PublicWebCheck {
         defer { defaults.removePersistentDomain(forName: profile) }
         HistoryStore.enabled = false
         let microphoneTest = ProcessInfo.processInfo.environment["MONSEE_PUBLIC_WEB_MIC"] == "1"
+        let digitalTest = ProcessInfo.processInfo.environment["MONSEE_PUBLIC_WEB_PCM"] == "1"
         let audioProbe = AudioProbe()
         let state = AppState(store: defaults, mic: microphoneTest ? MeasuredMicrophone(audioProbe) : MicStreamer())
         state.captureMode = .app
@@ -48,7 +49,7 @@ enum PublicWebCheck {
         var sectionProbe: [String: Int]?
         let selected = Set((ProcessInfo.processInfo.environment["MONSEE_PUBLIC_WEB_CASES"] ?? "")
             .split(separator: ",").map(String.init))
-        guard selected.isSubset(of: ["01", "02", "03", "04", "26"]) else {
+        guard selected.isSubset(of: ["01", "02", "03", "04", "25", "26"]) else {
             return ["passed": false, "blocked": "unknown_case_id"]
         }
         func shouldRun(_ id: String) -> Bool { selected.isEmpty || selected.contains(id) }
@@ -271,6 +272,41 @@ enum PublicWebCheck {
         }
 
         let photo = URL(string: "https://upload.wikimedia.org/wikipedia/commons/d/d7/Tour_Eiffel_illumin%C3%A9e.jpg")!
+        if shouldRun("25"), await select(URL(string: "https://www.google.com/")!) {
+            state.voiceLanguage = "ru"
+            let command = "Открой канал мистера биста"
+            func channelVisible() -> Bool {
+                guard let page = currentURL() else { return false }
+                return page.host == "www.youtube.com" && page.path.lowercased() == "/@mrbeast/videos"
+            }
+            let channel: Bool
+            let channelMs: Int
+            var voice = "text"
+            if digitalTest {
+                let started = ProcessInfo.processInfo.systemUptime
+                voice = await routeDigitalSpeech(state, phrase: command)
+                channel = voice == "recognized" ? await until(22) { channelVisible() } : false
+                channelMs = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
+            } else {
+                (channel, channelMs) = await ask(command, untilDone: channelVisible)
+            }
+            _ = await until(5) { state.answer != nil && !state.describing }
+            let channelConfirmed = channel && !state.answerIsProblem
+            let (search, searchMs) = await ask("Введи его в поисковик") {
+                guard let page = currentURL(), page.host == "www.google.com", page.path == "/search" else { return false }
+                return URLComponents(url: page, resolvingAgainstBaseURL: true)?.queryItems?.contains {
+                    $0.name == "q" && $0.value == "MrBeast"
+                } == true
+            }
+            _ = await until(5) { state.answer != nil && !state.describing }
+            let searchConfirmed = search && !state.answerIsProblem
+            record("25", site: "youtube.com, google.com", status: channelConfirmed && searchConfirmed ? "passed" : "failed",
+                   detail: "channel_input_\(voice); channel_listing_verified_\(channel); channel_confirmed_\(channelConfirmed); follow_up_search_verified_\(search); search_confirmed_\(searchConfirmed); video_not_played",
+                   time: channelMs + searchMs)
+        } else if shouldRun("25") {
+            record("25", site: "youtube.com, google.com", status: "blocked", detail: "initial_browser_unavailable")
+        }
+
         if shouldRun("26"), await select(photo) {
             state.voiceLanguage = "ru"
             let (complete, timing) = await ask("Что изображено на этой фотографии?") {
@@ -287,7 +323,7 @@ enum PublicWebCheck {
             if microphoneTest {
                 microphone = await checkMicrophone(state, command: "Что изображено на этой фотографии?", audio: audioProbe)
             }
-            if ProcessInfo.processInfo.environment["MONSEE_PUBLIC_WEB_PCM"] == "1" {
+            if digitalTest {
                 digitalSpeech = await checkDigitalSpeech(state)
             }
         } else if shouldRun("26") {
@@ -311,8 +347,7 @@ enum PublicWebCheck {
 
     /// A separate test when sound is routed to headphones. Audio is injected
     /// after the hardware capture point, through the production speech path.
-    private static func checkDigitalSpeech(_ state: AppState) async -> String {
-        let phrase = "Опиши фото"
+    private static func routeDigitalSpeech(_ state: AppState, phrase: String) async -> String {
         guard let session = state.session,
               let pcm = try? await VoiceCheck.synthesize(phrase, locale: Locale(identifier: "ru-RU")),
               !pcm.isEmpty else { return "fixture_unavailable" }
@@ -341,6 +376,12 @@ enum PublicWebCheck {
         session.endAudio()
         guard await until(12, { recognized }) else { return "not_recognized" }
         if usedFallback { return "recognized_using_on_device_fallback" }
+        return "recognized"
+    }
+
+    private static func checkDigitalSpeech(_ state: AppState) async -> String {
+        let status = await routeDigitalSpeech(state, phrase: "Опиши фото")
+        guard status == "recognized" else { return status }
         let complete = await until(20) { !state.describing && state.answer != nil }
         return complete && !state.answerIsProblem && normalized(state.answer ?? "").contains("эйфел")
             ? "recognized_and_answer_verified" : "recognized"

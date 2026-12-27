@@ -1218,6 +1218,7 @@ final class AppState: ObservableObject {
         if localOnly {
             s.events.transcribed = { [weak self, weak s] text, stop in
                 guard let self, let s, self.session === s else { return }
+                guard !self.listening || stop || SpokenTask.isStop(text) else { return }
                 if stop || SpokenTask.isStop(text) { self.stop() }
                 else { self.ask(text, fromSpeech: true) }
             }
@@ -1271,6 +1272,18 @@ final class AppState: ObservableObject {
         }
         s.events.error = { [weak self, weak s] e in
             guard let s, self?.session === s else { return }
+            if let self, self.localOnly, ["audio", "audio_empty", "audio_busy"].contains(e.code) {
+                guard !self.listening else { return }
+                if e.code == "audio_empty" || e.message == "No speech heard" {
+                    self.showProblem(self.spoken("Я не расслышал команду. Удерживайте кнопку до конца фразы.",
+                                                 "I did not hear a command. Hold the button until you finish speaking."))
+                    return
+                }
+                if e.code == "audio_busy" {
+                    self.showProblem(self.spoken("Предыдущая запись ещё распознаётся.", "The previous recording is still being transcribed."))
+                    return
+                }
+            }
             if e.code == "insert" || e.code == "bad_event" { self?.insertFinished(ok: false, dryRun: false) }
             // The overlay shows the short line (ClientSession); when that
             // line could not say it all, the card has the whole reason.
@@ -1935,29 +1948,60 @@ final class AppState: ObservableObject {
     }
 
     private func runBrowser(_ job: SpokenTask.Browser) async {
-        let ok: Bool
-        let lead: String
         switch job {
         case .openBrowser:
-            ok = await runInstant("open Safari")
-            lead = ok ? spoken("Открыл Safari.", "Opened Safari.") : spoken("Не получилось открыть браузер.", "Could not open the browser.")
-        case .openURL(let url):
-            ok = await runInstant("open \"\(url)\"")
-            lead = ok ? spoken("Открыл ссылку.", "Opened the link.") : spoken("Не получилось открыть ссылку.", "Could not open the link.")
+            let requested = await runInstant("open Safari")
+            let visible = Self.activeScreenApplication()?.app.bundleIdentifier == "com.apple.Safari"
+            await speakTaskOutcome(lead: visible ? spoken("Открыл Safari.", "Opened Safari.") :
+                requested ? spoken("Отправил команду открытия Safari.", "I asked Safari to open.") :
+                    spoken("Не удалось открыть браузер.", "Could not open the browser."),
+                problem: !visible && !requested, describe: !visible && !requested)
+        case .openURL(let address):
+            await openBrowserPage(URL(string: address),
+                                  verified: spoken("Ссылка открыта.", "The link is open."),
+                                  submitted: spoken("Запрос на открытие ссылки отправлен.", "I sent the link to the browser."))
         case .search(let query):
-            guard let url = SpokenTask.searchURL(query) else {
-                showProblem(spoken("Не получилось собрать поисковый запрос.", "Could not build the search."))
+            lastBrowserQuery = query
+            await performWebSearch(query)
+        case .searchPrevious:
+            guard let query = lastBrowserQuery else {
+                await speakTaskOutcome(lead: spoken("Что именно найти в поисковике?", "What would you like me to look up?"),
+                                       problem: false, describe: false)
                 return
             }
-            if Self.activeScreenApplication()?.app.bundleIdentifier != "com.apple.Safari" {
-                _ = await runInstant("open Safari")
-            }
-            ok = await runInstant("open \"\(url)\"")
-            lead = ok
-                ? spoken("Ищу: \(query).", "Searching for \(query).")
-                : spoken("Не получилось выполнить поиск.", "Could not run the search.")
+            await performWebSearch(query)
+        case let .channel(name, handle):
+            lastBrowserQuery = name
+            await openBrowserPage(SpokenTask.youtubeURL(name: name, handle: handle),
+                                  verified: handle == nil ? spoken("Открыты результаты поиска канала на YouTube.",
+                                                                  "The YouTube channel search is open.") :
+                                      spoken("Канал \(name) открыт.", "The \(name) channel is open."),
+                                  submitted: spoken("Отправил запрос в YouTube.", "I sent the request to YouTube."))
         }
-        await speakTaskOutcome(lead: lead, problem: !ok)
+    }
+
+    private var lastBrowserQuery: String?
+
+    private func performWebSearch(_ query: String) async {
+        await openBrowserPage(SpokenTask.searchURL(query).flatMap(URL.init(string:)),
+                              verified: spoken("Открыты результаты поиска.", "The search results are open."),
+                              submitted: spoken("Поисковый запрос отправлен.", "I sent the search query to the browser."))
+    }
+
+    private func openBrowserPage(_ url: URL?, verified: String, submitted: String) async {
+        guard let url, !Task.isCancelled else { return }
+        let requested = await runInstant("open \"\(url.absoluteString)\"")
+        guard !Task.isCancelled else { return }
+        let visible: Bool
+        if let app = Self.activeScreenApplication(), session?.permitsScreenTarget(pid: app.pid) == true {
+            visible = await verifiedPage(url, pid: app.pid)
+        } else {
+            visible = false
+        }
+        let problem = !visible && !requested
+        await speakTaskOutcome(lead: visible ? verified :
+            requested ? submitted : spoken("Не удалось подтвердить открытие страницы.", "I could not verify the page opened."),
+            problem: problem, describe: problem)
     }
 
     private func sharpFrame() async -> Data? {
@@ -2456,13 +2500,13 @@ final class AppState: ObservableObject {
             return
         }
         resumeFromStop()
-        cue("Tink")
         mic.deviceID = chosenMicrophone
         session?.beginTalk()
         beginAudioCapture(requiresLive: false)
         do {
             try mic.start()
             listening = true
+            cue("Tink")
             if overlay.model.confirm == nil { overlay.model.set(state: .listening) }
         } catch {
             endAudioCapture()
