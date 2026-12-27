@@ -69,6 +69,77 @@ import FreefallCore
         #expect(!ScreenDescribe.sameDocument(URL(string: "https://example.org/article?edition=other#transport")!, page))
     }
 
+    @Test func numberedTableOfContentsLabelsStillNeedAnExactTitle() {
+        #expect(ScreenDescribe.sectionLabel("10 Транспорт", matches: "Транспорт"))
+        #expect(ScreenDescribe.sectionLabel("10.1. Метрополитен", matches: "Метрополитен"))
+        #expect(!ScreenDescribe.sectionLabel("10 Транспорт Алма-Аты", matches: "Транспорт"))
+        #expect(!ScreenDescribe.sectionLabel("2026", matches: "2025"))
+    }
+
+    @Test func readingASpecificSectionParagraphKeepsTheRequestedScope() {
+        let request = "Прочитай первый абзац раздела «Транспорт» на этой странице"
+        #expect(ScreenDescribe.paragraphSection(request) == "Транспорт")
+        #expect(!ScreenDescribe.wantsExactRead(request))
+        #expect(ScreenDescribe.prompt(for: request).contains("Прочитай только этот абзац"))
+    }
+
+    @Test func resultPaginationKeepsTheQueryAndMovesForward() {
+        let current = URL(string: "https://en.wikipedia.org/w/index.php?title=Special:Search&search=solar%20energy")!
+        let next = URL(string: "https://en.wikipedia.org/w/index.php?title=Special:Search&search=solar+energy&offset=20")!
+        #expect(MonseeRoute.resolve("Следующая страница результатов", replay: false) == .action)
+        #expect(SpokenTask.nextPageLabels("Следующая страница результатов и открой сайт").isEmpty)
+        #expect(ScreenDescribe.isNextSearchPage(next, after: current))
+        #expect(!ScreenDescribe.isNextSearchPage(current, after: next))
+        #expect(!ScreenDescribe.isNextSearchPage(URL(string: "https://en.wikipedia.org/w/index.php?search=wind&offset=20")!,
+                                               after: current))
+        #expect(!ScreenDescribe.isNextSearchPage(URL(string: "https://example.org/w/index.php?search=solar+energy&offset=20")!,
+                                               after: current))
+        #expect(!ScreenDescribe.isNextSearchPage(URL(string: "https://en.wikipedia.org/wiki/Results?search=solar+energy&offset=20")!,
+                                               after: current))
+    }
+
+    @Test func wikipediaPaginationRequiresTheDisplayedRangeAndMoreResults() throws {
+        let page = URL(string: "https://en.wikipedia.org/w/index.php?title=Special%3ASearch&search=solar+energy")!
+        let result = try #require(ScreenDescribe.nextWikipediaResults(after: page, range: "Results 1 – 20 of 26,227"))
+        #expect(ScreenDescribe.isNextSearchPage(result, after: page))
+        #expect(result.absoluteString.contains("offset=20"))
+        #expect(result.absoluteString.contains("search=solar+energy"))
+        #expect(ScreenDescribe.nextWikipediaResults(after: page, range: "Results 1 – 20 of 20") == nil)
+        #expect(ScreenDescribe.nextWikipediaResults(after: page, range: "Results 21 – 40 of 200") == nil)
+        #expect(ScreenDescribe.nextWikipediaResults(after: result, range: "Results 1 – 20 of 200") == nil)
+    }
+
+    @Test func navigationVerificationAcceptsBrowserQueryNormalization() {
+        let expected = URL(string: "https://en.wikipedia.org/w/index.php?search=solar%20energy&offset=20")!
+        let actual = URL(string: "https://en.wikipedia.org/w/index.php?offset=20&search=solar+energy")!
+        #expect(ScreenDescribe.pageMatches(actual, expected))
+        #expect(!ScreenDescribe.pageMatches(URL(string: "https://en.wikipedia.org/w/index.php?offset=40&search=solar+energy")!,
+                                           expected))
+    }
+
+    @Test func remoteSectionLookupIsLimitedToPublicWikipediaArticles() throws {
+        let article = try #require(URL(string: "https://ru.wikipedia.org/wiki/Алма-Ата#География"))
+        #expect(ScreenDescribe.publicWikipediaArticle(article)?.fragment == nil)
+        #expect(ScreenDescribe.publicWikipediaArticle(article)?.path == article.path)
+        #expect(ScreenDescribe.publicWikipediaArticle(URL(string: "https://ru.wikipedia.org/wiki/Служебная:Вход")!) == nil)
+        #expect(ScreenDescribe.publicWikipediaArticle(URL(string: "https://ru.wikipedia.org/wiki/Алма-Ата?token=private")!) == nil)
+        #expect(ScreenDescribe.publicWikipediaArticle(URL(string: "https://example.org/wiki/Алма-Ата")!) == nil)
+    }
+
+    @Test func wikipediaParagraphBelongsToTheSelectedHeading() {
+        let html = """
+        <h2 id="География">География</h2><p>Этот абзац находится в другом разделе.</p>
+        <div class="heading"><h2 id="Транспорт">Транспорт</h2></div>
+        <div role="note">Ссылка на основную статью</div>
+        <h3>Автобусы</h3><p>В городе действует <a href="/wiki/Bus">автобусная сеть</a>.<sup>[1]</sup></p>
+        <h2><span class="mw-headline" id="Промышленность">Промышленность</span></h2>
+        <h2 id="Культура">Культура</h2><p>Этот абзац не относится к промышленности.</p>
+        """
+        #expect(ScreenDescribe.wikipediaFirstParagraph(in: html, title: "Транспорт") == "В городе действует автобусная сеть.")
+        #expect(ScreenDescribe.wikipediaFirstParagraph(in: html, title: "Промышленность") == nil)
+        #expect(ScreenDescribe.wikipediaFirstParagraph(in: html, title: "Транспорт Алма-Аты") == nil)
+    }
+
     @Test func ownSettingsCommandsUseTheLocalEntryPoint() {
         let id = UUID().uuidString
         let store = UserDefaults(suiteName: id)!

@@ -1579,8 +1579,12 @@ final class AppState: ObservableObject {
             return
         }
         let openingSection = SpokenTask.namedSection(request) != nil
-        let resolution = await Task.detached(priority: .userInitiated) {
-            Self.namedTarget(labels, pid: pid, mapping: mapping, jpeg: jpeg, openingSection: openingSection)
+        let resolution = await Task.detached(priority: .userInitiated) { () -> NamedTarget? in
+            if !pageLabels.isEmpty, let window = Self.focusedActionWindow(pid: pid),
+               let link = ScreenDescribe.nextSearchURL(window: window, labels: pageLabels, jpeg: jpeg) {
+                return NamedTarget.link(link)
+            }
+            return Self.namedTarget(labels, pid: pid, mapping: mapping, jpeg: jpeg, openingSection: openingSection)
         }.value
         guard !Task.isCancelled else { return }
         guard session?.screenMapping == mapping, Self.activeScreenApplication()?.pid == pid else {
@@ -1592,6 +1596,16 @@ final class AppState: ObservableObject {
                 lead: spoken("Не нашёл единственную надпись с таким названием.", "I could not find a unique label with that name."),
                 problem: true
             )
+            return
+        }
+        if case .link(let link) = resolution {
+            _ = await runInstant("open \"\(link.absoluteString)\"")
+            let reached = await verifiedPage(link, pid: pid)
+            await speakTaskOutcome(lead: reached
+                                   ? spoken("Открыта следующая страница результатов.", "The next results page is open.")
+                                   : spoken("Не удалось подтвердить переход на следующую страницу.",
+                                            "I could not verify the next results page."),
+                                   problem: !reached, describe: !reached)
             return
         }
         guard case .point(let found) = resolution else {
@@ -1612,29 +1626,69 @@ final class AppState: ObservableObject {
     private enum NamedTarget {
         case point(ScreenLayout.Target)
         case openSection
+        case link(URL)
     }
 
     private func openSectionOnPage(_ section: String) async {
         guard await sharpFrame() != nil, let app = Self.activeScreenApplication(),
-              session?.permitsScreenTarget(pid: app.pid) == true else {
+              session?.permitsScreenTarget(pid: app.pid) == true,
+              let mapping = session?.screenMapping, let target = ProcessIdentity.of(app.pid) else {
             await speakTaskOutcome(lead: spoken("Не вижу активную страницу.", "The current page is unavailable."),
                                    problem: true, describe: false)
             return
         }
-        let url = await Task.detached(priority: .userInitiated) {
-            Self.focusedActionWindow(pid: app.pid).flatMap { ScreenDescribe.sectionURL(window: $0, title: section) }
-        }.value
+        func locateSection() async -> URL? {
+            await Task.detached(priority: .userInitiated) {
+                Self.focusedActionWindow(pid: app.pid).flatMap { ScreenDescribe.sectionURL(window: $0, title: section) }
+            }.value
+        }
+        var url = await locateSection()
+        if url == nil, !Task.isCancelled, Self.activeScreenApplication()?.pid == app.pid {
+            let toggle = await Task.detached(priority: .userInitiated) {
+                Self.focusedActionWindow(pid: app.pid).flatMap { ScreenDescribe.contentsToggle(in: $0) }
+            }.value
+            if let toggle, let point = mapping.toShot(toggle.midX, toggle.midY),
+               !Task.isCancelled, session?.screenMapping == mapping,
+               Self.activeScreenApplication()?.pid == app.pid,
+               await runInstant("click \(point.x) \(point.y)", clickTarget: target) {
+                freshFrameAfter = Date()
+                if await sharpFrame() != nil { url = await locateSection() }
+            }
+        }
+        if url == nil, !Task.isCancelled, Self.activeScreenApplication()?.pid == app.pid,
+           let page = await Task.detached(priority: .userInitiated, operation: {
+               Self.focusedActionWindow(pid: app.pid).flatMap { ScreenDescribe.pageURL(window: $0) }
+           }).value {
+            url = await ScreenDescribe.publicWikipediaSection(page, title: section)
+        }
         guard !Task.isCancelled else { return }
         guard let url, Self.activeScreenApplication()?.pid == app.pid else {
             await speakTaskOutcome(lead: spoken("Не нашёл ссылку на этот раздел страницы.",
                                                 "I could not find a link to this section of the page."), problem: true)
             return
         }
-        let opened = await runInstant("open \"\(url.absoluteString)\"")
-        await speakTaskOutcome(lead: opened
-                               ? spoken("Перехожу к разделу «\(section)».", "Opening the “\(section)” section.")
-                               : spoken("Не получилось перейти к разделу.", "Could not open the section."),
-                               problem: !opened, describe: !opened)
+        _ = await runInstant("open \"\(url.absoluteString)\"")
+        let reached = await verifiedPage(url, pid: app.pid)
+        await speakTaskOutcome(lead: reached
+                               ? spoken("Открыт раздел «\(section)».", "The “\(section)” section is open.")
+                               : spoken("Не удалось подтвердить переход к разделу.", "I could not verify the section opened."),
+                               problem: !reached, describe: !reached)
+    }
+
+    private func verifiedPage(_ expected: URL, pid: pid_t) async -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + 2
+        repeat {
+            guard !Task.isCancelled, Self.activeScreenApplication()?.pid == pid,
+                  session?.permitsScreenTarget(pid: pid) == true else { return false }
+            let address = await Task.detached(priority: .userInitiated) {
+                Self.focusedActionWindow(pid: pid).flatMap { ScreenDescribe.pageURL(window: $0) }
+            }.value
+            if let address, ScreenDescribe.pageMatches(address, expected) {
+                return Self.activeScreenApplication()?.pid == pid && !Task.isCancelled
+            }
+            try? await Task.sleep(for: .milliseconds(120))
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        return false
     }
 
     nonisolated private static func namedTarget(_ labels: [String], pid: pid_t, mapping: Mapping, jpeg: Data,
@@ -2003,6 +2057,17 @@ final class AppState: ObservableObject {
         do {
             let lead = afterOutcome ? answer : nil
             let problem = answerIsProblem
+            if let section = ScreenDescribe.paragraphSection(request),
+               let app = Self.activeScreenApplication(), session?.permitsScreenTarget(pid: app.pid) == true,
+               let page = await Task.detached(priority: .userInitiated, operation: {
+                   Self.focusedActionWindow(pid: app.pid).flatMap { ScreenDescribe.pageURL(window: $0) }
+               }).value, let paragraph = await ScreenDescribe.publicWikipediaParagraph(page, title: section),
+               await verifiedPage(page, pid: app.pid) {
+                guard !Task.isCancelled else { return }
+                await speakTaskOutcome(lead: paragraph, problem: false, describe: false)
+                return
+            }
+            guard !Task.isCancelled else { return }
             if let count = ScreenDescribe.headlineCount(request),
                let app = Self.activeScreenApplication(), session?.permitsScreenTarget(pid: app.pid) == true {
                 let headlines = await Task.detached(priority: .userInitiated) {

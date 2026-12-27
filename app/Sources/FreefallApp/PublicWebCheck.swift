@@ -21,7 +21,9 @@ enum PublicWebCheck {
         }
         defer { defaults.removePersistentDomain(forName: profile) }
         HistoryStore.enabled = false
-        let state = AppState(store: defaults)
+        let microphoneTest = ProcessInfo.processInfo.environment["MONSEE_PUBLIC_WEB_MIC"] == "1"
+        let audioProbe = AudioProbe()
+        let state = AppState(store: defaults, mic: microphoneTest ? MeasuredMicrophone(audioProbe) : MicStreamer())
         state.captureMode = .app
         state.privateApp = "Safari"
         state.voiceOn = false
@@ -41,10 +43,12 @@ enum PublicWebCheck {
         AXUIElementSetMessagingTimeout(ax.element, 0.15)
         var rows: [[String: Any]] = []
         var pageReadiness: [String: [String: Bool]] = [:]
-        var microphone: String?
+        var microphone: [String: Any]?
+        var digitalSpeech: String?
+        var sectionProbe: [String: Int]?
         let selected = Set((ProcessInfo.processInfo.environment["MONSEE_PUBLIC_WEB_CASES"] ?? "")
             .split(separator: ",").map(String.init))
-        guard selected.isSubset(of: ["01", "03", "04", "26"]) else {
+        guard selected.isSubset(of: ["01", "02", "03", "04", "26"]) else {
             return ["passed": false, "blocked": "unknown_case_id"]
         }
         func shouldRun(_ id: String) -> Bool { selected.isEmpty || selected.contains(id) }
@@ -168,6 +172,50 @@ enum PublicWebCheck {
             record("01", site: "google.com", status: "blocked", detail: "page_or_capture_unavailable")
         }
 
+        let searchPage = URL(string: "https://en.wikipedia.org/w/index.php?title=Special:Search&search=solar%20energy&fulltext=Search")!
+        if shouldRun("02"), await select(searchPage) {
+            state.voiceLanguage = "ru"
+            func searchState() -> (term: String, offset: Int)? {
+                guard let url = currentURL(), url.host == "en.wikipedia.org", url.path == "/w/index.php",
+                      let items = URLComponents(url: url, resolvingAgainstBaseURL: true)?.queryItems,
+                      let term = items.first(where: { $0.name == "search" })?.value else { return nil }
+                return (term.replacingOccurrences(of: "+", with: " "),
+                        Int(items.first(where: { $0.name == "offset" })?.value ?? "") ?? 0)
+            }
+            if let initial = searchState(), initial.term == "solar energy", initial.offset == 0 {
+                var before = Set<String>()
+                _ = await until(8) {
+                    before = webArea().map { articlePaths(in: $0) } ?? []
+                    return before.count >= 3
+                }
+                let (advanced, timing) = await ask("Следующая страница результатов") {
+                    searchState().map { $0.term == initial.term && $0.offset > initial.offset } == true
+                }
+                var after = Set<String>()
+                if advanced {
+                    _ = await until(6) {
+                        after = webArea().map { articlePaths(in: $0) } ?? []
+                        return after.subtracting(before).count >= 3
+                    }
+                    _ = await until(8) { state.answer != nil && !state.describing }
+                }
+                let changed = !before.isEmpty && after.subtracting(before).count >= 3
+                let answer = state.answer ?? ""
+                let outcome = answer.contains("Не нашёл единственную") ? "next_control_ambiguous_or_missing" :
+                    answer.contains("Не получилось открыть") ? "open_failed" :
+                    answer.contains("Не получилось нажать") ? "click_failed" :
+                    answer.contains("Открыта следующая страница") ? "open_confirmed" :
+                    state.answerIsProblem ? "app_reported_error" : "no_action_confirmation"
+                record("02", site: "en.wikipedia.org", status: advanced && changed && !state.answerIsProblem ? "partial" : "failed",
+                       detail: "query_and_offset_verified_\(advanced); new_result_links_verified_\(changed); start_links_\(before.count); \(outcome); reading_unchecked",
+                       time: timing)
+            } else {
+                record("02", site: "en.wikipedia.org", status: "blocked", detail: "initial_search_results_unverified")
+            }
+        } else if shouldRun("02") {
+            record("02", site: "en.wikipedia.org", status: "blocked", detail: "search_page_or_capture_unavailable")
+        }
+
         if shouldRun("03"), await select(URL(string: "https://www.bbc.com/news")!) {
             state.voiceLanguage = "en"
             var headings: [String] = []
@@ -197,6 +245,11 @@ enum PublicWebCheck {
                 currentURL()?.fragment?.removingPercentEncoding == "Транспорт"
             }
             if section {
+                let anchorReached = Date()
+                _ = await until(3) {
+                    currentURL()?.fragment?.removingPercentEncoding == "Транспорт"
+                        && (state.session?.lastScreenFrameAt ?? .distantPast) >= anchorReached
+                }
                 let (complete, answerMs) = await ask("Прочитай первый абзац раздела «Транспорт» на этой странице") {
                     !state.describing && state.answer != nil
                 }
@@ -207,8 +260,9 @@ enum PublicWebCheck {
                        time: navMs + answerMs)
             } else {
                 let answer = state.answer ?? ""
+                if let page = webArea() { sectionProbe = probeSection(in: page) }
                 let reason = answer.contains("Не нашёл ссылку") ? "no_same_document_transport_link" :
-                    answer.contains("Перехожу к разделу") ? "open_acknowledged_section_not_verified" :
+                    answer.contains("Не удалось подтвердить переход") ? "open_acknowledged_section_not_verified" :
                     state.answerIsProblem ? "app_reported_error" : "transport_section_not_reached"
                 record("04", site: "ru.wikipedia.org", status: "failed", detail: reason, time: navMs)
             }
@@ -230,8 +284,11 @@ enum PublicWebCheck {
             record("26", site: "upload.wikimedia.org", status: verified ? "partial" : "failed",
                    detail: "tower_\(tower); illumination_\(light); dusk_\(dusk); relative_position_unchecked",
                    time: timing)
-            if ProcessInfo.processInfo.environment["MONSEE_PUBLIC_WEB_MIC"] == "1" {
-                microphone = await checkMicrophone(state, command: "Что изображено на этой фотографии?")
+            if microphoneTest {
+                microphone = await checkMicrophone(state, command: "Что изображено на этой фотографии?", audio: audioProbe)
+            }
+            if ProcessInfo.processInfo.environment["MONSEE_PUBLIC_WEB_PCM"] == "1" {
+                digitalSpeech = await checkDigitalSpeech(state)
             }
         } else if shouldRun("26") {
             record("26", site: "upload.wikimedia.org", status: "blocked", detail: "photo_or_capture_unavailable")
@@ -247,22 +304,141 @@ enum PublicWebCheck {
             "page_readiness": pageReadiness,
         ]
         if let microphone { report["microphone_photo"] = microphone }
+        if let digitalSpeech { report["digital_parakeet_photo"] = digitalSpeech }
+        if let sectionProbe { report["wikipedia_transport_probe"] = sectionProbe }
         return report
     }
 
-    private static func checkMicrophone(_ state: AppState, command: String) async -> String {
-        guard MicStreamer.permission == .authorized, let session = state.session else { return "permission_or_session" }
+    /// A separate test when sound is routed to headphones. Audio is injected
+    /// after the hardware capture point, through the production speech path.
+    private static func checkDigitalSpeech(_ state: AppState) async -> String {
+        let phrase = "Опиши фото"
+        guard let session = state.session,
+              let pcm = try? await VoiceCheck.synthesize(phrase, locale: Locale(identifier: "ru-RU")),
+              !pcm.isEmpty else { return "fixture_unavailable" }
+        var recognized = false
+        var usedFallback = false
         let route = session.events.transcribed
+        let handleError = session.events.error
+        session.events.transcribed = { text, stop in
+            guard !stop, normalized(text) == normalized(phrase) else { return }
+            recognized = true
+            route?(text, stop)
+        }
+        session.events.error = { event in
+            if event.speech_fallback == true { usedFallback = true }
+            handleError(event)
+        }
+        defer {
+            session.events.transcribed = route
+            session.events.error = handleError
+        }
+        state.resumeFromStop()
+        session.beginTalk()
+        for (index, offset) in stride(from: 0, to: pcm.count, by: 1920).enumerated() {
+            session.sendAudio(pcm.subdata(in: offset..<min(offset + 1920, pcm.count)), seq: UInt32(index + 1))
+        }
+        session.endAudio()
+        guard await until(12, { recognized }) else { return "not_recognized" }
+        if usedFallback { return "recognized_using_on_device_fallback" }
+        let complete = await until(20) { !state.describing && state.answer != nil }
+        return complete && !state.answerIsProblem && normalized(state.answer ?? "").contains("эйфел")
+            ? "recognized_and_answer_verified" : "recognized"
+    }
+
+    private final class AudioProbe: @unchecked Sendable {
+        private let lock = NSLock()
+        private var frames = 0
+        private var samples = 0
+        private var peak = 0
+        private var energy = 0.0
+
+        func add(_ bytes: Data) {
+            lock.withLock {
+                frames += 1
+                bytes.withUnsafeBytes { raw in
+                    for i in stride(from: 0, to: raw.count - raw.count % 2, by: 2) {
+                        let value = Int(Int16(littleEndian: raw.loadUnaligned(fromByteOffset: i, as: Int16.self)))
+                        samples += 1
+                        peak = max(peak, abs(value))
+                        energy += Double(value * value)
+                    }
+                }
+            }
+        }
+
+        func snapshot() -> [String: Any] {
+            lock.withLock {
+                ["chunks": frames, "duration_ms": samples / 24, "peak_pcm16": peak,
+                 "rms_pcm16": samples > 0 ? Int((energy / Double(samples)).squareRoot()) : 0]
+            }
+        }
+    }
+
+    private final class MeasuredMicrophone: MicrophoneStreaming {
+        let input = MicStreamer()
+        let probe: AudioProbe
+        var onChunk: ((Data) -> Void)?
+        var onLevel: ((Double) -> Void)?
+        var deviceID: UInt32? {
+            get { input.deviceID }
+            set { input.deviceID = newValue }
+        }
+
+        init(_ probe: AudioProbe) { self.probe = probe }
+
+        func start() throws {
+            let downstream = onChunk
+            input.onChunk = { [probe] pcm in
+                probe.add(pcm)
+                downstream?(pcm)
+            }
+            input.onLevel = onLevel
+            try input.start()
+        }
+
+        func stop() { input.stop() }
+    }
+
+    private static func checkMicrophone(_ state: AppState, command: String, audio: AudioProbe) async -> [String: Any] {
+        guard MicStreamer.permission == .authorized, let session = state.session else {
+            return ["status": "permission_or_session"]
+        }
+        let route = session.events.transcribed
+        let originalError = session.events.error
         var matched = false
+        var transcriptQuality = "none"
+        var audioError = "none"
+        func result(_ status: String) -> [String: Any] {
+            var row = audio.snapshot()
+            row["status"] = status
+            row["transcript"] = transcriptQuality
+            row["error"] = audioError
+            return row
+        }
         session.events.transcribed = { text, stop in
             let request = normalized(text)
+            transcriptQuality = request.contains("фото") ? "photo_word" : request.isEmpty ? "none" : "other_words"
             guard !stop, request.contains("фото"), request.contains("изображ") else { return }
             matched = true
             route?(text, stop)
         }
-        defer { session.events.transcribed = route }
+        session.events.error = { event in
+            if event.code.hasPrefix("audio") {
+                audioError = event.message == "No speech heard" ? "no_speech_heard" : event.code
+            }
+            originalError(event)
+        }
+        defer {
+            session.events.transcribed = route
+            session.events.error = originalError
+        }
         state.startListening()
-        guard state.listening else { return "recording_not_started" }
+        guard state.listening else { return result("recording_not_started") }
+        guard await until(2, { (audio.snapshot()["chunks"] as? Int ?? 0) > 1 }) else {
+            state.stop()
+            return result("no_microphone_chunks")
+        }
         let speech = Process()
         speech.executableURL = URL(fileURLWithPath: "/usr/bin/say")
         speech.arguments = ["-v", "Milena", command]
@@ -270,21 +446,49 @@ enum PublicWebCheck {
             try speech.run()
         } catch {
             state.stop()
-            return "speaker_fixture_unavailable"
+            return result("speaker_fixture_unavailable")
         }
         guard await until(8, { !speech.isRunning }), speech.terminationStatus == 0 else {
             if speech.isRunning { speech.terminate() }
             state.stop()
-            return "speaker_fixture_failed"
+            return result("speaker_fixture_failed")
         }
+        try? await Task.sleep(for: .milliseconds(250))
         state.stopListening()
-        guard await until(12, { matched }) else { return "target_phrase_not_recognized" }
+        guard await until(12, { matched }) else { return result("target_phrase_not_recognized") }
         let complete = await until(20) { !state.describing && state.answer != nil }
         let answer = normalized(state.answer ?? "")
-        return complete && answer.contains("эйфел") && !state.answerIsProblem
-            ? "recognized_and_answer_verified" : "recognized_answer_not_verified"
+        return result(complete && answer.contains("эйфел") && !state.answerIsProblem
+                      ? "recognized_and_answer_verified" : "recognized_answer_not_verified")
     }
 
+    private static func probeSection(in page: AXNode) -> [String: Int] {
+        var pending = [page]
+        var counts = ["matching_links": 0, "matching_headings": 0, "anchor_urls": 0, "headings_with_id": 0]
+        var visited = Set<AXUIElement>()
+        let deadline = ProcessInfo.processInfo.systemUptime + 2
+        while let current = pending.popLast(), visited.count < 2_000,
+              ProcessInfo.processInfo.systemUptime < deadline {
+            guard visited.insert(current.element).inserted else { continue }
+            let role = current.role
+            if role == "AXLink" || role == "AXHeading" {
+                let names = [current.title, current.label, current.value ?? ""]
+                if names.contains(where: { normalized($0).contains("транспорт") }) {
+                    counts[role == "AXLink" ? "matching_links" : "matching_headings", default: 0] += 1
+                }
+                if role == "AXLink", let link = current.attr(kAXURLAttribute) as? URL,
+                   link.fragment?.removingPercentEncoding == "Транспорт" {
+                    counts["anchor_urls", default: 0] += 1
+                }
+                if role == "AXHeading", current.string("AXDOMIdentifier") == "Транспорт" {
+                    counts["headings_with_id", default: 0] += 1
+                }
+            }
+            pending.append(contentsOf: current.children.reversed())
+        }
+        counts["nodes_examined"] = visited.count
+        return counts
+    }
     private static func visibleHeadlines(in page: AXNode) -> [String] {
         var pending = [page]
         var examined = 0
@@ -299,6 +503,22 @@ enum PublicWebCheck {
             pending.append(contentsOf: node.children.reversed())
         }
         return headings
+    }
+
+    private static func articlePaths(in page: AXNode) -> Set<String> {
+        var pending = [page]
+        var visited = Set<AXUIElement>()
+        var paths = Set<String>()
+        let deadline = ProcessInfo.processInfo.systemUptime + 1.2
+        while let node = pending.popLast(), visited.count < 2_000, ProcessInfo.processInfo.systemUptime < deadline {
+            guard visited.insert(node.element).inserted else { continue }
+            if node.role == "AXLink", let url = node.attr(kAXURLAttribute) as? URL,
+               url.host == "en.wikipedia.org", url.path.hasPrefix("/wiki/"), !url.path.contains(":") {
+                paths.insert(url.path)
+            }
+            pending.append(contentsOf: node.children.reversed())
+        }
+        return paths
     }
 
     private static func normalized(_ text: String) -> String {

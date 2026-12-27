@@ -87,8 +87,10 @@ enum SpokenTask {
 
     static func nextPageLabels(_ text: String) -> [String] {
         let requests = ["go to the next results page", "open the next results page", "next page",
+                        "next search page", "show next results", "next page of results",
                         "перейди к следующей странице результатов", "перейди на следующую страницу",
-                        "открой следующую страницу результатов", "следующая страница"]
+                        "открой следующую страницу результатов", "следующая страница", "следующая страница результатов",
+                        "следующие результаты"]
         guard requests.contains(bare(text)) else { return [] }
         return ["Next results page", "Next page", "Следующая страница результатов", "Следующая страница"]
     }
