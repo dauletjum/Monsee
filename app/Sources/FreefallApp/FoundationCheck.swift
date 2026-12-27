@@ -59,8 +59,15 @@ final class FoundationCheck {
             guard MonseeApp.active, ScreenCapturer.hasPermission, AXPermission.trusted,
                   screenContext || appBundle != nil || MicStreamer.permission == .authorized else { throw Failure.permissions }
             if let appBundle { return try await realAppReport(bundle: appBundle) }
-            let fixtures = NSRunningApplication.runningApplications(withBundleIdentifier: "ai.freefall.fixture")
-            guard fixtures.count == 1, let fixture = fixtures.first else { throw Failure.fixture }
+            var readyFixture: NSRunningApplication?
+            guard try await until(timeout: 5, {
+                let fixtures = NSRunningApplication.runningApplications(withBundleIdentifier: "ai.freefall.fixture")
+                guard fixtures.count == 1, let fixture = fixtures.first else { return false }
+                let tree = AXNode.application(pid: fixture.processIdentifier)
+                guard tree.first(where: { $0.identifier == "search-field" }) != nil else { return false }
+                readyFixture = fixture
+                return true
+            }), let fixture = readyFixture else { throw Failure.fixture }
             let tree = AXNode.application(pid: fixture.processIdentifier)
             guard let field = tree.first(where: { $0.identifier == "search-field" }),
                   let search = tree.first(where: { $0.identifier == "search-button" }),

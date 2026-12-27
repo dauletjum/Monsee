@@ -119,6 +119,14 @@ enum ProductCheck {
         checks["blank_typed_request_leaves_app_idle"] = state.label != .thinking && !state.describing
         state.voiceLanguage = "ru"
         checks["home_russian_talk_button"] = await until(2) { has(selfAX, "Говорить", role: "AXButton") }
+        var settingsRequested = false
+        state.showMonseeSettings = { settingsRequested = true }
+        state.ask("Открой настройки Monsee")
+        checks["settings_command_requests_window"] = settingsRequested
+        state.ask("Включи озвучивание")
+        checks["speech_on_command_changes_setting"] = state.voiceOn
+        state.ask("Выключи озвучивание")
+        checks["speech_off_command_persists_setting"] = !state.voiceOn && !defaults.bool(forKey: "voiceOn")
         state.voiceLanguage = "en"
         home.close()
 
@@ -144,6 +152,9 @@ enum ProductCheck {
                 metrics["describe_first_text"] = (ProcessInfo.processInfo.systemUptime - t) * 1000
             }
             checks["describe_completes"] = await until(22) { !state.describing && !state.answerIsProblem && state.answer != nil }
+            let description = state.answer?.lowercased() ?? ""
+            checks["describe_names_fixture_content"] = ["orchid", "maple", "monsee test messenger"]
+                .contains { description.contains($0) }
             if checks["describe_completes"] == true {
                 metrics["describe_total"] = (ProcessInfo.processInfo.systemUptime - t) * 1000
             }
@@ -178,8 +189,12 @@ enum ProductCheck {
                 }
             }
             checks["safari_in_front_before_click"] = safari.isActive
-            state.ask("Click \"Orchid Lab\"")
+            state.ask("What changed?")
             checks["new_request_leaves_pause"] = state.label != .paused && state.session?.stopped == false
+            checks["screen_change_has_baseline"] = await until(8) {
+                state.answer?.hasPrefix("This is the first look.") == true
+            }
+            state.ask("Click \"Orchid Lab\"")
             let ended = await until(16) {
                 state.answerIsProblem || state.overlay.model.confirm != nil ||
                     (fixtureWindow().map { has($0, "Orchid conversation open") } ?? false)
@@ -207,6 +222,11 @@ enum ProductCheck {
                 fixtureWindow().map { has($0, label) } ?? false
             }
             if posted && checks["safari_click_changes_conversation"] == true {
+                state.ask("What changed?")
+                checks["screen_change_names_new_status"] = await until(8) {
+                    state.answer?.contains("Orchid conversation open") == true
+                        && state.answer?.hasPrefix("Appeared:") == true
+                }
                 state.ask("Click \"Orchid\"")
                 checks["browser_partial_label_refused"] = await until(5) { state.answerIsProblem }
                 checks["browser_partial_label_does_not_change_conversation"] = browserShows("Orchid conversation open")
@@ -253,6 +273,128 @@ enum ProductCheck {
                     !state.describing && !state.answerIsProblem && state.answer != nil
                 }
             }
+            let listPage = root.appendingPathComponent("contacts.html")
+            let listTitle = "Monsee contact check \(name)"
+            let listHTML = """
+            <!doctype html><meta charset="utf-8"><title>\(listTitle)</title>
+            <style>
+              main { font: 26px system-ui; padding: 24px; }
+              button { font: inherit; display: block; width: 220px; text-align: left; margin: 0; }
+              output { position: absolute; left: 320px; top: 95px; }
+            </style>
+            <main><h1>Contact list</h1>
+              <button onclick="result.textContent='Hazel selected'">Hazel</button>
+              <button onclick="result.textContent='Aster selected'">Aster</button>
+              <button onclick="result.textContent='Clover selected'">Clover</button>
+              <button onclick="result.textContent='Ivy selected'">Ivy</button>
+              <output id="result">Nobody selected</output>
+            </main>
+            """
+            try? listHTML.write(to: listPage, atomically: true, encoding: .utf8)
+            if await open(listPage, in: "com.apple.Safari") != nil {
+                func contactWindow() -> AXNode? { ax.windows.first { $0.title == listTitle } }
+                let active = await until(5) {
+                    safari.isActive && (contactWindow().map { has($0, "Nobody selected") } ?? false)
+                }
+                checks["contact_fixture_open"] = active ? await waitForFixtureFrame(state) : false
+                if checks["contact_fixture_open"] == true {
+                    state.voiceLanguage = "ru"
+                    state.ask("Выбери третий контакт слева")
+                    checks["third_contact_selected"] = await until(14) {
+                        contactWindow().map { has($0, "Clover selected") } ?? false
+                    }
+                    state.voiceLanguage = "en"
+                }
+            }
+            let readPage = root.appendingPathComponent("reading.html")
+            let readTitle = "Monsee reading check \(name)"
+            let readHTML = """
+            <!doctype html><meta charset="utf-8"><title>\(readTitle)</title>
+            <main style="font: 22px system-ui; padding: 20px">
+              <h1>Local bulletin</h1>
+              <h2>Museum opens on Monday</h2>
+              <h2>Library adds a reading room</h2>
+              <table border="1" cellpadding="6">
+                <tr><th>Product</th><th>Price in dollars</th><th>Memory</th></tr>
+                <tr><td>Juniper laptop</td><td>720</td><td>8 GB</td></tr>
+                <tr><td>Birch laptop</td><td>510</td><td>16 GB</td></tr>
+                <tr><td>Cedar laptop</td><td>680</td><td>32 GB</td></tr>
+              </table>
+              <a href="#page-2" onclick="document.querySelector('main').textContent='Second results page'">Next results page</a>
+            </main>
+            """
+            try? readHTML.write(to: readPage, atomically: true, encoding: .utf8)
+            if await open(readPage, in: "com.apple.Safari") != nil {
+                func readWindow() -> AXNode? { ax.windows.first { $0.title == readTitle } }
+                let active = await until(5) { safari.isActive && readWindow() != nil }
+                checks["reading_fixture_open"] = active ? await waitForFixtureFrame(state) : false
+                if checks["reading_fixture_open"] == true {
+                    func readAnswer(_ request: String, key: String, agrees: (String) -> Bool) async {
+                        let start = ProcessInfo.processInfo.systemUptime
+                        state.ask(request)
+                        let finished = await until(22) {
+                            !state.describing && state.answer != nil
+                        }
+                        checks[key] = finished && !state.answerIsProblem && agrees(state.answer?.lowercased() ?? "")
+                        if checks[key] == false {
+                            details[key] = !finished ? "timeout" : state.answerIsProblem ? "app_error" : "facts_mismatch"
+                        }
+                        if finished {
+                            metrics[key] = (ProcessInfo.processInfo.systemUptime - start) * 1000
+                        }
+                    }
+                    await readAnswer("Read the headlines on this page", key: "headlines_match_fixture") {
+                        $0.contains("museum opens on monday") && $0.contains("library adds a reading room")
+                    }
+                    await readAnswer("Which laptop on this page has the lowest price?", key: "cheapest_product_matches_fixture") {
+                        $0.contains("birch") && $0.contains("510") && !$0.contains("juniper") && !$0.contains("cedar")
+                    }
+                    await readAnswer("Describe and compare the three laptops on this page by memory and price",
+                                     key: "comparison_contains_fixture_facts") { answer in
+                        let expected = [("juniper", "720", "8 gb"), ("birch", "510", "16 gb"),
+                                        ("cedar", "680", "32 gb")]
+                        return expected.allSatisfy { name, price, memory in
+                            let pattern = "\\b\(name)\\b(?:(?!juniper|birch|cedar)[\\s\\S])+"
+                            guard let range = answer.range(of: pattern, options: .regularExpression) else { return false }
+                            return answer[range].contains(price) && answer[range].contains(memory)
+                        }
+                    }
+                    state.ask("Go to the next results page")
+                    checks["next_results_page_visible"] = await until(20) {
+                        readWindow().map { has($0, "Second results page") } ?? false
+                    }
+                }
+            }
+            let imagePage = root.appendingPathComponent("image.html")
+            let imageTitle = "Monsee image check \(name)"
+            let imageHTML = """
+            <!doctype html><meta charset="utf-8"><title>\(imageTitle)</title>
+            <canvas width="420" height="320" id="art" aria-hidden="true"></canvas>
+            <script>
+              const context = document.querySelector('#art').getContext('2d');
+              context.fillStyle = 'white'; context.fillRect(0, 0, 420, 320);
+              context.fillStyle = 'red';
+              context.beginPath(); context.moveTo(210, 25); context.lineTo(145, 130);
+              context.lineTo(275, 130); context.fill();
+              context.fillStyle = 'blue';
+              context.beginPath(); context.arc(210, 225, 61, 0, 2 * Math.PI); context.fill();
+            </script>
+            """
+            try? imageHTML.write(to: imagePage, atomically: true, encoding: .utf8)
+            if await open(imagePage, in: "com.apple.Safari") != nil {
+                let active = await until(5) {
+                    safari.isActive && ax.windows.contains { $0.title == imageTitle }
+                }
+                checks["image_fixture_open"] = active ? await waitForFixtureFrame(state) : false
+                if checks["image_fixture_open"] == true {
+                    state.ask("What is in this picture?")
+                    checks["image_visual_facts_match"] = await until(22) {
+                        guard !state.describing, !state.answerIsProblem,
+                              let text = state.answer?.lowercased() else { return false }
+                        return text.contains("red triangle") && text.contains("blue circle")
+                    }
+                }
+            }
             state.stop()
             if let session = state.session,
                let pcm = try? await VoiceCheck.synthesize("Stop.", locale: Locale(identifier: "en-US")) {
@@ -284,6 +426,15 @@ enum ProductCheck {
             state.status == .connected && state.session?.lastScreenJPEG != nil
         }
         if let session = state.session, checks["whole_screen_session_after_private"] == true {
+            let finderStart = ProcessInfo.processInfo.systemUptime
+            state.ask("Open Finder")
+            checks["monsee_opens_finder"] = await until(8) {
+                finder?.isActive == true && state.answer?.hasPrefix("Opened Finder.") == true
+            }
+            checks["finder_open_ends_without_description"] = !state.describing
+            if checks["monsee_opens_finder"] == true {
+                metrics["finder_confirmation"] = (ProcessInfo.processInfo.systemUptime - finderStart) * 1000
+            }
             let commandDone = session.events.commandDone
             session.events.commandDone = { command, outcome in
                 if command.line == "open \"Downloads\"" {
@@ -292,6 +443,7 @@ enum ProductCheck {
                 }
                 commandDone(command, outcome)
             }
+            let downloadsStart = ProcessInfo.processInfo.systemUptime
             state.ask("Open Downloads")
             checks["monsee_downloads_reports_success"] = await until(17) {
                 state.answer?.hasPrefix("Opened Downloads.") == true
@@ -303,6 +455,9 @@ enum ProductCheck {
             checks["monsee_downloads_shows_folder"] = finder.map {
                 AXNode.application(pid: $0.processIdentifier).windows.contains { downloadsNames.contains($0.title) }
             } ?? false
+            if checks["monsee_downloads_reports_success"] == true && checks["monsee_downloads_shows_folder"] == true {
+                metrics["downloads_verified"] = (ProcessInfo.processInfo.systemUptime - downloadsStart) * 1000
+            }
             state.stop()
             if let pcm = try? await VoiceCheck.synthesize("Открой загрузки.", locale: Locale(identifier: "ru-RU")) {
                 var recognized = false
@@ -361,6 +516,14 @@ enum ProductCheck {
             session.sendAudio(pcm.subdata(in: start..<end), seq: UInt32(i + 1))
         }
         session.endAudio()
+    }
+
+    private static func waitForFixtureFrame(_ state: AppState) async -> Bool {
+        let opened = Date()
+        return await until(5) {
+            guard let captured = state.session?.lastScreenFrameAt else { return false }
+            return captured > opened
+        }
     }
 
     private static func open(_ item: URL, in bundle: String) async -> NSRunningApplication? {

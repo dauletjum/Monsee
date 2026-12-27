@@ -1539,7 +1539,8 @@ final class AppState: ObservableObject {
                     lead: opened
                         ? spoken("Открыл \(app).", "Opened \(app).")
                         : spoken("Не получилось открыть \(app).", "Could not open \(app)."),
-                    problem: !opened
+                    problem: !opened,
+                    describe: !opened
                 )
                 return
             }

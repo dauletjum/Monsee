@@ -302,7 +302,7 @@ public final class PiperSpeech: NSObject, SpeechEngine, AVAudioPlayerDelegate {
         if running { return }
         guard Self.available else { throw PiperError.missing }
         let cmd = try BrainLaunch.pythonCommand(
-            ["-m", "freefall.audio.piper_tts", "--serve"],
+            ["-m", "monsee.audio.piper_tts", "--serve"],
             install: BrainProcess.readInstall(),
             bundlePath: Bundle.main.bundlePath,
             uvCandidates: BrainProcess.uvCandidates,
