@@ -297,7 +297,7 @@ enum PublicWebCheck {
             record("04", site: "ru.wikipedia.org", status: "blocked", detail: "page_or_capture_unavailable")
         }
 
-        let photo = URL(string: "https://upload.wikimedia.org/wikipedia/commons/d/d7/Tour_Eiffel_illumin%C3%A9e.jpg")!
+        let photo = URL(string: "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d7/Tour_Eiffel_illumin%C3%A9e.jpg/500px-Tour_Eiffel_illumin%C3%A9e.jpg")!
         if shouldRun("25"), await select(URL(string: "https://www.google.com/")!) {
             state.voiceLanguage = "ru"
             let command = "Открой канал мистера биста"
@@ -333,7 +333,22 @@ enum PublicWebCheck {
             record("25", site: "youtube.com, google.com", status: "blocked", detail: "initial_browser_unavailable")
         }
 
-        if shouldRun("26"), await select(photo) {
+        func selectPhoto(_ url: URL) async -> Bool {
+            guard await select(url) else { return false }
+            let loaded = await until(18) {
+                currentURL() == url && webArea()?.first(maxNodes: 50) {
+                    guard $0.role == "AXImage", let frame = $0.frame else { return false }
+                    return frame.width >= 100 && frame.height >= 100
+                } != nil
+            }
+            guard loaded else { return false }
+            let imageReadyAt = Date()
+            return await until(6) {
+                currentURL() == url && (state.session?.lastScreenFrameAt ?? .distantPast) >= imageReadyAt
+            }
+        }
+
+        if shouldRun("26"), await selectPhoto(photo) {
             state.voiceLanguage = "ru"
             let (complete, timing) = await ask("Что изображено на этой фотографии?") {
                 !state.describing && state.answer != nil
