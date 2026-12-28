@@ -932,6 +932,7 @@ final class AppState: ObservableObject {
         reconnectWork = nil
         let attempt = UUID()
         connectionAttempt = attempt
+        fileMoveUndo = nil
         session?.close()
         session = nil
         brainReportsVoiceLocal = nil  // the next brain says for itself
@@ -1935,6 +1936,9 @@ final class AppState: ObservableObject {
             speakNow(summary + " " + spoken("Скажите «подтверждаю» или «отмена».",
                                              "Say confirm or cancel."))
             return
+        case .undoFileMove:
+            await undoFileMove()
+            return
         case .whatChanged:
             await speakScreenChange()
             return
@@ -1962,6 +1966,8 @@ final class AppState: ObservableObject {
         }
     }
 
+    private var fileMoveUndo: FileMoveUndo?
+
     private struct FinderMove: Sendable {
         let source: URL
         let destination: URL
@@ -1979,23 +1985,44 @@ final class AppState: ObservableObject {
             return
         }
         do {
+            let original = FileMoveUndo.Folder(move.source.deletingLastPathComponent())
             try FileManager.default.moveItem(at: move.source, to: move.destination)
-            await speakTaskOutcome(lead: spoken("Переместил файл в Документы.", "Moved the file to Documents."), problem: false)
+            fileMoveUndo = original.flatMap { FileMoveUndo(source: move.source, destination: move.destination, sourceFolder: $0) }
+            await speakTaskOutcome(lead: spoken("Переместил файл в Документы.", "Moved the file to Documents."), problem: false, describe: false)
         } catch {
             await speakTaskOutcome(lead: spoken("Не получилось переместить файл.", "Could not move the file."), problem: true)
         }
     }
 
+    private func undoFileMove() async {
+        guard effectiveMode == .drive, captureMode == .screen, !Task.isCancelled else {
+            await speakTaskOutcome(lead: spoken("Для возврата файла нужен режим управления всем экраном.",
+                                                "Returning the file requires whole-screen Drive mode."), problem: true, describe: false)
+            return
+        }
+        guard let receipt = fileMoveUndo else {
+            await speakTaskOutcome(lead: spoken("Нет перемещения файла, которое можно отменить.",
+                                                "There is no file move to undo."), problem: true, describe: false)
+            return
+        }
+        let result = receipt.restore()
+        if result == .restored || result == .changed { fileMoveUndo = nil }
+        let reply: String
+        switch result {
+        case .restored: reply = spoken("Вернул файл на прежнее место.", "Returned the file to its original location.")
+        case .occupied: reply = spoken("На прежнем месте уже есть файл с этим именем. Освободите имя и повторите команду.",
+                                       "A file already has that name at the original location. Free the name and try again.")
+        case .changed: reply = spoken("Файл или папка изменились. Возврат отменён.", "The file or folder changed. The file was not returned.")
+        case .unavailable: reply = spoken("Не удалось вернуть файл. Проверьте доступ к обеим папкам.",
+                                          "Could not return the file. Check access to both folders.")
+        }
+        await speakTaskOutcome(lead: reply, problem: result != .restored, describe: false)
+    }
+
     nonisolated private static func finderMove() -> FinderMove? {
-        guard !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").isEmpty else { return nil }
-        let script = NSAppleScript(source: """
-        with timeout of 2 seconds
-            tell application "Finder" to if (count of selection) is 1 then return URL of (item 1 of selection)
-        end timeout
-        """)
-        var error: NSDictionary?
-        guard let path = script?.executeAndReturnError(&error).stringValue,
-              let source = URL(string: path), source.isFileURL,
+        guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first,
+              finder.processIdentifier == Apps.frontmostPID,
+              let source = finderSelection(finder.processIdentifier), source.isFileURL,
               let values = try? source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileResourceIdentifierKey]),
               values.isRegularFile == true, values.isSymbolicLink != true,
               let id = values.fileResourceIdentifier,
@@ -2004,6 +2031,35 @@ final class AppState: ObservableObject {
         let destination = documents.appendingPathComponent(source.lastPathComponent)
         guard !FileManager.default.fileExists(atPath: destination.path) else { return nil }
         return FinderMove(source: source, destination: destination, identity: identity, expires: Date().addingTimeInterval(30))
+    }
+
+    private nonisolated static func finderSelection(_ pid: pid_t) -> URL? {
+        if let window = focusedActionWindow(pid: pid) {
+            let holder = window.first(maxNodes: 200) { node in
+                [kAXSelectedRowsAttribute, kAXSelectedChildrenAttribute].contains {
+                    (node.attr($0) as? [AXUIElement])?.isEmpty == false
+                }
+            }
+            if let holder {
+                let rows = (holder.attr(kAXSelectedRowsAttribute) as? [AXUIElement]) ?? []
+                let children = (holder.attr(kAXSelectedChildrenAttribute) as? [AXUIElement]) ?? []
+                let selected = rows.isEmpty ? children : rows
+                guard selected.count == 1, let element = selected.first else { return nil }
+                let entry = AXNode(element)
+                let urlNode = entry.first(maxNodes: 20) { $0.attr(kAXURLAttribute) != nil }
+                if let value = urlNode?.attr(kAXURLAttribute) {
+                    return (value as? URL) ?? (value as? String).flatMap(URL.init(string:))
+                }
+            }
+        }
+        // Older Finder views do not expose a selected item's URL through AX.
+        let script = NSAppleScript(source: """
+        with timeout of 2 seconds
+            tell application "Finder" to if (count of selection) is 1 then return URL of (item 1 of selection)
+        end timeout
+        """)
+        var error: NSDictionary?
+        return script?.executeAndReturnError(&error).stringValue.flatMap(URL.init(string:))
     }
 
     private func speakScreenChange() async {

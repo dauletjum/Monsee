@@ -10,6 +10,9 @@ import SwiftUI
 @MainActor
 enum ProductCheck {
     static func run() async -> [String: Any] {
+        if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_UNDO_FILE_ONLY"] == "1" {
+            return await checkFileUndo()
+        }
         var checks: [String: Bool] = [:]
         var metrics: [String: Double] = [:]
         var details: [String: String] = [:]
@@ -660,6 +663,76 @@ enum ProductCheck {
             session.sendAudio(pcm.subdata(in: start..<end), seq: UInt32(i + 1))
         }
         session.endAudio()
+    }
+
+    private static func checkFileUndo() async -> [String: Any] {
+        let manager = FileManager.default
+        let name = "MonseeUndo-\(UUID().uuidString)"
+        let folder = manager.temporaryDirectory.appendingPathComponent(name, isDirectory: true)
+        let source = folder.appendingPathComponent(name + ".txt")
+        guard ScreenCapturer.hasPermission, AXPermission.trusted,
+              let documents = manager.urls(for: .documentDirectory, in: .userDomainMask).first,
+              let defaults = UserDefaults(suiteName: name) else {
+            return ["passed": false, "blocked": "permissions_or_profile"]
+        }
+        let destination = documents.appendingPathComponent(source.lastPathComponent)
+        let data = Data("Monsee synthetic file undo fixture".utf8)
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? manager.removeItem(at: folder)
+            // Only the test-created, unchanged file may be removed here.
+            if (try? Data(contentsOf: destination)) == data { try? manager.removeItem(at: destination) }
+        }
+        do {
+            try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+            try data.write(to: source, options: .withoutOverwriting)
+        } catch {
+            return ["passed": false, "blocked": "fixture"]
+        }
+
+        HistoryStore.enabled = false
+        let state = AppState(store: defaults)
+        state.captureMode = .screen
+        state.voiceLanguage = "ru"
+        state.voiceOn = false
+        state.acceptDisclosure()
+        defer { state.session?.close(); state.brain.stop() }
+        NSWorkspace.shared.activateFileViewerSelecting([source])
+        state.pickFirstModel { state.connect() }
+        guard await until(30, { state.status == .connected && state.session?.lastScreenJPEG != nil }) else {
+            return ["passed": false, "blocked": "local_session"]
+        }
+        state.ask("Перемести файл в документы")
+        guard await until(6, { state.overlay.model.confirm?.summary.contains(name) == true }) else {
+            return ["passed": false, "blocked": "finder_selection_or_automation_permission"]
+        }
+        // The production confirmation guard rejects approval in the first half second.
+        try? await Task.sleep(for: .milliseconds(650))
+        state.ask("Подтверждаю")
+        let moved = await until(7) {
+            !state.describing && !manager.fileExists(atPath: source.path) && (try? Data(contentsOf: destination)) == data
+        }
+        guard moved else {
+            let response = state.answer ?? ""
+            return ["passed": false, "checks": ["file_moved": false],
+                    "details": ["selection_changed": response.hasPrefix("Выбор изменился"),
+                                "move_failed": response.hasPrefix("Не получилось переместить"),
+                                "confirmation_pending": state.overlay.model.confirm != nil,
+                                "source_exists": manager.fileExists(atPath: source.path),
+                                "destination_exists": manager.fileExists(atPath: destination.path)]]
+        }
+        state.ask("Верни файл на место")
+        let restored = await until(5) {
+            !state.describing && (try? Data(contentsOf: source)) == data &&
+                !manager.fileExists(atPath: destination.path) && state.answer?.hasPrefix("Вернул файл") == true
+        }
+        state.ask("Отмени перемещение")
+        let repeatSafe = await until(5) {
+            state.answer?.hasPrefix("Нет перемещения файла") == true &&
+                (try? Data(contentsOf: source)) == data && !manager.fileExists(atPath: destination.path)
+        }
+        return ["passed": restored && repeatSafe,
+                "checks": ["file_moved": moved, "file_restored": restored, "repeat_leaves_file_unchanged": repeatSafe]]
     }
 
     private static func waitForFixtureFrame(_ state: AppState, after opened: Date) async -> Bool {
