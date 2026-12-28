@@ -357,6 +357,10 @@ final class AppState: ObservableObject {
     var showMonseeSettings: () -> Void = {}
     var closeMonseeSettings: () -> Void = {}
 
+    @Published var rememberInterfaceRoutes: Bool {
+        didSet { defaults.set(rememberInterfaceRoutes, forKey: "rememberInterfaceRoutes") }
+    }
+
     /// Shortcuts, microphone and memory (one JSON value in UserDefaults).
     @Published var companion: CompanionSettings {
         didSet {
@@ -551,6 +555,7 @@ final class AppState: ObservableObject {
         self.premiumEnabled = premium
         self.automaticPlanning = localOnly && premium && store.bool(forKey: "automaticPlanningV1")
         self.memory = memory
+        self.rememberInterfaceRoutes = localOnly && store.bool(forKey: "rememberInterfaceRoutes")
         self.localOnly = localOnly
         self.loginItem = loginItem
         self.microphones = microphones
@@ -1468,7 +1473,7 @@ final class AppState: ObservableObject {
                 publishControlReply(spoken("Долговременная память уже пуста.", "Long-term memory is already empty."))
                 return
             }
-            confirmMemoryChange(spoken("Очистить долговременную память Monsee?", "Clear Monsee’s long-term memory?")) { state in
+            confirmMemoryChange(spoken("Очистить долговременную память Monsee, включая сохранённые маршруты панели?", "Clear Monsee’s long-term memory, including saved toolbar routes?")) { state in
                 try state.memory.clear()
             }
             return
@@ -1753,6 +1758,10 @@ final class AppState: ObservableObject {
     }
 
     private func runSpokenAction(_ request: String) async {
+        if let command = SpokenTask.toolbarButton(request) {
+            await clickToolbarButton(command.label, reuse: command.repeatRoute)
+            return
+        }
         if SpokenTask.refersToContact(request), let recentContact, let name = recentContact.names.first {
             self.recentContact = nil
             await runNamedContactReply(name, clarification: recentContact)
@@ -1811,6 +1820,51 @@ final class AppState: ObservableObject {
         let labels = SpokenTask.namedClick(request).map { [$0] } ?? pageLabels
         await runNamedAction(labels, pageLabels: pageLabels, openingSection: SpokenTask.namedSection(request) != nil,
                              contact: SpokenTask.namedContact(request) != nil, expectedApp: expectedApp)
+    }
+
+    private(set) var toolbarSearch: (visited: Int, reused: Bool, milliseconds: Double)?
+
+    private func clickToolbarButton(_ name: String, reuse: Bool) async {
+        toolbarSearch = nil
+        guard await sharpFrame() != nil, let mapping = session?.screenMapping,
+              let foreground = Self.activeScreenApplication(), session?.permitsScreenTarget(pid: foreground.pid) == true,
+              let process = ProcessIdentity.of(foreground.pid) else {
+            await speakTaskOutcome(lead: spoken("Не вижу активное окно.", "The active window is unavailable."), problem: true)
+            return
+        }
+        let pid = foreground.pid
+        let application = foreground.app.bundleIdentifier ?? ""
+        let version = foreground.app.bundleURL.flatMap(Bundle.init(url:))?.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        let key = ToolbarRoute.controlKey(name)
+        let remembered = reuse && rememberInterfaceRoutes ? memory.contents.interfaceRoutes?.first {
+            $0.application == application && $0.version == version && $0.control == key
+        } : nil
+        let resolved = await Task.detached(priority: .userInitiated) { () -> (ToolbarRoute.Target?, FocusedWindow, Double) in
+            let started = ProcessInfo.processInfo.systemUptime
+            guard let window = Self.focusedActionWindow(pid: pid) else { return (nil, FocusedWindow(element: nil), 0) }
+            let target = ToolbarRoute.resolve(window: window, label: name, application: application, version: version, route: remembered)
+            return (target, FocusedWindow(element: window.element), (ProcessInfo.processInfo.systemUptime - started) * 1_000)
+        }.value
+        guard !Task.isCancelled else { return }
+        guard let target = resolved.0, let point = mapping.toShot(target.point.x, target.point.y),
+              session?.screenMapping == mapping, Self.activeScreenApplication()?.pid == pid else {
+            await speakTaskOutcome(lead: spoken("Не нашёл единственную кнопку панели «\(name)».",
+                                                "Could not find a unique toolbar button “\(name)”."), problem: true)
+            return
+        }
+        toolbarSearch = (target.searched, target.reused, resolved.2)
+        let window = resolved.1
+        let ok = await runInstant("click \(point.x) \(point.y)", clickTarget: process, clickValidator: {
+            guard let current = Self.focusedActionWindow(pid: pid), window.matches(current.element) else { return false }
+            return target.evidence.isCurrent(in: current)
+        })
+        guard !Task.isCancelled else { return }
+        if ok, rememberInterfaceRoutes, !target.reused, !application.isEmpty, !version.isEmpty, let route = target.route {
+            try? memory.rememberInterfaceRoute(route)
+        }
+        await speakTaskOutcome(lead: ok ? spoken("Нажал: \(name).", "Clicked \(name).")
+            : spoken("Не получилось нажать кнопку панели «\(name)».", "Could not click toolbar button “\(name)”."),
+            problem: !ok, describe: !ok)
     }
 
     private var contactClarification: ContactClarification?

@@ -155,6 +155,16 @@ enum SpokenTask {
         return short[mismatch...].elementsEqual(long[(mismatch + 1)...])
     }
 
+    static func toolbarButton(_ text: String) -> (label: String, repeatRoute: Bool)? {
+        let action = #"(click|repeat|нажми|повтори)\s+(?:toolbar button|кнопку панели)\s+"#
+        let literal = parts(text, lead + action + quoted + #"[.!]?$"#)
+        let spoken = single(text) ? parts(text, lead + action + #"([^.!?«»"“”\r\n]+?)[.!]?$"#) : nil
+        guard let match = literal ?? spoken else { return nil }
+        let label = match[1].trimmingCharacters(in: .whitespaces)
+        guard !label.isEmpty else { return nil }
+        return (label, ["repeat", "повтори"].contains(match[0].lowercased()))
+    }
+
     /// Exact labels only, optionally scoped to a named application.
     static func namedClick(_ text: String) -> String? {
         if let contact = namedContact(text) { return contact }

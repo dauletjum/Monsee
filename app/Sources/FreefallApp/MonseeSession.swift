@@ -94,7 +94,7 @@ enum MonseeRoute: Equatable {
         if replay { return .planner }
         if SpokenTask.direct(text) != nil || !SpokenTask.nextPageLabels(text).isEmpty
             || SpokenTask.sectionOnPage(text) != nil || SpokenTask.needsContactName(text)
-            || SpokenTask.refersToContact(text) { return .action }
+            || SpokenTask.refersToContact(text) || SpokenTask.toolbarButton(text) != nil { return .action }
         if ScreenDescribe.listClickIndex(text) != nil { return .listClick }
         if ScreenDescribe.isReadRequest(text) { return .describe }
         if SpokenTask.browser(text) != nil || SpokenTask.namedClick(text) != nil || SpokenTask.appToOpen(text) != nil {

@@ -173,6 +173,7 @@ struct FixtureView: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = FixtureModel()
     var window: NSWindow?
+    private var toolbarFixture: ToolbarFixture?
 
     func installMenu() {
         let main = NSMenu()
@@ -226,6 +227,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // on which Space the user is in. Show without activating: tests run
         // while another app stays frontmost.
         w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        if ProcessInfo.processInfo.environment["FIXTURE_SCENARIO"] == "toolbar" {
+            let fixture = ToolbarFixture()
+            fixture.install(in: w)
+            toolbarFixture = fixture
+        }
         w.orderFront(nil)
         window = w
         FileHandle.standardError.write(Data("FixtureApp: window at \(w.frame) visible=\(w.isVisible)\n".utf8))

@@ -742,9 +742,22 @@ struct SettingsView: View {
                     }
                 }
             }
+            if state.localOnly {
+                Toggle(isOn: $state.rememberInterfaceRoutes) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(state.spoken("Запоминать кнопки панелей", "Remember toolbar buttons"))
+                        Text(state.spoken("Повторите действие командой «Повтори кнопку панели» и назовите кнопку.",
+                                          "Say Repeat toolbar button followed by the button’s name."))
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
+            }
             if memoryContents.isEmpty {
                 Text("Nothing remembered yet.").font(T.callout).foregroundStyle(P.ink3)
             } else {
+                if state.localOnly, let count = memoryContents.interfaceRoutes?.count, count > 0 {
+                    LabeledContent(state.spoken("Маршруты панелей", "Toolbar routes")) { Text(count.formatted()) }
+                }
                 ForEach(memoryContents.preferences) { e in
                     LabeledContent("Preference") { Text(e.text).font(T.callout).lineLimit(2).textSelection(.enabled) }
                 }

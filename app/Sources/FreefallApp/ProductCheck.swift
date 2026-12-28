@@ -22,6 +22,9 @@ enum ProductCheck {
         if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_RECOVERY_ONLY"] == "1" {
             return await checkRecovery()
         }
+        if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_TOOLBAR_ONLY"] == "1" {
+            return await checkToolbarMemory()
+        }
         if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_DIALOGUE_ONLY"] == "1" {
             return await checkDialogue()
         }
@@ -1005,6 +1008,113 @@ enum ProductCheck {
         }
         return ["passed": restored && repeatSafe,
                 "checks": ["file_moved": moved, "file_restored": restored, "repeat_leaves_file_unchanged": repeatSafe]]
+    }
+
+    private static func checkToolbarMemory() async -> [String: Any] {
+        var checks: [String: Bool] = [:]
+        var metrics: [String: Double] = [:]
+        func result() -> [String: Any] {
+            ["passed": !checks.isEmpty && checks.values.allSatisfy { $0 }, "checks": checks, "timings_ms": metrics]
+        }
+        let profile = "MonseeToolbarCheck-\(UUID().uuidString)"
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(profile)
+        guard ScreenCapturer.hasPermission, AXPermission.trusted, let defaults = UserDefaults(suiteName: profile) else {
+            checks["permissions_and_profile"] = false
+            return result()
+        }
+        defer {
+            defaults.removePersistentDomain(forName: profile)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let process = Process()
+        process.executableURL = Bundle.main.bundleURL.deletingLastPathComponent()
+            .appendingPathComponent("FixtureApp.app/Contents/MacOS/FixtureApp")
+        var environment = ProcessInfo.processInfo.environment
+        environment["FIXTURE_SCENARIO"] = "toolbar"
+        environment["FIXTURE_ACTIVATE"] = "1"
+        process.environment = environment
+        do { try process.run() } catch { checks["fixture_launched"] = false; return result() }
+        defer { if process.isRunning { process.terminate() } }
+        let ax = AXNode.application(pid: process.processIdentifier)
+        func window() -> AXNode? { ax.windows.first { $0.title == "Monsee toolbar fixture" } }
+        func shows(_ label: String) -> Bool {
+            window()?.first(maxNodes: 250) { [$0.title, $0.label, $0.value ?? ""].contains(label) } != nil
+        }
+        checks["fixture_active"] = await until(7) {
+            NSRunningApplication(processIdentifier: process.processIdentifier)?.isActive == true && shows("No toolbar click")
+        }
+        guard checks["fixture_active"] == true else { return result() }
+        HistoryStore.enabled = false
+        let memory = MemoryStore(directory: directory)
+        let state = AppState(store: defaults, memory: memory)
+        state.voiceOn = false
+        state.voiceLanguage = "en"
+        state.captureMode = .app
+        state.privateApp = "FixtureApp"
+        checks["learning_disabled_by_default"] = !state.rememberInterfaceRoutes
+        state.rememberInterfaceRoutes = true
+        state.acceptDisclosure()
+        state.pickFirstModel { state.connect() }
+        defer { state.session?.close(); state.brain.stop() }
+        checks["fixture_has_frame"] = await until(25) { state.status == .connected && state.session?.lastScreenJPEG != nil }
+        guard checks["fixture_has_frame"] == true else { return result() }
+
+        var clickCount = 0
+        var cold = [Double]()
+        var warm = [Double]()
+        var coldVisits = 0
+        var warmVisits = 0
+        func click(_ button: Int, reuse: Bool) async -> Bool {
+            clickCount += 1
+            let phrase = reuse ? "repeat" : "click"
+            state.ask("\(phrase) toolbar button \"Tool \(button)\"")
+            return await until(8) { shows("Selected Tool \(button), click \(clickCount)") && !state.describing }
+        }
+        for button in 1...10 {
+            checks["learn_\(button)"] = await click(button, reuse: false) && state.toolbarSearch?.reused == false
+            if let search = state.toolbarSearch { cold.append(search.milliseconds); coldVisits += search.visited }
+            guard checks["learn_\(button)"] == true else { return result() }
+        }
+        let persisted = MemoryStore(directory: directory).contents.interfaceRoutes ?? []
+        checks["ten_routes_persisted"] = persisted.count == 10 && persisted.allSatisfy { !$0.steps.isEmpty }
+        checks["route_details_not_in_model_context"] = memory.context().isEmpty && state.memoryContext.isEmpty
+        for button in 1...10 {
+            checks["repeat_\(button)"] = await click(button, reuse: true) && state.toolbarSearch?.reused == true
+            if let search = state.toolbarSearch { warm.append(search.milliseconds); warmVisits += search.visited }
+            guard checks["repeat_\(button)"] == true else { return result() }
+        }
+        if cold.count == 10, warm.count == 10 {
+            let coldOrdered = cold.sorted(), warmOrdered = warm.sorted()
+            metrics["median_search_initial"] = (coldOrdered[4] + coldOrdered[5]) / 2
+            metrics["median_search_repeat"] = (warmOrdered[4] + warmOrdered[5]) / 2
+            metrics["full_scan_nodes_initial"] = Double(coldVisits)
+            metrics["full_scan_nodes_repeat"] = Double(warmVisits)
+            checks["repeat_search_faster"] = warmOrdered[4] + warmOrdered[5] < coldOrdered[4] + coldOrdered[5]
+                && warmVisits < coldVisits
+        }
+
+        let reorder = window()?.first(maxNodes: 250) { $0.role == "AXButton" && $0.title == "Reorder toolbar" }
+        if reorder?.perform(kAXPressAction) == true, await until(4, { shows("Toolbar reordered") }) {
+            checks["reordered_button_found_by_fallback"] = await click(1, reuse: true) && state.toolbarSearch?.reused == false
+        } else {
+            checks["reordered_button_found_by_fallback"] = false
+        }
+        let resize = window()?.first(maxNodes: 250) { $0.role == "AXButton" && $0.title == "Resize toolbar window" }
+        if resize?.perform(kAXPressAction) == true, await until(4, { shows("Toolbar window resized") }),
+           await waitForFixtureFrame(state, after: Date()) {
+            checks["resized_window_uses_current_geometry"] = await click(1, reuse: true)
+        } else {
+            checks["resized_window_uses_current_geometry"] = false
+        }
+        if let entry = persisted.first(where: { $0.control == ToolbarRoute.controlKey("Tool 2") }) {
+            let outdated = MemoryStore.InterfaceRoute(application: entry.application, version: "outdated-fixture",
+                                                       control: entry.control, steps: entry.steps)
+            try? memory.rememberInterfaceRoute(outdated)
+            checks["changed_version_forces_search"] = await click(2, reuse: true) && state.toolbarSearch?.reused == false
+        } else {
+            checks["changed_version_forces_search"] = false
+        }
+        return result()
     }
 
     private static func checkDialogue() async -> [String: Any] {

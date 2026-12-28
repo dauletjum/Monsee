@@ -16,12 +16,37 @@ public final class MemoryStore {
         }
     }
 
+    public struct InterfaceRoute: Codable, Equatable, Sendable {
+        public struct Step: Codable, Equatable, Sendable {
+            public let index: Int
+            public let signature: String
+
+            public init(index: Int, signature: String) {
+                self.index = index
+                self.signature = signature
+            }
+        }
+
+        public let application: String
+        public let version: String
+        public let control: String
+        public let steps: [Step]
+
+        public init(application: String, version: String, control: String, steps: [Step]) {
+            self.application = application
+            self.version = version
+            self.control = control
+            self.steps = steps
+        }
+    }
+
     public struct Contents: Codable, Equatable, Sendable {
         public var version = 1
         public var tasks: [Entry] = []
         public var preferences: [Entry] = []
+        public var interfaceRoutes: [InterfaceRoute]?
         public init() {}
-        public var isEmpty: Bool { tasks.isEmpty && preferences.isEmpty }
+        public var isEmpty: Bool { tasks.isEmpty && preferences.isEmpty && interfaceRoutes?.isEmpty != false }
     }
 
     public static let maxTasks = 12
@@ -84,6 +109,17 @@ public final class MemoryStore {
         } else {
             next.preferences.remove(at: index)
         }
+        try save(next)
+        contents = next
+    }
+
+    public func rememberInterfaceRoute(_ route: InterfaceRoute) throws {
+        var next = contents
+        var routes = next.interfaceRoutes ?? []
+        routes.removeAll { $0.application == route.application && $0.control == route.control }
+        routes.insert(route, at: 0)
+        next.interfaceRoutes = Array(routes.prefix(64))
+        guard next != contents else { return }
         try save(next)
         contents = next
     }

@@ -61,6 +61,13 @@ import FreefallCore
         #expect(MonseeControl.resolve("Забудь разговор и открой Safari") == nil)
     }
 
+    @Test func toolbarSearchAndRepeatAreExplicitLocalCommands() {
+        #expect(SpokenTask.toolbarButton("Монси, нажми кнопку панели Загрузки")?.label == "Загрузки")
+        #expect(SpokenTask.toolbarButton("Repeat toolbar button \"Downloads\"")?.repeatRoute == true)
+        #expect(SpokenTask.toolbarButton("нажми кнопку панели Загрузки и открой Safari") == nil)
+        #expect(MonseeRoute.resolve("Repeat toolbar button Downloads", replay: false) == .action)
+    }
+
     @Test func undoTextEditInsertionIsLocalAndExact() {
         #expect(MonseeRoute.resolve("Отмени ввод в TextEdit", replay: false) == .action)
         #expect(SpokenTask.direct("Undo typing in TextEdit") == .undoTextEditInsertion)
