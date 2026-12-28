@@ -35,10 +35,22 @@ import FreefallCore
         memory.record(task: "Open contact Synthetic Name")
         memory.recordPreference(from: "I prefer concise replies")
         let state = AppState(store: defaults, memory: memory, localOnly: true)
+        state.voiceLanguage = "en"
+        state.voiceOn = false
         #expect(!state.companion.memoryEnabled)
+        state.ask("list saved preferences")
+        #expect(state.answer == "Preference memory is turned off.")
         state.companion.memoryEnabled = true
         #expect(state.memoryContext.contains("concise replies"))
         #expect(!state.memoryContext.contains("Synthetic Name"))
+        state.ask("Покажи сохранённые предпочтения")
+        #expect(state.answer == "1. I prefer concise replies")
+        state.ask("Забудь разговор")
+        state.ask("list saved preferences")
+        #expect(state.answer == "1. I prefer concise replies")
+        state.clearMemory()
+        state.ask("list saved preferences")
+        #expect(state.answer == "There are no saved preferences yet.")
         #expect(MonseeControl.resolve("Забудь разговор") == .forgetConversation)
         #expect(MonseeControl.resolve("Забудь разговор и открой Safari") == nil)
     }

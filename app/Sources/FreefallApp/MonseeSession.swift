@@ -106,7 +106,7 @@ enum MonseeRoute: Equatable {
 
 /// Exact local commands from typed input or the user's recorded speech.
 enum MonseeControl {
-    case openPanel, openSettings, closeSettings, speechOn, speechOff, resume, help, forgetConversation
+    case openPanel, openSettings, closeSettings, speechOn, speechOff, resume, help, forgetConversation, listPreferences
 
     static func resolve(_ text: String) -> Self? {
         let words = text.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
@@ -120,6 +120,9 @@ enum MonseeControl {
         case "продолжи", "продолжить", "resume": return .resume
         case "забудь разговор", "забудь этот разговор", "forget this conversation", "forget the conversation":
             return .forgetConversation
+        case "покажи сохранённые предпочтения", "покажи сохраненные предпочтения", "прочитай мои предпочтения",
+             "list saved preferences", "read my preferences":
+            return .listPreferences
         case "какие команды ты знаешь", "покажи команды", "команды", "show commands", "what can i say": return .help
         default: return nil
         }

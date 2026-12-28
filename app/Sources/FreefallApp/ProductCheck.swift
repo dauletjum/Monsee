@@ -1073,11 +1073,22 @@ enum ProductCheck {
         guard checks["dialogue_fixture_open"] == true else { return result() }
 
         HistoryStore.enabled = false
-        let state = AppState(store: defaults)
+        let memory = MemoryStore(directory: root.appendingPathComponent("memory", isDirectory: true))
+        memory.recordPreference(from: "I prefer concise replies")
+        memory.record(task: "Open contact Synthetic Name")
+        let state = AppState(store: defaults, memory: memory)
         state.voiceLanguage = "en"
         state.captureMode = .app
         state.privateApp = "Safari"
         state.voiceOn = false
+        state.ask("list saved preferences")
+        checks["memory_view_requires_enabled_preferences"] = state.answer == "Preference memory is turned off."
+        state.companion.memoryEnabled = true
+        state.ask("покажи сохранённые предпочтения")
+        checks["memory_view_lists_preferences_only"] = state.answer == "1. I prefer concise replies"
+        state.ask("забудь разговор")
+        state.ask("list saved preferences")
+        checks["memory_view_survives_dialogue_reset"] = state.answer == "1. I prefer concise replies"
         state.acceptDisclosure()
         state.pickFirstModel { state.connect() }
         defer { state.session?.close(); state.brain.stop() }

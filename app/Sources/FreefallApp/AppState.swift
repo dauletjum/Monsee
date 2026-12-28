@@ -1422,10 +1422,20 @@ final class AppState: ObservableObject {
             lastScreenLines = []
             session?.setMemory(memoryContext, forgetConversation: true)
             reply = spoken("Контекст разговора очищен.", "Conversation context cleared.")
+        case .listPreferences:
+            let entries = memory.contents.preferences
+            if !companion.memoryEnabled {
+                reply = spoken("Память предпочтений выключена.", "Preference memory is turned off.")
+            } else if entries.isEmpty {
+                reply = spoken("Сохранённых предпочтений пока нет.", "There are no saved preferences yet.")
+            } else {
+                let list = entries.enumerated().map { "\($0.offset + 1). \($0.element.text)" }
+                reply = list.joined(separator: "\n")
+            }
         case .help:
             reply = spoken(
-                "Скажите «Покажи окно», «Открой настройки», «Закрой настройки», «Включи озвучивание», «Выключи озвучивание», «Стоп» или «Продолжи».",
-                "Say Show window, Open settings, Close settings, Turn speech on, Turn speech off, Stop, or Resume."
+                "Скажите «Покажи окно», «Открой настройки», «Закрой настройки», «Включи озвучивание», «Выключи озвучивание», «Стоп», «Продолжи» или «Покажи сохранённые предпочтения».",
+                "Say Show window, Open settings, Close settings, Turn speech on, Turn speech off, Stop, Resume, or List saved preferences."
             )
         }
         answer = reply
