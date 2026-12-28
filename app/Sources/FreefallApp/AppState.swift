@@ -560,14 +560,19 @@ final class AppState: ObservableObject {
         // default, and a saved ⌃Space once (the popover says so). Sample and
         // self-test settings keep the plain default.
         var talkMoved = false
+        var companionSettings: CompanionSettings
         if d === UserDefaults.standard {
             let loaded = CompanionSettings.load(from: d, symbolicHotKeys: AppState.symbolicHotKeys,
                                                 keyboardSources: AppState.keyboardSources)
-            companion = loaded.settings
+            companionSettings = loaded.settings
             talkMoved = loaded.moved
         } else {
-            companion = CompanionSettings.load(from: d)
+            companionSettings = CompanionSettings.load(from: d)
         }
+        if localOnly, d.data(forKey: CompanionSettings.defaultsKey) == nil {
+            companionSettings.memoryEnabled = false
+        }
+        companion = companionSettings
         // Drive is Monsee's default; a saved choice or revoked consent wins.
         mode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? (localOnly ? .drive : .background)
         brainURL = localOnly ? MonseeApp.brainURL : (d.string(forKey: "brainURL") ?? Freefall.defaultBrainURL)
@@ -934,6 +939,8 @@ final class AppState: ObservableObject {
         connectionAttempt = attempt
         fileMoveUndo = nil
         navigationUndo = nil
+        lastBrowserQuery = nil
+        lastScreenLines = []
         session?.close()
         session = nil
         brainReportsVoiceLocal = nil  // the next brain says for itself
@@ -1374,6 +1381,18 @@ final class AppState: ObservableObject {
         case .resume:
             resumeFromStop()
             reply = spoken("Готов к новой команде.", "Ready for your next command.")
+        case .forgetConversation:
+            if hybridInFlight || describing || session?.inputUnfinished == true || label == .thinking || label == .working {
+                stop()
+                resumeFromStop()
+            } else {
+                pendingText.removeAll()
+                cancelLocalRequest()
+            }
+            lastBrowserQuery = nil
+            lastScreenLines = []
+            session?.setMemory(memoryContext, forgetConversation: true)
+            reply = spoken("Контекст разговора очищен.", "Conversation context cleared.")
         case .help:
             reply = spoken(
                 "Скажите «Покажи окно», «Открой настройки», «Закрой настройки», «Включи озвучивание», «Выключи озвучивание», «Стоп» или «Продолжи».",
@@ -2950,12 +2969,16 @@ final class AppState: ObservableObject {
     var rememberedTaskIDs = Set<String>()
 
     func remember(task: String) {
-        memory.record(task: task)
+        if localOnly { memory.recordPreference(from: task) }
+        else { memory.record(task: task) }
         sendMemory()
     }
 
     /// The planner context for the brain: the memory when on, else "".
-    var memoryContext: String { companion.memoryEnabled ? memory.context() : "" }
+    var memoryContext: String {
+        guard companion.memoryEnabled else { return "" }
+        return localOnly ? memory.preferencesContext() : memory.context()
+    }
 
     func sendMemory() {
         guard status == .connected else { return }

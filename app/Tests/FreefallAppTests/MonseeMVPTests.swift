@@ -23,6 +23,26 @@ import FreefallCore
         #expect(MonseeRoute.resolve("Какие приложения открыты?", replay: false) == .action)
     }
 
+    @Test func dialogueResetKeepsOnlyOptedInPreferencesAsLongTermContext() throws {
+        let profile = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: profile))
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(profile)
+        defer {
+            defaults.removePersistentDomain(forName: profile)
+            try? FileManager.default.removeItem(at: path)
+        }
+        let memory = MemoryStore(directory: path)
+        memory.record(task: "Open contact Synthetic Name")
+        memory.recordPreference(from: "I prefer concise replies")
+        let state = AppState(store: defaults, memory: memory, localOnly: true)
+        #expect(!state.companion.memoryEnabled)
+        state.companion.memoryEnabled = true
+        #expect(state.memoryContext.contains("concise replies"))
+        #expect(!state.memoryContext.contains("Synthetic Name"))
+        #expect(MonseeControl.resolve("Забудь разговор") == .forgetConversation)
+        #expect(MonseeControl.resolve("Забудь разговор и открой Safari") == nil)
+    }
+
     @Test func undoTextEditInsertionIsLocalAndExact() {
         #expect(MonseeRoute.resolve("Отмени ввод в TextEdit", replay: false) == .action)
         #expect(SpokenTask.direct("Undo typing in TextEdit") == .undoTextEditInsertion)

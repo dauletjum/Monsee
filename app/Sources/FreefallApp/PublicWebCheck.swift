@@ -326,8 +326,15 @@ enum PublicWebCheck {
             }
             _ = await until(5) { state.answer != nil && !state.describing }
             let searchConfirmed = search && !state.answerIsProblem
-            record("25", site: "youtube.com, google.com", status: channelConfirmed && searchConfirmed ? "passed" : "failed",
-                   detail: "channel_input_\(voice); channel_listing_verified_\(channel); channel_confirmed_\(channelConfirmed); follow_up_search_verified_\(search); search_confirmed_\(searchConfirmed); video_not_played",
+            let beforeReset = currentURL()
+            state.ask("Забудь разговор")
+            let reset = state.answer == "Контекст разговора очищен."
+            let (clarified, _) = await ask("Введи его в поисковик") {
+                state.answer?.hasPrefix("Что именно найти") == true
+            }
+            let contextCleared = reset && clarified && beforeReset != nil && currentURL() == beforeReset
+            record("25", site: "youtube.com, google.com", status: channelConfirmed && searchConfirmed && contextCleared ? "passed" : "failed",
+                   detail: "channel_input_\(voice); channel_listing_verified_\(channel); channel_confirmed_\(channelConfirmed); follow_up_search_verified_\(search); search_confirmed_\(searchConfirmed); follow_up_after_reset_clarified_\(contextCleared); video_not_played",
                    time: channelMs + searchMs)
         } else if shouldRun("25") {
             record("25", site: "youtube.com, google.com", status: "blocked", detail: "initial_browser_unavailable")

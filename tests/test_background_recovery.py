@@ -446,3 +446,28 @@ def test_an_opened_apps_name_never_changes_the_shared_app_or_the_excluded_apps(m
     opened = [r for r in results if r.command.verb == "open"]
     assert len(opened) == 1 and opened[0].error is None
     assert opened[0].opened_app == ("Other" if mode == "drive" else None)
+
+
+def test_monsee_forgets_dialogue_without_clearing_preferences(monkeypatch):
+    as_brain_host(monkeypatch, "macos")
+    seen = []
+    planner(monkeypatch, [['done "verified"']], seen)
+
+    async def run():
+        async with client("drive", platform="macos", drive_consent=True,
+                          capabilities=["route_transcript"]) as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            await run_tasks(ws, s, ["Find contact Synthetic Name", "Read that contact"])
+            assert len(s.history) == 2
+            s.guide_history.append(("old guide question", "old guide response"))
+            await send(ws, "memory.set", text="Stated preferences: I prefer concise replies", forget_conversation=True)
+            await run_tasks(ws, s, ["Who did I ask about?", "Read the new result"])
+            assert s.guide_history == []
+            assert "concise replies" in s.memory
+            assert [q for q, _, _ in s.history] == ["Who did I ask about?", "Read the new result"]
+
+    asyncio.run(run())
+    assert "Synthetic Name" in seen[1][1]
+    assert HISTORY_START not in seen[2][1]
+    assert "Synthetic Name" not in seen[2][1] and "concise replies" in seen[2][1]
+    assert "Who did I ask about?" in seen[3][1]

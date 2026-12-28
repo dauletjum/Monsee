@@ -151,6 +151,10 @@ final class FakeInputs: AudioInputListing {
         s.setMemory("")
         #expect(sent.map(\.type) == [EventType.memorySet, EventType.memorySet])
         #expect(sent.map { $0.data["text"]?.string } == ["Recent tasks (newest first): open mail", ""])
+        #expect(sent.last?.data["forget_conversation"] == nil)
+        s.setMemory("Stated preferences: I use Safari", forgetConversation: true)
+        #expect(sent.last?.data["forget_conversation"]?.bool == true)
+        #expect(sent.last?.data["text"]?.string == "Stated preferences: I use Safari")
         // Never over the brain's MAX_MEMORY_CHARS, counted in scalars.
         s.setMemory(String(repeating: "👨‍👩‍👧‍👦", count: 400))
         #expect(sent.last?.data["text"]?.string?.unicodeScalars.count == WireLimits.memoryChars)

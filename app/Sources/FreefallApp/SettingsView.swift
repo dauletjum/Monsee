@@ -730,9 +730,16 @@ struct SettingsView: View {
         Section(header: FormHeader("Memory")) {
             Toggle(isOn: $state.companion.memoryEnabled) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Remember my recent tasks and preferences")
-                    Text("Kept only on this Mac in ~/.freefall/memory.json (readable by you alone). A short summary goes to the model you picked with each request, so it plans with your context. Nothing else leaves the Mac.")
-                        .font(T.callout).foregroundStyle(P.ink2)
+                    if state.localOnly {
+                        Text(state.spoken("Запоминать мои предпочтения", "Remember my preferences"))
+                        Text(state.spoken("Предпочтения хранятся на Mac. Контекст текущего разговора хранится отдельно до конца сессии или команды «Забудь разговор».",
+                                          "Preferences stay on this Mac. Conversation context ends with the session or when you say Forget this conversation."))
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    } else {
+                        Text("Remember my recent tasks and preferences")
+                        Text("Kept only on this Mac in ~/.freefall/memory.json (readable by you alone). A short summary goes to the model you picked with each request, so it plans with your context. Nothing else leaves the Mac.")
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    }
                 }
             }
             if memoryContents.isEmpty {

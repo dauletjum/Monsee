@@ -53,12 +53,20 @@ public final class MemoryStore {
         contents.tasks.removeAll { $0.text.caseInsensitiveCompare(t) == .orderedSame }
         contents.tasks.insert(Entry(text: t, at: now), at: 0)
         contents.tasks = Array(contents.tasks.prefix(Self.maxTasks))
-        if let p = Self.statedPreference(in: task).flatMap(Self.clean) {
-            contents.preferences.removeAll { $0.text.caseInsensitiveCompare(p) == .orderedSame }
-            contents.preferences.insert(Entry(text: p, at: now), at: 0)
-            contents.preferences = Array(contents.preferences.prefix(Self.maxPreferences))
-        }
+        _ = appendPreference(from: task, at: now)
         try? save()
+    }
+
+    public func recordPreference(from task: String, at now: Date = Date()) {
+        if appendPreference(from: task, at: now) { try? save() }
+    }
+
+    private func appendPreference(from task: String, at now: Date) -> Bool {
+        guard let preference = Self.statedPreference(in: task).flatMap(Self.clean) else { return false }
+        contents.preferences.removeAll { $0.text.caseInsensitiveCompare(preference) == .orderedSame }
+        contents.preferences.insert(Entry(text: preference, at: now), at: 0)
+        contents.preferences = Array(contents.preferences.prefix(Self.maxPreferences))
+        return true
     }
 
     public func clear() throws {
@@ -92,6 +100,12 @@ public final class MemoryStore {
 
     /// The short context the planner gets ("" when empty).
     public func context() -> String { Self.context(contents) }
+
+    public func preferencesContext() -> String {
+        var preferences = Contents()
+        preferences.preferences = contents.preferences
+        return Self.context(preferences)
+    }
 
     public static func context(_ c: Contents) -> String {
         guard !c.isEmpty else { return "" }

@@ -370,10 +370,9 @@ class Session:
         self.ax_frame = None  # [w, h] of the frame those rects belong to
         self.elements = ElementStore()  # accessibility element tables (ax.elements)
         # Acting modes: earlier tasks and how they ended, oldest first, so
-        # "make it bigger" or "go back to the game" means something. Part of
-        # the user's Memory: kept only while memory is on (memory.set with
-        # text), dropped when it is cleared, when the mode changes and after
-        # HISTORY_TTL_S. In this session only; never in run logs.
+        # "make it bigger" or "go back to the game" means something. Monsee
+        # keeps it in RAM independently of preferences; legacy clients opt in
+        # through memory.set. Dropped on reset, mode change or HISTORY_TTL_S.
         self._history = []  # (brain clock, mode, request, result, from_user)
         self.guide_history = []  # Guide mode: (question, what was said and shown), oldest first
         self.planning = None  # the Brain of the running task, for draw.event feedback
@@ -896,8 +895,17 @@ class Session:
                 text = d.get("text")
                 if not isinstance(text, str) or len(text) > MAX_MEMORY_CHARS:
                     raise ValueError("invalid memory")
+                forget = d.get("forget_conversation", False)
+                if type(forget) is not bool:
+                    raise ValueError("invalid conversation reset")
+                if forget:
+                    if self.turn_busy() or self.live is not None:
+                        await self.stop()
+                        await self.live_stop()
+                    self._history.clear()
+                    self.guide_history.clear()
                 self.memory = text.strip()
-                if not self.memory:  # Memory turned off or cleared: forget the earlier tasks too
+                if not self.memory and not self.session_conversation:
                     self._history.clear()
             case "answer.insert":
                 await self.insert_answer(d.get("text"))
@@ -1106,19 +1114,24 @@ class Session:
         return b
 
     @property
+    def session_conversation(self):
+        # Monsee keeps the live dialogue in RAM independently of saved preferences.
+        return not self.local and "route_transcript" in self.capabilities
+
+    @property
     def history(self):
         """(request, result, from_user) of earlier tasks that still count:
-        none with Memory off, none from another mode, none older than
-        HISTORY_TTL_S. Whatever no longer counts is dropped for good."""
+        none from another mode or older than HISTORY_TTL_S. Clients without
+        session conversation support still require Memory to be enabled. Whatever no longer counts is dropped for good."""
         now = self.clock.now()
-        if not self.memory:
+        if not self.memory and not self.session_conversation:
             self._history.clear()
         self._history = [h for h in self._history if h[1] == self.mode and now - h[0] <= HISTORY_TTL_S]
         return [(q, a, user) for _, _, q, a, user in self._history]
 
     def remember(self, t, outcome):
-        """Keep a finished acting task for follow-ups, only while Memory is on."""
-        if not self.memory:
+        """Keep a finished acting task for follow-ups in the current session."""
+        if not self.memory and not self.session_conversation:
             self._history.clear()
             return
         _ = self.history  # expire first
