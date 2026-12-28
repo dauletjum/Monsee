@@ -40,13 +40,39 @@ public final class MemoryStore {
         }
     }
 
+    public struct Scenario: Codable, Equatable, Sendable {
+        public enum Step: Codable, Equatable, Sendable {
+            case openApp(bundleID: String)
+            case openDownloads
+        }
+
+        public static let maxSteps = 12
+        public let name: String
+        public let steps: [Step]
+
+        public init(name: String, steps: [Step]) {
+            self.name = name
+            self.steps = steps
+        }
+
+        public var key: String { Self.key(name) }
+
+        public static func key(_ name: String) -> String {
+            name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                .folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
+        }
+    }
+
     public struct Contents: Codable, Equatable, Sendable {
         public var version = 1
         public var tasks: [Entry] = []
         public var preferences: [Entry] = []
         public var interfaceRoutes: [InterfaceRoute]?
+        public var scenarios: [Scenario]?
         public init() {}
-        public var isEmpty: Bool { tasks.isEmpty && preferences.isEmpty && interfaceRoutes?.isEmpty != false }
+        public var isEmpty: Bool {
+            tasks.isEmpty && preferences.isEmpty && interfaceRoutes?.isEmpty != false && scenarios?.isEmpty != false
+        }
     }
 
     public static let maxTasks = 12
@@ -120,6 +146,33 @@ public final class MemoryStore {
         routes.insert(route, at: 0)
         next.interfaceRoutes = Array(routes.prefix(64))
         guard next != contents else { return }
+        try save(next)
+        contents = next
+    }
+
+    /// Compare the existing record before replacing or removing it.
+    public func changeScenario(_ scenario: Scenario?, replacing previous: Scenario?) throws {
+        guard let key = scenario?.key ?? previous?.key else { return }
+        var next = contents
+        var scenarios = next.scenarios ?? []
+        let index = scenarios.firstIndex { $0.key == key }
+        if let previous {
+            guard let index, scenarios[index] == previous else { throw MemoryError.scenarioChanged }
+        } else if index != nil {
+            throw MemoryError.duplicateScenario
+        }
+        if let scenario {
+            guard (1...60).contains(scenario.name.count), Self.validPreferenceText(scenario.name),
+                  (1...Scenario.maxSteps).contains(scenario.steps.count) else { throw MemoryError.invalidScenario }
+            if let index { scenarios[index] = scenario }
+            else {
+                guard scenarios.count < 32 else { throw MemoryError.invalidScenario }
+                scenarios.append(scenario)
+            }
+        } else if let index {
+            scenarios.remove(at: index)
+        }
+        next.scenarios = scenarios
         try save(next)
         contents = next
     }
@@ -212,6 +265,7 @@ public final class MemoryStore {
 
 public enum MemoryError: Error, Equatable {
     case folderNotPrivate, writeFailed, preferenceChanged, invalidPreference, duplicatePreference
+    case scenarioChanged, duplicateScenario, invalidScenario
 }
 
 /// Which task updates go into memory: only tasks the user started (typed,

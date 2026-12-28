@@ -946,6 +946,7 @@ final class AppState: ObservableObject {
         navigationUndo = nil
         lastBrowserQuery = nil
         listedPreferences = nil
+        scenarioDraft = nil
         contactClarification = nil
         recentContact = nil
         lastScreenLines = []
@@ -1330,6 +1331,10 @@ final class AppState: ObservableObject {
             }
             overlay.model.answerConfirm(false)
         }
+        if !replay, localOnly, handleScenarioInput(t) {
+            draft = ""
+            return
+        }
         if !replay, localOnly, ["совет gpt", "совет джипити", "ask gpt"].contains(SpokenTask.bare(t)) {
             draft = ""
             if premiumEnabled { offerAdvice() }
@@ -1426,6 +1431,7 @@ final class AppState: ObservableObject {
             }
             lastBrowserQuery = nil
             listedPreferences = nil
+            scenarioDraft = nil
             recentContact = nil
             contactClarification = nil
             lastScreenLines = []
@@ -1473,7 +1479,7 @@ final class AppState: ObservableObject {
                 publishControlReply(spoken("Долговременная память уже пуста.", "Long-term memory is already empty."))
                 return
             }
-            confirmMemoryChange(spoken("Очистить долговременную память Monsee, включая сохранённые маршруты панели?", "Clear Monsee’s long-term memory, including saved toolbar routes?")) { state in
+            confirmMemoryChange(spoken("Очистить долговременную память Monsee, включая сценарии и маршруты панели?", "Clear Monsee’s long-term memory, including saved routines and toolbar routes?")) { state in
                 try state.memory.clear()
             }
             return
@@ -1524,6 +1530,162 @@ final class AppState: ObservableObject {
             }
         }
         publishControlReply(prompt + " " + spoken("Скажите «подтверждаю» или «отмена».", "Say confirm or cancel."))
+    }
+
+    private struct ScenarioDraft {
+        let name: String
+        let previous: MemoryStore.Scenario?
+        var steps: [MemoryStore.Scenario.Step] = []
+    }
+
+    private var scenarioDraft: ScenarioDraft?
+
+    private func handleScenarioInput(_ text: String) -> Bool {
+        let request = ScenarioRequest.parse(text)
+        if let recording = scenarioDraft {
+            if MonseeControl.resolve(text) == .forgetConversation { return false }
+            if SpokenTask.refuses(text) {
+                scenarioDraft = nil
+                publishControlReply(spoken("Запись отменена.", "Recording cancelled."))
+            } else if request == .finish {
+                guard !recording.steps.isEmpty else {
+                    publishControlReply(spoken("Запись продолжается. Добавьте хотя бы один шаг.", "Recording continues. Add at least one step."))
+                    return true
+                }
+                scenarioDraft = nil
+                let scenario = MemoryStore.Scenario(name: recording.name, steps: recording.steps)
+                let steps = recording.steps.map(scenarioStepName).enumerated()
+                    .map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
+                let prompt = spoken("Сохранить сценарий «\(recording.name)»?", "Save the routine “\(recording.name)”?")
+                confirmMemoryChange(prompt + "\n" + steps) { state in
+                    try state.memory.changeScenario(scenario, replacing: recording.previous)
+                }
+            } else if recording.steps.count >= MemoryStore.Scenario.maxSteps {
+                publishControlReply(spoken("Записано 12 шагов. Скажите «Сохрани сценарий» или «Стоп».",
+                                           "Twelve steps recorded. Say Save routine or Stop."))
+            } else if let step = ScenarioRequest.step(text) {
+                scenarioDraft?.steps.append(step)
+                publishControlReply(spoken("Записан шаг \(recording.steps.count + 1): \(scenarioStepName(step)).",
+                                           "Recorded step \(recording.steps.count + 1): \(scenarioStepName(step))."))
+            } else {
+                publishControlReply(spoken("Запись продолжается. Назовите установленное приложение или скажите «Открой Загрузки».",
+                                           "Recording continues. Name an installed app or say Open Downloads."))
+            }
+            return true
+        }
+
+        let saved = memory.contents.scenarios ?? []
+        // Exact names can be spoken on their own. Built-in controls retain priority.
+        guard let request = request ?? saved.first(where: { $0.key == MemoryStore.Scenario.key(text) }).map({ .run($0.name) }) else {
+            return false
+        }
+        switch request {
+        case .list:
+            let text = saved.isEmpty ? spoken("Сохранённых сценариев нет.", "There are no saved routines.")
+                : saved.map(\.name).joined(separator: "\n")
+            publishControlReply(text)
+        case .record(let name), .edit(let name):
+            let previous = saved.first { $0.key == MemoryStore.Scenario.key(name) }
+            if case .record = request {
+                guard previous == nil else {
+                    showProblem(spoken("Такое имя уже занято. Скажите «Измени сценарий» и назовите его.",
+                                       "That name is already used. Say Edit routine followed by its name."))
+                    return true
+                }
+                guard (1...60).contains(name.count), MemoryStore.validPreferenceText(name),
+                      MonseeControl.resolve(name) == nil, MonseeRoute.resolve(name, replay: false) == .planner,
+                      !SpokenTask.isStop(name), !SpokenTask.confirms(name), !SpokenTask.refuses(name),
+                      name.contains(where: { $0.isLetter }), ScenarioRequest.parse(name) == nil else {
+                    showProblem(spoken("Выберите короткое имя сценария, отличное от команды Monsee.",
+                                       "Choose a short routine name distinct from a Monsee command."))
+                    return true
+                }
+            } else if previous == nil {
+                showProblem(spoken("Такой сценарий не найден.", "That routine was not found."))
+                return true
+            }
+            stop()
+            resumeFromStop()
+            scenarioDraft = ScenarioDraft(name: previous?.name ?? name, previous: previous)
+            publishControlReply(spoken("Записываю «\(name)». Диктуйте шаги по одному. В конце скажите «Сохрани сценарий».",
+                                       "Recording “\(name)”. Dictate steps one at a time. Say Save routine when finished."))
+        case .remove(let name):
+            guard let item = saved.first(where: { $0.key == MemoryStore.Scenario.key(name) }) else {
+                showProblem(spoken("Такой сценарий не найден.", "That routine was not found."))
+                return true
+            }
+            confirmMemoryChange(spoken("Удалить сценарий «\(item.name)»?", "Delete the routine “\(item.name)”?")) { state in
+                try state.memory.changeScenario(nil, replacing: item)
+            }
+        case .run(let name):
+            guard let item = saved.first(where: { $0.key == MemoryStore.Scenario.key(name) }) else {
+                showProblem(spoken("Такой сценарий не найден.", "That routine was not found."))
+                return true
+            }
+            beginLocalRequest { await $0.runScenario(item) }
+        case .finish:
+            showProblem(spoken("Запись сценария не начата.", "No routine recording is active."))
+        }
+        return true
+    }
+
+    private func scenarioStepName(_ step: MemoryStore.Scenario.Step) -> String {
+        switch step {
+        case .openDownloads:
+            return spoken("Открыть Загрузки", "Open Downloads")
+        case .openApp(let bundleID):
+            let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+            let name = url.map { FileManager.default.displayName(atPath: $0.path) } ?? bundleID
+            return spoken("Открыть \(name)", "Open \(name)")
+        }
+    }
+
+    private var mayRunScenario: Bool {
+        disclosureAccepted && effectiveMode == .drive && captureMode == .screen
+    }
+
+    private func runScenario(_ scenario: MemoryStore.Scenario) async {
+        for (offset, step) in scenario.steps.enumerated() {
+            guard !Task.isCancelled else { return }
+            guard mayRunScenario else {
+                await speakTaskOutcome(lead: spoken("Для запуска сценария нужен режим управления всем экраном.",
+                                                    "Running a routine requires whole-screen Drive mode."), problem: true, describe: false)
+                return
+            }
+            let succeeded: Bool
+            switch step {
+            case .openDownloads:
+                succeeded = await runInstant("open \"Downloads\"")
+            case .openApp(let bundleID):
+                succeeded = await openScenarioApplication(bundleID)
+            }
+            guard !Task.isCancelled else { return }
+            guard succeeded else {
+                await speakTaskOutcome(lead: spoken("Сценарий «\(scenario.name)» остановлен на шаге \(offset + 1). \(scenarioStepName(step)).",
+                                                    "Routine “\(scenario.name)” stopped at step \(offset + 1). \(scenarioStepName(step))."),
+                                       problem: true)
+                return
+            }
+            if offset + 1 < scenario.steps.count {
+                publishControlReply(spoken("Выполнен шаг \(offset + 1) из \(scenario.steps.count).",
+                                           "Completed step \(offset + 1) of \(scenario.steps.count)."))
+                try? await Task.sleep(for: .milliseconds(400))
+            }
+        }
+        await speakTaskOutcome(lead: spoken("Сценарий «\(scenario.name)» завершён.",
+                                            "Routine “\(scenario.name)” completed."),
+                               problem: false, describe: false)
+    }
+
+    private func openScenarioApplication(_ bundleID: String) async -> Bool {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
+              Bundle(url: url)?.bundleIdentifier == bundleID else { return false }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        guard !Task.isCancelled,
+              let app = try? await NSWorkspace.shared.openApplication(at: url, configuration: config),
+              app.bundleIdentifier == bundleID else { return false }
+        return await waitUntil(timeout: 3) { Apps.frontmost?.bundleIdentifier == bundleID }
     }
 
     func offerAdvice() {
@@ -2905,6 +3067,7 @@ final class AppState: ObservableObject {
     private func stop(clientAlreadyStopped: Bool) {
         overlay.model.answerConfirm(false)
         listedPreferences = nil
+        scenarioDraft = nil
         contactClarification = nil
         recentContact = nil
         pendingText.removeAll()  // a request still waiting for the brain is dropped too

@@ -61,6 +61,15 @@ import FreefallCore
         #expect(MonseeControl.resolve("Забудь разговор и открой Safari") == nil)
     }
 
+    @Test func scenarioCommandsKeepStepsStructuredAndNamesExact() {
+        #expect(ScenarioRequest.parse("Запомни команду «Начать работу»") == .record("Начать работу"))
+        #expect(ScenarioRequest.parse("Run routine Start work") == .run("Start work"))
+        #expect(ScenarioRequest.step("Открой загрузки") == .openDownloads)
+        #expect(ScenarioRequest.step("Открой Калькулятор и отправь сообщение") == nil)
+        #expect(ScenarioRequest.step("Open https://example.com") == nil)
+        #expect(ScenarioRequest.step("Type a private draft") == nil)
+    }
+
     @Test func toolbarSearchAndRepeatAreExplicitLocalCommands() {
         #expect(SpokenTask.toolbarButton("Монси, нажми кнопку панели Загрузки")?.label == "Загрузки")
         #expect(SpokenTask.toolbarButton("Repeat toolbar button \"Downloads\"")?.repeatRoute == true)

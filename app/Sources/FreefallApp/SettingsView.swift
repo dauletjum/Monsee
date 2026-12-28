@@ -758,6 +758,11 @@ struct SettingsView: View {
                 if state.localOnly, let count = memoryContents.interfaceRoutes?.count, count > 0 {
                     LabeledContent(state.spoken("Маршруты панелей", "Toolbar routes")) { Text(count.formatted()) }
                 }
+                if state.localOnly {
+                    ForEach(memoryContents.scenarios ?? [], id: \.key) { item in
+                        LabeledContent(state.spoken("Сценарий", "Routine")) { Text(item.name) }
+                    }
+                }
                 ForEach(memoryContents.preferences) { e in
                     LabeledContent("Preference") { Text(e.text).font(T.callout).lineLimit(2).textSelection(.enabled) }
                 }

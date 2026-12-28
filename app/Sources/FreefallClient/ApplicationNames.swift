@@ -3,7 +3,7 @@ import FreefallCore
 
 /// Exact names published by the application, including those for locales
 /// other than the current user's. No substring or frontmost-app fallback.
-enum ApplicationNames {
+public enum ApplicationNames {
     /// How a name matched a bundle. `identity`: its filename, bundle
     /// identifier, or a name in its own Info.plist. `localized`: only a
     /// translated name from one of its InfoPlist.strings.
@@ -40,7 +40,7 @@ enum ApplicationNames {
     /// A localized name never wins over another app's identity: when any
     /// bundle matches by filename, bundle identifier or Info.plist name, only
     /// those count. Two matches at the deciding level resolve to nothing.
-    static func installed(_ name: String, directories: [String] = OpenTarget.appDirectories(
+    public static func installed(_ name: String, directories: [String] = OpenTarget.appDirectories(
         home: FileManager.default.homeDirectoryForCurrentUser.path
     )) -> OpenTarget? {
         let fm = FileManager.default

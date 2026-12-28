@@ -22,6 +22,9 @@ enum ProductCheck {
         if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_RECOVERY_ONLY"] == "1" {
             return await checkRecovery()
         }
+        if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_SCENARIOS_ONLY"] == "1" {
+            return await checkScenarios()
+        }
         if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_TOOLBAR_ONLY"] == "1" {
             return await checkToolbarMemory()
         }
@@ -1008,6 +1011,111 @@ enum ProductCheck {
         }
         return ["passed": restored && repeatSafe,
                 "checks": ["file_moved": moved, "file_restored": restored, "repeat_leaves_file_unchanged": repeatSafe]]
+    }
+
+    private static func checkScenarios() async -> [String: Any] {
+        var checks: [String: Bool] = [:]
+        func result() -> [String: Any] {
+            ["passed": !checks.isEmpty && checks.values.allSatisfy { $0 }, "checks": checks]
+        }
+        let profile = "MonseeScenarioCheck-\(UUID().uuidString)"
+        let env = ProcessInfo.processInfo.environment
+        let restartProfile = env["MONSEE_SCENARIO_RESTART_PROFILE"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let phase = env["MONSEE_SCENARIO_RESTART_PHASE"]
+        let directory = restartProfile ?? FileManager.default.temporaryDirectory.appendingPathComponent(profile)
+        guard let defaults = UserDefaults(suiteName: profile),
+              restartProfile == nil || ["record", "replay"].contains(phase ?? "") else { return result() }
+        defaults.set(CaptureMode.screen.rawValue, forKey: "captureMode")
+        defer {
+            defaults.removePersistentDomain(forName: profile)
+            if restartProfile == nil { try? FileManager.default.removeItem(at: directory) }
+        }
+        HistoryStore.enabled = false
+        func makeState() -> AppState {
+            let state = AppState(store: defaults, memory: MemoryStore(directory: directory))
+            state.voiceOn = false
+            state.voiceLanguage = "en"
+            state.acceptDisclosure()
+            return state
+        }
+        var state = makeState()
+        defer { state.session?.close(); state.brain.stop() }
+        if phase == "replay" {
+            let scenarios = state.memory.contents.scenarios ?? []
+            checks["persisted_scenario_reloaded"] = scenarios.count == 1 && scenarios.first?.name == "Начать работу"
+            guard checks["persisted_scenario_reloaded"] == true else { return result() }
+            state.ask("Начать работу")
+            checks["scenario_runs_after_process_restart"] = await until(12) {
+                state.answer == "Routine “Начать работу” completed." && Apps.frontmost?.bundleIdentifier == "com.apple.TextEdit"
+            }
+            return result()
+        }
+        guard restartProfile == nil || state.memory.contents.isEmpty else {
+            checks["disposable_scenario_profile_empty"] = false
+            return result()
+        }
+        let initialApp = Apps.frontmost?.bundleIdentifier
+        state.ask("Запомни команду «Начать работу»")
+        state.ask("Открой Calculator")
+        state.ask("Открой TextEdit")
+        state.ask("Сохрани сценарий")
+        checks["draft_requires_confirmation"] = state.overlay.model.confirm?.summary.contains("Calculator") == true
+            && state.overlay.model.confirm?.summary.contains("TextEdit") == true
+            && (state.memory.contents.scenarios ?? []).isEmpty
+            && Apps.frontmost?.bundleIdentifier == initialApp
+        try? await Task.sleep(for: .milliseconds(600))
+        state.ask("подтверждаю")
+        let steps = [MemoryStore.Scenario.Step.openApp(bundleID: "com.apple.calculator"), .openApp(bundleID: "com.apple.TextEdit")]
+        checks["scenario_saved_as_semantic_steps"] = state.memory.load().scenarios?.first?.steps == steps
+            && state.memory.context().isEmpty
+        guard checks["scenario_saved_as_semantic_steps"] == true else { return result() }
+
+        if phase == "record" { return result() }
+
+        state.session?.close()
+        state.brain.stop()
+        state = makeState()
+        state.ask("Начать работу")
+        checks["scenario_runs_in_fresh_app_state"] = await until(12) {
+            state.answer == "Routine “Начать работу” completed." && Apps.frontmost?.bundleIdentifier == "com.apple.TextEdit"
+        }
+
+        state.ask("Начать работу")
+        let first = await until(8) {
+            state.answer == "Completed step 1 of 2." && Apps.frontmost?.bundleIdentifier == "com.apple.calculator"
+        }
+        if first { state.stop() }
+        try? await Task.sleep(for: .milliseconds(850))
+        checks["stop_prevents_second_step"] = first && state.label == .paused
+            && Apps.frontmost?.bundleIdentifier == "com.apple.calculator"
+
+        state.ask("Запомни команду «начать работу»")
+        checks["duplicate_name_refused"] = state.answerIsProblem && state.memory.contents.scenarios?.count == 1
+        state.ask("Измени сценарий «Начать работу»")
+        state.ask("Открой Calculator")
+        state.ask("Сохрани сценарий")
+        try? await Task.sleep(for: .milliseconds(600))
+        state.ask("подтверждаю")
+        checks["edit_replaces_exact_scenario"] = state.memory.load().scenarios?.first?.steps == [steps[0]]
+
+        let missing = MemoryStore.Scenario(name: "Missing fixture app", steps: [
+            .openApp(bundleID: "io.monsee.absent.fixture"), steps[1]
+        ])
+        try? state.memory.changeScenario(missing, replacing: nil)
+        state.ask("Run routine Missing fixture app")
+        checks["unavailable_app_stops_the_sequence"] = await until(8) {
+            state.answer?.contains("stopped at step 1") == true && state.answerIsProblem
+                && Apps.frontmost?.bundleIdentifier == "com.apple.calculator"
+        }
+
+        state.ask("Удали сценарий «Начать работу»")
+        state.ask("отмена")
+        checks["declined_delete_keeps_scenario"] = state.memory.load().scenarios?.contains { $0.name == "Начать работу" } == true
+        state.ask("Удали сценарий «Начать работу»")
+        try? await Task.sleep(for: .milliseconds(600))
+        state.ask("подтверждаю")
+        checks["confirmed_delete_keeps_other_scenario"] = state.memory.load().scenarios == [missing]
+        return result()
     }
 
     private static func checkToolbarMemory() async -> [String: Any] {

@@ -1,0 +1,38 @@
+import AppKit
+import FreefallClient
+import FreefallCore
+
+enum ScenarioRequest: Equatable {
+    case record(String), edit(String), run(String), remove(String), list, finish
+
+    static func parse(_ input: String) -> Self? {
+        switch SpokenTask.bare(input) {
+        case "покажи сценарии", "list routines": return .list
+        case "сохрани сценарий", "сохрани команду", "save routine": return .finish
+        default: break
+        }
+        let request = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let match = request.wholeMatch(of: #/(?i)(запомни команду|remember command|измени сценарий|edit routine|запусти сценарий|run routine|удали сценарий|delete routine)\s+(?:«([^»\r\n]+)»|"([^"\r\n]+)"|([^«»"\r\n]+?))[.!]?/#),
+              let name = (match.2 ?? match.3 ?? match.4)?.trimmingCharacters(in: .whitespaces),
+              !name.isEmpty else { return nil }
+        switch match.1.lowercased() {
+        case "запомни команду", "remember command": return .record(name)
+        case "измени сценарий", "edit routine": return .edit(name)
+        case "удали сценарий", "delete routine": return .remove(name)
+        default: return .run(name)
+        }
+    }
+
+    static func step(_ input: String) -> MemoryStore.Scenario.Step? {
+        if SpokenTask.direct(input) == .downloads { return .openDownloads }
+        // Only a complete app-open command can be saved as a launch step.
+        let request = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let match = request.wholeMatch(of: #/(?i)(?:открой(?: приложение)?|open(?: app)?)\s+(?:«([^»\r\n]+)»|"([^"\r\n]+)"|([\p{L}\p{N} .-]+?))[.!]?/#),
+              let name = (match.1 ?? match.2 ?? match.3)?.trimmingCharacters(in: .whitespaces),
+              SpokenTask.single(name),
+              case .app(let path)? = ApplicationNames.installed(name),
+              let identifier = Bundle(url: URL(fileURLWithPath: path))?.bundleIdentifier,
+              identifier != Bundle.main.bundleIdentifier else { return nil }
+        return .openApp(bundleID: identifier)
+    }
+}
