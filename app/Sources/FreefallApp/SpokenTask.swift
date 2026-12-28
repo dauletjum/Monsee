@@ -21,6 +21,7 @@ enum SpokenTask {
         case translate
         case moveToDocuments
         case whatChanged
+        case runningApps
     }
 
     /// Drop the wake word and politeness. A short command must be the whole request.
@@ -52,6 +53,8 @@ enum SpokenTask {
             ("move the file to documents", .moveToDocuments),
             ("что изменилось", .whatChanged), ("что изменилось на экране", .whatChanged),
             ("what changed", .whatChanged),
+            ("какие приложения открыты", .runningApps), ("перечисли открытые приложения", .runningApps),
+            ("what apps are open", .runningApps), ("list open apps", .runningApps),
         ]
         return exact.first { $0.0 == t }?.1
     }

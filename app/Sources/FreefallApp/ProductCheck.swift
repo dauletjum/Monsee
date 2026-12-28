@@ -436,6 +436,20 @@ enum ProductCheck {
             state.status == .connected && state.session?.lastScreenJPEG != nil
         }
         if let session = state.session, checks["whole_screen_session_after_private"] == true {
+            let expected = Set(NSWorkspace.shared.runningApplications.filter {
+                $0.activationPolicy == .regular && !$0.isTerminated
+            }.compactMap(\.localizedName))
+            let previousLanguage = state.voiceLanguage
+            state.voiceLanguage = "ru"
+            state.ask("Какие приложения открыты?")
+            checks["open_apps_matches_workspace"] = await until(4) {
+                guard let answer = state.answer, answer.hasPrefix("Открыты приложения: "),
+                      !state.describing, !state.answerIsProblem else { return false }
+                let spoken = answer.dropFirst("Открыты приложения: ".count).dropLast()
+                let names = expected.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+                return expected.count >= 2 && spoken == names.joined(separator: ", ")
+            }
+            state.voiceLanguage = previousLanguage
             let finderStart = ProcessInfo.processInfo.systemUptime
             state.ask("Open Finder")
             checks["monsee_opens_finder"] = await until(8) {

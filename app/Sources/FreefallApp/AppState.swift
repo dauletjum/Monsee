@@ -1817,6 +1817,15 @@ final class AppState: ObservableObject {
             command = "press cmd+w"
             done = spoken("Закрыл окно.", "Closed the window.")
             failed = spoken("Окно не закрыто.", "The window was not closed.")
+        case .runningApps:
+            let names = Set(NSWorkspace.shared.runningApplications.compactMap { app in
+                app.activationPolicy == .regular && !app.isTerminated ? app.localizedName : nil
+            }).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            let response = names.isEmpty
+                ? spoken("Не вижу открытых приложений.", "I don't see any open apps.")
+                : spoken("Открыты приложения: ", "Open apps: ") + names.joined(separator: ", ") + "."
+            await speakTaskOutcome(lead: response, problem: false, describe: false)
+            return
         case .repeatAnswer:
             return
         case .translate:

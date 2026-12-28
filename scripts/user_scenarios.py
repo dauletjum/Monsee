@@ -47,6 +47,8 @@ SCENARIOS = (
         "Перечисли открытые приложения",
         "Запущены два тестовых приложения",
         "Ответ совпадает со списком приложений NSWorkspace",
+        "product",
+        ("open_apps_matches_workspace",),
     ),
     Scenario(
         "04",

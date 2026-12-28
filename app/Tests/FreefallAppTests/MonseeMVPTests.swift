@@ -15,6 +15,14 @@ import FreefallCore
         #expect(!ScreenDescribe.wantsExactRead("Что на фото слева?"))
     }
 
+    @Test func routesOnlyWholeCommandsForOpenApplications() {
+        #expect(SpokenTask.direct("Монси, какие приложения открыты?") == .runningApps)
+        #expect(SpokenTask.direct("Перечисли открытые приложения") == .runningApps)
+        #expect(SpokenTask.direct("What apps are open?") == .runningApps)
+        #expect(SpokenTask.direct("Какие приложения открыты на другом компьютере?") == nil)
+        #expect(MonseeRoute.resolve("Какие приложения открыты?", replay: false) == .action)
+    }
+
     @Test func routesVisibleComparisonsWithoutTurningThemIntoTranscription() {
         for query in ["Which laptop on this page has the lowest price?",
                       "Describe and compare the three laptops on this page by memory and price",
