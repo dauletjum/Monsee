@@ -1516,21 +1516,44 @@ final class AppState: ObservableObject {
             let content = web?.frame.map { $0.intersection(bounds) } ?? bounds
             guard !content.isEmpty, !content.isNull else { return nil }
             let lines = ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008)
-            let scoped = lines.filter { line in
-                guard line.rect.count == 4 else { return false }
-                let center = ScreenLayout.Target(text: "", x: line.rect[0] + line.rect[2] / 2,
+            let scoped: [(line: ScreenText, center: CGPoint)] = lines.compactMap { line in
+                guard line.rect.count == 4 else { return nil }
+                let center = ScreenLayout.Target(text: line.text, x: line.rect[0] + line.rect[2] / 2,
                                                  y: line.rect[1] + line.rect[3] / 2)
                 let point = ScreenLayout.scale(center, fromWidth: size.width, fromHeight: size.height,
                                                toWidth: mapping.shotW, toHeight: mapping.shotH)
                 let global = mapping.toGlobal(Double(point.x), Double(point.y))
-                return content.contains(CGPoint(x: global.x, y: global.y))
+                let location = CGPoint(x: global.x, y: global.y)
+                return content.contains(location) ? (line, location) : nil
             }
-            return ScreenLayout.listTarget(lines: scoped, request: request, width: size.width, height: size.height,
-                                           index: index).map { ($0, bounds) }
+            if ScreenDescribe.wantsNames(request),
+               let rows = Self.accessibleContactRows(in: web ?? window, content: content, request: request) {
+                let offset = index == -1 ? rows.count - 1 : index - 1
+                guard rows.indices.contains(offset) else { return nil }
+                func groundedLabel(_ row: (CGRect, String)) -> ScreenText? {
+                    let (frame, accessibleLabel) = row
+                    let label = SpokenTask.bare(accessibleLabel)
+                    let candidates = scoped.filter { line, center in
+                        guard frame.contains(center), ScreenDescribe.isShortLabel(line.text) else { return false }
+                        let recognized = SpokenTask.bare(line.text)
+                        return !recognized.isEmpty && (label == recognized || label.hasPrefix(recognized + " "))
+                    }
+                    return candidates.count == 1 ? candidates.first?.line : nil
+                }
+                guard let first = rows.first, groundedLabel(first) != nil,
+                      let line = groundedLabel(rows[offset]) else { return nil }
+                return (ScreenLayout.Target(text: line.text, x: line.rect[0] + line.rect[2] / 2,
+                                            y: line.rect[1] + line.rect[3] / 2), bounds)
+            }
+            return ScreenLayout.listTarget(lines: scoped.map(\.line), request: request, width: size.width,
+                                           height: size.height, index: index).map { ($0, bounds) }
         }.value
         guard !Task.isCancelled else { return }
         guard let (found, bounds) = resolved else {
-            await speakTaskOutcome(lead: spoken("Не удалось однозначно определить строку.", "I could not identify the row."), problem: true)
+            await speakTaskOutcome(lead: spoken(
+                "Не удалось однозначно определить строку. Покажите начало списка или назовите нужную строку.",
+                "I could not identify the row. Show the start of the list or name the row."
+            ), problem: true)
             return
         }
         let currentBounds = await Task.detached(priority: .userInitiated) {
@@ -1550,6 +1573,41 @@ final class AppState: ObservableObject {
                 : spoken("Не получилось нажать: \(found.text).", "Could not click \(found.text)."),
             problem: !ok
         )
+    }
+
+    /// Only repeated, aligned accessibility controls provide row boundaries.
+    /// The selected control still needs a unique matching OCR label before clicking.
+    private nonisolated static func accessibleContactRows(in root: AXNode, content: CGRect,
+                                                          request: String) -> [(CGRect, String)]? {
+        var pending = root.children.reversed().map { $0 }
+        var visited = Set<AXUIElement>()
+        var groups: [[(CGRect, String)]] = []
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.45
+        while let node = pending.popLast(), visited.count < 700, ProcessInfo.processInfo.systemUptime < deadline {
+            guard visited.insert(node.element).inserted else { continue }
+            if ["AXButton", "AXRow"].contains(node.role), node.enabled,
+               let frame = node.frame, frame.width >= 50, frame.height >= 14, !frame.isEmpty,
+               let label = [node.title, node.label, node.value ?? ""].first(where: { !$0.isEmpty }) {
+                let sameColumn = groups.firstIndex {
+                    guard let first = $0.first?.0 else { return false }
+                    return abs(first.minX - frame.minX) <= 7 && abs(first.width - frame.width) <= 14
+                }
+                if let sameColumn { groups[sameColumn].append((frame, label)) }
+                else { groups.append([(frame, label)]) }
+            } else {
+                pending.append(contentsOf: node.children.reversed())
+            }
+        }
+        guard pending.isEmpty else { return nil }
+        let side = ScreenLayout.sideHint(in: request)
+        let columns = groups.filter { group in
+            guard group.count >= 3, let first = group.first?.0 else { return false }
+            if side == .left { return first.midX < content.midX }
+            if side == .right { return first.midX >= content.midX }
+            return true
+        }
+        guard columns.count == 1, let column = columns.first else { return nil }
+        return column.sorted { $0.0.minY < $1.0.minY }
     }
 
     /// Open the browser, a link, a search, or the label the user named.

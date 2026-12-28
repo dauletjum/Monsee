@@ -283,15 +283,28 @@ enum ProductCheck {
             <!doctype html><meta charset="utf-8"><title>\(listTitle)</title>
             <style>
               main { font: 26px system-ui; padding: 24px; }
-              button { font: inherit; display: block; width: 220px; text-align: left; margin: 0; }
-              output { position: absolute; left: 320px; top: 95px; }
+              .contact { font: inherit; display: block; width: 205px; text-align: left; margin: 0; }
+              .contact small { display: block; font-size: .57em; }
+              aside { position: absolute; left: 360px; top: 105px; font-size: 20px; }
+              output { display: block; margin-bottom: 25px; }
+              .scaled .contact { font-size: 32px; }
+              .clipped { height: 155px; width: 215px; overflow: auto; }
             </style>
-            <main><h1>Contact list</h1>
-              <button onclick="result.textContent='Hazel selected'">Hazel</button>
-              <button onclick="result.textContent='Aster selected'">Aster</button>
-              <button onclick="result.textContent='Clover selected'">Clover</button>
-              <button onclick="result.textContent='Ivy selected'">Ivy</button>
-              <output id="result">Nobody selected</output>
+            <main id="contacts"><h1>Contact list</h1>
+              <div id="roster">
+              <button class="contact" onclick="result.textContent='Hazel selected'">Hazel<small>In a meeting</small></button>
+              <button class="contact" onclick="result.textContent='Aster selected'">Aster<small>Available now</small></button>
+              <button class="contact" onclick="result.textContent='Clover selected'">Clover<small>On a call</small></button>
+              <button class="contact" onclick="result.textContent='Ivy selected'">Ivy<small>Back in a minute</small></button>
+              <button class="contact" onclick="result.textContent='Juniper selected'">Juniper<small>Offline now</small></button>
+              <button class="contact" onclick="result.textContent='Linden selected'">Linden<small>In a meeting</small></button>
+              </div>
+              <aside><output id="result">Nobody selected</output>
+                <p>Search history</p><p>Orchid notes</p><p>Maple update</p>
+                <button onclick="contacts.classList.add('scaled'); sizeStatus.textContent='Larger list ready'">Enlarge fixture text</button>
+                <p id="sizeStatus">Standard list ready</p>
+                <button onclick="roster.classList.add('clipped'); roster.scrollTop=roster.firstElementChild.offsetHeight*2; sizeStatus.textContent='Start of list hidden'">Hide start of fixture list</button>
+              </aside>
             </main>
             """
             try? listHTML.write(to: listPage, atomically: true, encoding: .utf8)
@@ -312,7 +325,7 @@ enum ProductCheck {
                     checks["third_contact_click_acknowledged"] = posted
                     if checks["third_contact_selected"] != true {
                         details["third_contact"] = actionError ?? (state.answerIsProblem ? "unresolved_row" : "selection_not_observed")
-                        let labels = ["Hazel", "Aster", "Clover", "Ivy"]
+                        let labels = ["Hazel", "Aster", "Clover", "Ivy", "Juniper", "Linden"]
                         let selected = labels.first { label in
                             contactWindow().map { has($0, "\(label) selected") } ?? false
                         }
@@ -321,6 +334,95 @@ enum ProductCheck {
                         details["third_contact_reported_target"] = (labels + ["Contact list"]).first {
                             answer.contains($0)
                         } ?? "unknown"
+                    }
+                    _ = await until(8) { !state.describing }
+                    let enlarged = contactWindow().flatMap {
+                        find($0, "Enlarge fixture text", role: "AXButton")
+                    }?.perform(kAXPressAction) == true
+                    let layoutReady = enlarged ? await until(4) {
+                        contactWindow().map { has($0, "Larger list ready") } ?? false
+                    } : false
+                    checks["larger_contact_fixture_ready"] = layoutReady ? await waitForFixtureFrame(state, after: Date()) : false
+                    if checks["larger_contact_fixture_ready"] == true {
+                        posted = false
+                        actionError = nil
+                        state.ask("Выбери пятый контакт слева")
+                        checks["fifth_contact_selected"] = await until(14) {
+                            contactWindow().map { has($0, "Juniper selected") } ?? false
+                        }
+                        checks["fifth_contact_click_acknowledged"] = posted
+                        if checks["fifth_contact_selected"] != true {
+                            let labels = ["Hazel", "Aster", "Clover", "Ivy", "Juniper", "Linden"]
+                            details["fifth_contact"] = actionError ?? (state.answerIsProblem ? "unresolved_row" : "selection_not_observed")
+                            details["fifth_contact_actual_selection"] = labels.first { label in
+                                contactWindow().map { has($0, "\(label) selected") } ?? false
+                            } ?? "none"
+                            details["fifth_contact_reported_target"] = labels.first { (state.answer ?? "").contains($0) } ?? "unknown"
+                        }
+                    }
+                    if checks["fifth_contact_selected"] == true,
+                       let button = contactWindow()?.first(maxNodes: 350, where: {
+                           $0.role == "AXButton" && [$0.title, $0.label, $0.value ?? ""].contains {
+                               $0.hasPrefix("Clover")
+                           }
+                       }), let bounds = button.frame {
+                        _ = await until(8) { !state.describing }
+                        let cover = Process()
+                        cover.executableURL = Bundle.main.bundleURL.deletingLastPathComponent()
+                            .appendingPathComponent("FixtureApp.app/Contents/MacOS/FixtureApp")
+                        let screenHeight = CGDisplayBounds(CGMainDisplayID()).height
+                        let rectangle = [bounds.minX - 12, screenHeight - bounds.maxY - 12,
+                                         bounds.width + 24, bounds.height + 24]
+                        var environment = ProcessInfo.processInfo.environment
+                        environment["MONSEE_TEST_COVER_RECT"] = rectangle.map { String(Double($0)) }.joined(separator: ",")
+                        cover.environment = environment
+                        defer { if cover.isRunning { cover.terminate() } }
+                        do {
+                            try cover.run()
+                            checks["contact_cover_visible"] = await until(5) {
+                                let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
+                                    as? [[String: Any]] ?? []
+                                return safari.isActive && windows.contains {
+                                    ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == cover.processIdentifier
+                                }
+                            }
+                            if checks["contact_cover_visible"] == true {
+                                posted = false
+                                actionError = nil
+                                state.ask("Выбери третий контакт слева")
+                                checks["covered_contact_refused"] = await until(8) {
+                                    actionError == "off_target_window" && state.answerIsProblem
+                                }
+                                checks["covered_contact_unchanged"] = !posted && (contactWindow().map {
+                                    has($0, "Juniper selected")
+                                } ?? false)
+                                if checks["covered_contact_refused"] != true {
+                                    details["covered_contact"] = actionError ?? "no_guard_refusal"
+                                }
+                            }
+                        } catch {
+                            checks["contact_cover_visible"] = false
+                        }
+                    }
+                    if checks["fifth_contact_selected"] == true {
+                        _ = await until(8) { !state.describing }
+                        let clipped = contactWindow().flatMap {
+                            find($0, "Hide start of fixture list", role: "AXButton")
+                        }?.perform(kAXPressAction) == true
+                        let hidden = clipped ? await until(4) {
+                            contactWindow().map { has($0, "Start of list hidden") } ?? false
+                        } : false
+                        checks["contact_fixture_start_hidden"] = hidden ? await waitForFixtureFrame(state, after: Date()) : false
+                        if checks["contact_fixture_start_hidden"] == true {
+                            posted = false
+                            state.ask("Выбери третий контакт слева")
+                            checks["hidden_contact_start_requests_clarification"] = await until(8) {
+                                state.answerIsProblem && state.answer?.contains("начало списка") == true
+                            }
+                            checks["hidden_contact_start_unchanged"] = !posted && (contactWindow().map {
+                                has($0, "Juniper selected")
+                            } ?? false)
+                        }
                     }
                     state.voiceLanguage = "en"
                 }

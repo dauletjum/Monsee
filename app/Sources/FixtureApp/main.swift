@@ -195,6 +195,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMenu()
         startEventLog()
+        if let input = ProcessInfo.processInfo.environment["MONSEE_TEST_COVER_RECT"] {
+            let values = input.split(separator: ",").compactMap { Double($0) }
+            guard values.count == 4, values.allSatisfy(\.isFinite), values[2] > 0, values[3] > 0 else {
+                NSApp.terminate(nil)
+                return
+            }
+            let rect = NSRect(x: values[0], y: values[1], width: values[2], height: values[3])
+            let panel = NSPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel],
+                                backing: .buffered, defer: false)
+            panel.backgroundColor = .windowBackgroundColor
+            panel.level = .floating
+            panel.isReleasedWhenClosed = false
+            panel.orderFrontRegardless()
+            window = panel
+            return
+        }
         let w = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 420, height: 340),
             styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
