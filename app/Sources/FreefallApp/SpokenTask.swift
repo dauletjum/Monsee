@@ -220,6 +220,16 @@ enum SpokenTask {
     /// What to say when a task stops. The English brain note is not enough for a blind user.
     static func failure(note: String, steps: [String], russian: Bool) -> String {
         let did = steps.filter { !$0.isEmpty }.suffix(4).joined(separator: ", ")
+        if note.contains("action outcome is unknown") {
+            return russian
+                ? "Не удалось проверить результат действия. Я остановился. Проверьте результат перед новой попыткой."
+                : "I could not verify what happened. I stopped. Check the result before trying again."
+        }
+        if note.contains("eight actions reached") {
+            return russian
+                ? "Я остановился после восьми действий. Скажите, что сделать дальше, чтобы продолжить."
+                : "I stopped after eight actions. Tell me what to do next if you want to continue."
+        }
         if russian {
             let why: String
             if note.localizedCaseInsensitiveContains("exceed_context_size")
@@ -229,7 +239,11 @@ enum SpokenTask {
                 why = "локальная модель не смогла ответить"
             } else if note.localizedCaseInsensitiveContains("denied") || note.localizedCaseInsensitiveContains("failed") {
                 why = "команда не выполнилась"
-            } else if note.localizedCaseInsensitiveContains("repeat") {
+            } else if note.contains("no fresh frame after the refusal") {
+                why = "после отказа экран не обновился"
+            } else if note.contains("two alternate routes") {
+                why = "два альтернативных способа не помогли"
+            } else if note.localizedCaseInsensitiveContains("repeat") || note.contains("same action proposed") {
                 why = "одни и те же действия повторялись без результата"
             } else if note.isEmpty {
                 why = "задача остановилась до конца"

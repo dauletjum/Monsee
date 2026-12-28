@@ -1049,6 +1049,10 @@ class Session:
             tasks=self.tasks,
             gate=WireGate(self, decision),
             printer=lambda _: None,
+            monsee_recovery=(
+                planning and not self.local and self.mode == "drive"
+                and resolve_platform(self.platform) == "macos" and "route_transcript" in self.capabilities
+            ),
             pointer=None if guide else self.pointer(),  # the pointer lane clicks: never in Guide
             elements=self.elements if self.target_app and not self.local else None,
             app_notes=AppNotes.in_data_dir(cfg.data_dir) if self.app_notes and getattr(cfg, "data_dir", "") else None,

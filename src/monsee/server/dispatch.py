@@ -1,6 +1,7 @@
 """Per-run bridge from the streaming planner to an acknowledging client."""
 
 import base64
+import json
 import math
 import os
 import uuid
@@ -385,6 +386,14 @@ RECOVERY_HINTS = {
     "and ask the user to switch to Drive mode.",
 }
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
+MONSEE_STEP_LIMIT = 8
+MONSEE_DRIVE_RECOVERY = {
+    "stale_target": "The old target is no longer valid. Find the intended control in the fresh observation.",
+    "element_disabled": "The control is disabled. Check its prerequisites or use a different visible route.",
+    "off_target_window": "The click was blocked before dispatch. Find another visible route or ask the user to uncover the target.",
+    "off_target_element": "Use a different visible control in the intended application.",
+}
+MONSEE_UNCERTAIN = {"no acknowledgement", "target_changed"}
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
 
 
@@ -418,8 +427,11 @@ class SessionBrain(Brain):
     _recoveries = 0
     stops_on_refused_line = False  # _dispatch below stops or recovers on each line
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, monsee_recovery=False, **kwargs):
         super().__init__(*args, **kwargs)
+        self.monsee_recovery = monsee_recovery
+        self._monsee_steps = 0
+        self._monsee_attempts: dict[str, int] = {}
         if isinstance(self.executor, WireSink):
             self.executor.stopping = self._stopping
             self.executor.releasing = lambda: self._releasing
@@ -523,6 +535,23 @@ class SessionBrain(Brain):
             return  # too long for Windows Drive: no command id, the model splits it next turn
         if not s.local:
             sync_held(self.executor.held, s.state.get("held", []))
+        guarded_action = self.monsee_recovery and cmd.verb in MUTATING and not self._releasing
+        if guarded_action:
+            changes = s.ring.changes
+            args = {key: value for key, value in cmd.args.items() if key not in ("table", "ax_only")}
+            if element := args.pop("element", None):
+                args.pop("el", None)
+                args["bounds"] = [element.get(key) for key in ("x", "y", "w", "h")]
+            action = json.dumps((cmd.verb, args), sort_keys=True)
+            if self._monsee_attempts.get(action) == changes:
+                self._reject_monsee_action(cmd, assessment)
+                self.killswitch.trigger("same action proposed again without a screen change")
+                return
+            if self._monsee_steps >= MONSEE_STEP_LIMIT:
+                self._reject_monsee_action(cmd, assessment)
+                self.killswitch.trigger("eight actions reached; ask Monsee to continue")
+                return
+            self._monsee_attempts[action] = changes
         s.serial += 1
         s.cmd_id = f"c_{s.serial:012d}"
         # Where the line will act, so the overlay can fly there while the gate
@@ -543,6 +572,8 @@ class SessionBrain(Brain):
                 # takes the overlay back instead of leaving it on that target.
                 with suppress(Exception):
                     await s.emit("computer.safety.finished", cmd_id=cmd_id, withdrawn=True)
+        if guarded_action:
+            self._monsee_steps += 1
         timing.extra["cmd_id"] = s.cmd_id
         await self.report(timing)
         if timing.extra.get("repeat_skipped") or timing.extra.get("skipped"):
@@ -562,7 +593,20 @@ class SessionBrain(Brain):
             # A previous click may have succeeded. Its screen cannot verify the refused step.
             self._refused_turn = True
             self.interrupt("command rejected")
-            if error == "stale_target":
+            code = error.split(":", 1)[0].strip() if isinstance(error, str) else ""
+            if guarded_action and code in MONSEE_UNCERTAIN:
+                self.killswitch.trigger("action outcome is unknown; it was not repeated")
+            elif guarded_action and (hint := MONSEE_DRIVE_RECOVERY.get(code)):
+                if self._recoveries >= MAX_RECOVERIES:
+                    self.killswitch.trigger("two alternate routes tried without success")
+                    return
+                self._recoveries += 1
+                after = s.ring.seq
+                if not await s.ring.wait_for(lambda f: f.seq > after and (not self.frame_ready or self.frame_ready(f)), 2):
+                    self.killswitch.trigger("no fresh frame after the refusal")
+                else:
+                    self.feedback.append(f"Action refused before input ({code}). {hint} Do not repeat the same action on an unchanged screen.")
+            elif error == "stale_target":
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")
             elif (hint := recoverable(error, s.mode)) and self._recoveries < MAX_RECOVERIES:
@@ -582,6 +626,13 @@ class SessionBrain(Brain):
                     x, y = ("x1", "y1") if cmd.verb == "drag" else ("x", "y")
                     hit = self._hit(cmd.args[x], cmd.args[y])
                 self.recording.acknowledge(cmd, hit)
+
+    def _reject_monsee_action(self, cmd, assessment):
+        self._not_run(cmd)
+        if assessment is not None:
+            assessment.cancel()
+        self._done_summary = None
+        self._refused_turn = True
 
     def refuses_long_type(self, cmd, timing, assessment) -> bool:
         """A Windows Drive `type` line over WINDOWS_DRIVE_TYPE_CHARS is refused
