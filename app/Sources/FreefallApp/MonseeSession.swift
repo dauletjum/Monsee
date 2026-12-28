@@ -105,10 +105,28 @@ enum MonseeRoute: Equatable {
 }
 
 /// Exact local commands from typed input or the user's recorded speech.
-enum MonseeControl {
+enum MonseeControl: Equatable {
     case openPanel, openSettings, closeSettings, speechOn, speechOff, resume, help, forgetConversation, listPreferences
 
+    case changePreference(Int, String?), resetMemory
+
+    private static func preferenceNumber(_ text: Substring) -> Int? {
+        let word = text.lowercased()
+        let english = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
+        let russian = ["один", "два", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять", "десять", "одиннадцать", "двенадцать"]
+        return Int(word) ?? english.firstIndex(of: word).map { $0 + 1 } ?? russian.firstIndex(of: word).map { $0 + 1 }
+    }
+
     static func resolve(_ text: String) -> Self? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let match = trimmed.wholeMatch(of: #/(?i)(?:измени предпочтение|edit preference) (?:номер |number )?([\p{L}0-9]+) (?:на|to) (?:"([^"\r\n]+)"|«([^»\r\n]+)»|([^«»"\r\n]+?))[.!]?/#),
+           let number = preferenceNumber(match.1), let replacement = match.2 ?? match.3 ?? match.4 {
+            return .changePreference(number, String(replacement))
+        }
+        if let match = trimmed.wholeMatch(of: #/(?i)(?:удали предпочтение|delete preference) (?:номер |number )?([\p{L}0-9]+)[.!]?/#),
+           let number = preferenceNumber(match.1) {
+            return .changePreference(number, nil)
+        }
         let words = text.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
         if ["открой монси", "открой monsee", "open monsee"].contains(words) { return .openPanel }
         switch SpokenTask.bare(text) {
@@ -123,6 +141,8 @@ enum MonseeControl {
         case "покажи сохранённые предпочтения", "покажи сохраненные предпочтения", "прочитай мои предпочтения",
              "list saved preferences", "read my preferences":
             return .listPreferences
+        case "очисти долговременную память", "clear long term memory":
+            return .resetMemory
         case "какие команды ты знаешь", "покажи команды", "команды", "show commands", "what can i say": return .help
         default: return nil
         }

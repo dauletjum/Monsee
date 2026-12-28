@@ -69,13 +69,34 @@ public final class MemoryStore {
         return true
     }
 
-    public func clear() throws {
-        contents = Contents()
-        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+    /// Replace or remove one exact entry. Keep its position and report write failures.
+    public func updatePreference(_ entry: Entry, replacement: String?) throws {
+        guard let index = contents.preferences.firstIndex(of: entry) else { throw MemoryError.preferenceChanged }
+        var next = contents
+        if let replacement {
+            guard Self.validPreferenceText(replacement), let clean = Self.clean(replacement) else {
+                throw MemoryError.invalidPreference
+            }
+            guard !next.preferences.enumerated().contains(where: {
+                $0.offset != index && $0.element.text.caseInsensitiveCompare(clean) == .orderedSame
+            }) else { throw MemoryError.duplicatePreference }
+            next.preferences[index] = Entry(text: clean, at: entry.at)
+        } else {
+            next.preferences.remove(at: index)
+        }
+        try save(next)
+        contents = next
     }
 
+    public func clear() throws {
+        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+        contents = Contents()
+    }
+
+    public func save() throws { try save(contents) }
+
     /// Write with 0600 in a 0700 folder; refuses a folder another user owns or can write.
-    public func save() throws {
+    private func save(_ next: Contents) throws {
         let fm = FileManager.default
         if !fm.fileExists(atPath: directory.path) {
             try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -84,7 +105,7 @@ public final class MemoryStore {
         let owner = (attrs[.ownerAccountID] as? NSNumber)?.uint32Value
         let mode = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0
         guard owner == getuid(), mode & 0o022 == 0 else { throw MemoryError.folderNotPrivate }
-        let data = try JSONEncoder.memory.encode(contents)
+        let data = try JSONEncoder.memory.encode(next)
         let tmp = directory.appendingPathComponent(".memory.json.tmp")
         try? fm.removeItem(at: tmp)
         guard fm.createFile(atPath: tmp.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
@@ -133,10 +154,15 @@ public final class MemoryStore {
     static func clean(_ text: String) -> String? {
         let words = text.split(whereSeparator: \.isWhitespace).map(String.init).filter { !looksSecret($0) }
         let lower = text.lowercased()
-        if ["password", "passcode", "api key", "secret", "token"].contains(where: lower.contains) { return nil }
+        if ["password", "passcode", "api key", "secret", "token", "парол", "секрет", "токен", "ключ api"].contains(where: lower.contains) { return nil }
         let t = words.joined(separator: " ")
         guard !t.isEmpty else { return nil }
         return String(t.prefix(maxEntryChars))
+    }
+
+    public static func validPreferenceText(_ text: String) -> Bool {
+        guard let clean = clean(text) else { return false }
+        return clean == text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     static func looksSecret(_ w: String) -> Bool {
@@ -148,7 +174,9 @@ public final class MemoryStore {
     }
 }
 
-public enum MemoryError: Error, Equatable { case folderNotPrivate, writeFailed }
+public enum MemoryError: Error, Equatable {
+    case folderNotPrivate, writeFailed, preferenceChanged, invalidPreference, duplicatePreference
+}
 
 /// Which task updates go into memory: only tasks the user started (typed,
 /// spoken or re-activated), when they become active, with memory on and

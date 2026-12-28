@@ -1089,6 +1089,38 @@ enum ProductCheck {
         state.ask("забудь разговор")
         state.ask("list saved preferences")
         checks["memory_view_survives_dialogue_reset"] = state.answer == "1. I prefer concise replies"
+        state.ask("измени предпочтение один на I prefer detailed replies")
+        checks["memory_edit_waits_for_confirm"] = state.overlay.model.confirm?.summary.contains("detailed replies") == true
+            && memory.contents.preferences.first?.text == "I prefer concise replies"
+        try? await Task.sleep(for: .milliseconds(600))
+        state.ask("подтверждаю")
+        checks["memory_edit_persists"] = memory.load().preferences.first?.text == "I prefer detailed replies"
+            && memory.load().tasks.count == 1
+
+        state.ask("list saved preferences")
+        state.ask("удали предпочтение номер один")
+        state.ask("отмена")
+        checks["memory_delete_can_be_declined"] = memory.load().preferences.first?.text == "I prefer detailed replies"
+        state.ask("удали предпочтение 1")
+        memory.recordPreference(from: "I prefer short menus")
+        try? await Task.sleep(for: .milliseconds(600))
+        state.ask("подтверждаю")
+        checks["memory_delete_rejects_changed_snapshot"] = state.answerIsProblem && memory.load().preferences.count == 2
+
+        state.ask("list saved preferences")
+        state.ask("delete preference 2")
+        try? await Task.sleep(for: .milliseconds(600))
+        state.ask("confirm")
+        checks["memory_delete_keeps_other_entries"] = memory.load().preferences.map(\.text) == ["I prefer short menus"]
+            && memory.load().tasks.count == 1
+
+        state.ask("очисти долговременную память")
+        state.stop()
+        checks["memory_reset_cancelled_by_stop"] = state.overlay.model.confirm == nil && !memory.load().isEmpty
+        state.ask("очисти долговременную память")
+        try? await Task.sleep(for: .milliseconds(600))
+        state.ask("подтверждаю")
+        checks["memory_reset_persists"] = memory.load().isEmpty && !FileManager.default.fileExists(atPath: memory.url.path)
         state.acceptDisclosure()
         state.pickFirstModel { state.connect() }
         defer { state.session?.close(); state.brain.stop() }

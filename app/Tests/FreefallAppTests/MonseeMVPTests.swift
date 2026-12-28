@@ -51,6 +51,12 @@ import FreefallCore
         state.clearMemory()
         state.ask("list saved preferences")
         #expect(state.answer == "There are no saved preferences yet.")
+        #expect(MonseeControl.resolve("измени предпочтение один на «Короткие ответы».")
+                == .changePreference(1, "Короткие ответы"))
+        #expect(MonseeControl.resolve("удали предпочтение номер два") == .changePreference(2, nil))
+        #expect(MonseeControl.resolve("удали предпочтение 2 и перезагрузи Mac") == nil)
+        #expect(MonseeControl.resolve("очисти долговременную память") == .resetMemory)
+        #expect(!MemoryStore.validPreferenceText("Пароль к учётной записи"))
         #expect(MonseeControl.resolve("Забудь разговор") == .forgetConversation)
         #expect(MonseeControl.resolve("Забудь разговор и открой Safari") == nil)
     }

@@ -940,6 +940,7 @@ final class AppState: ObservableObject {
         fileMoveUndo = nil
         navigationUndo = nil
         lastBrowserQuery = nil
+        listedPreferences = nil
         contactClarification = nil
         recentContact = nil
         lastScreenLines = []
@@ -1387,6 +1388,8 @@ final class AppState: ObservableObject {
         }
     }
 
+    private var listedPreferences: [MemoryStore.Entry]?
+
     private func applyMonseeControl(_ control: MonseeControl) {
         let reply: String
         switch control {
@@ -1417,6 +1420,7 @@ final class AppState: ObservableObject {
                 cancelLocalRequest()
             }
             lastBrowserQuery = nil
+            listedPreferences = nil
             recentContact = nil
             contactClarification = nil
             lastScreenLines = []
@@ -1424,6 +1428,7 @@ final class AppState: ObservableObject {
             reply = spoken("Контекст разговора очищен.", "Conversation context cleared.")
         case .listPreferences:
             let entries = memory.contents.preferences
+            listedPreferences = companion.memoryEnabled ? entries : nil
             if !companion.memoryEnabled {
                 reply = spoken("Память предпочтений выключена.", "Preference memory is turned off.")
             } else if entries.isEmpty {
@@ -1432,16 +1437,88 @@ final class AppState: ObservableObject {
                 let list = entries.enumerated().map { "\($0.offset + 1). \($0.element.text)" }
                 reply = list.joined(separator: "\n")
             }
+        case .changePreference(let number, let replacement):
+            guard companion.memoryEnabled else {
+                showProblem(spoken("Память предпочтений выключена.", "Preference memory is turned off."))
+                return
+            }
+            guard let entries = listedPreferences, entries == memory.contents.preferences,
+                  number > 0, number <= entries.count else {
+                showProblem(spoken("Сначала скажите «Покажи сохранённые предпочтения» и проверьте номер.",
+                                   "First say List saved preferences and check the number."))
+                return
+            }
+            let entry = entries[number - 1]
+            if let replacement {
+                guard MemoryStore.validPreferenceText(replacement) else {
+                    showProblem(spoken("Не могу сохранить этот текст как предпочтение.", "That text cannot be saved as a preference."))
+                    return
+                }
+            }
+            let prompt = replacement.map {
+                spoken("Заменить «\(entry.text)» на «\($0)»?", "Replace “\(entry.text)” with “\($0)”?")
+            } ?? spoken("Удалить предпочтение «\(entry.text)»?", "Delete the preference “\(entry.text)”?")
+            confirmMemoryChange(prompt) { state in
+                guard state.companion.memoryEnabled else { throw MemoryError.preferenceChanged }
+                try state.memory.updatePreference(entry, replacement: replacement)
+            }
+            return
+        case .resetMemory:
+            guard !memory.contents.isEmpty else {
+                publishControlReply(spoken("Долговременная память уже пуста.", "Long-term memory is already empty."))
+                return
+            }
+            confirmMemoryChange(spoken("Очистить долговременную память Monsee?", "Clear Monsee’s long-term memory?")) { state in
+                try state.memory.clear()
+            }
+            return
         case .help:
             reply = spoken(
                 "Скажите «Покажи окно», «Открой настройки», «Закрой настройки», «Включи озвучивание», «Выключи озвучивание», «Стоп», «Продолжи» или «Покажи сохранённые предпочтения».",
                 "Say Show window, Open settings, Close settings, Turn speech on, Turn speech off, Stop, Resume, or List saved preferences."
             )
         }
+        publishControlReply(reply)
+    }
+
+    private func publishControlReply(_ reply: String) {
         answer = reply
         answerNote = nil
         answerIsProblem = false
         speakNow(reply)
+    }
+
+    private func confirmMemoryChange(_ prompt: String, change: @escaping (AppState) throws -> Void) {
+        let interrupt = hybridInFlight || describing || label == .thinking || label == .working || label == .waiting
+        cancelLocalRequest()
+        if interrupt { cancelPlanner() }
+        resumeFromStop()
+        let snapshot = memory.contents
+        label = .waiting
+        overlay.model.requestConfirm(id: UUID().uuidString, summary: prompt, countdown: 30) { [weak self] approved in
+            guard let self else { return }
+            self.label = .listening
+            self.overlay.model.set(state: .listening)
+            guard approved else {
+                self.publishControlReply(self.spoken("Память не изменена.", "Memory was not changed."))
+                return
+            }
+            self.listedPreferences = nil
+            guard self.memory.contents == snapshot else {
+                self.showProblem(self.spoken("Память изменилась. Повторите команду.", "Memory changed. Repeat the command."))
+                return
+            }
+            do {
+                try change(self)
+                self.sendMemory()
+                self.publishControlReply(self.spoken("Память обновлена.", "Memory updated."))
+            } catch MemoryError.duplicatePreference {
+                self.showProblem(self.spoken("Такое предпочтение уже сохранено.", "That preference is already saved."))
+            } catch {
+                self.showProblem(self.spoken("Не удалось изменить память.", "Could not change memory."))
+            }
+        }
+        publishControlReply(prompt + " " + spoken("Скажите «подтверждаю» или «отмена».", "Say confirm or cancel."))
     }
 
     func offerAdvice() {
@@ -2763,6 +2840,7 @@ final class AppState: ObservableObject {
 
     private func stop(clientAlreadyStopped: Bool) {
         overlay.model.answerConfirm(false)
+        listedPreferences = nil
         contactClarification = nil
         recentContact = nil
         pendingText.removeAll()  // a request still waiting for the brain is dropped too

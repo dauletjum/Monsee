@@ -195,6 +195,41 @@ import Testing
         #expect(MemoryStore(directory: dir).contents.isEmpty)
     }
 
+    @Test func preferenceChangesAreExactAndPersistOnlyOnSuccess() throws {
+        let dir = scratchDir()
+        defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+        let store = MemoryStore(directory: dir)
+        let recordedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        store.recordPreference(from: "I prefer large text", at: recordedAt)
+        store.recordPreference(from: "I prefer short answers", at: recordedAt.addingTimeInterval(1))
+        let before = store.contents
+        let entry = try #require(before.preferences.first)
+
+        #expect(throws: MemoryError.duplicatePreference) {
+            try store.updatePreference(entry, replacement: "I prefer large text")
+        }
+        #expect(throws: MemoryError.invalidPreference) {
+            try store.updatePreference(entry, replacement: "Мой пароль 123456")
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: dir.path)
+        #expect(throws: MemoryError.folderNotPrivate) {
+            try store.updatePreference(entry, replacement: "I prefer detailed answers")
+        }
+        #expect(store.contents == before)
+        #expect(store.load() == before)
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+        try store.updatePreference(entry, replacement: "I prefer detailed answers")
+        #expect(store.load().preferences.map(\.text) == ["I prefer detailed answers", "I prefer large text"])
+        #expect(throws: MemoryError.preferenceChanged) {
+            try store.updatePreference(entry, replacement: nil)
+        }
+        let updated = try #require(store.contents.preferences.first)
+        try store.updatePreference(updated, replacement: nil)
+        #expect(store.load().preferences.map(\.text) == ["I prefer large text"])
+        #expect(try mode(store.url) == 0o600)
+    }
+
     @Test func memoryIsCappedAndSkipsSecrets() throws {
         let dir = scratchDir()
         defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
