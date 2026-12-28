@@ -360,8 +360,11 @@ final class AppState: ObservableObject {
     @Published var proactiveSuggestions: Bool {
         didSet {
             defaults.set(proactiveSuggestions, forKey: "proactiveSuggestions")
-            if !proactiveSuggestions, let id = browserSuggestionID, overlay.model.confirm?.id == id {
-                overlay.model.answerConfirm(false)
+            if !proactiveSuggestions {
+                replyDraft = nil
+                if let id = initiativeConfirmationID, overlay.model.confirm?.id == id {
+                    overlay.model.answerConfirm(false)
+                }
             }
         }
     }
@@ -957,7 +960,9 @@ final class AppState: ObservableObject {
         lastBrowserQuery = nil
         browserChoice = nil
         browserOffers.removeAll()
-        if let id = browserSuggestionID, overlay.model.confirm?.id == id {
+        offeredMessages.removeAll()
+        replyDraft = nil
+        if let id = initiativeConfirmationID, overlay.model.confirm?.id == id {
             overlay.model.answerConfirm(false)
         }
         listedPreferences = nil
@@ -1352,6 +1357,10 @@ final class AppState: ObservableObject {
             }
             overlay.model.answerConfirm(false)
         }
+        if !replay, localOnly, handleReplyDraft(t) {
+            draft = ""
+            return
+        }
         if !replay, localOnly, handleScenarioInput(t) {
             draft = ""
             return
@@ -1372,6 +1381,15 @@ final class AppState: ObservableObject {
             needsDisclosure = true
             showDisclosure()
             return  // keep what the user typed, without sharing it before consent
+        }
+        if !replay, canOpenBrowserDirectly, let browser = SpokenTask.browser(t) {
+            switch browser {
+            case .openBrowser, .openNamedBrowser:
+                draft = ""
+                beginLocalRequest { await $0.runBrowser(browser) }
+                return
+            default: break
+            }
         }
         // Name a missing permission now, instead of sending a request no frame can follow.
         if let problem = checkReadiness(for: .typed) {
@@ -1452,6 +1470,8 @@ final class AppState: ObservableObject {
             }
             lastBrowserQuery = nil
             browserChoice = nil
+            offeredMessages.removeAll()
+            replyDraft = nil
             listedPreferences = nil
             scenarioDraft = nil
             recentContact = nil
@@ -2568,6 +2588,9 @@ final class AppState: ObservableObject {
         case .translate:
             await translateSelection()
             return
+        case .readSelectedMessage:
+            await readSelectedMessage()
+            return
         case .moveToDocuments:
             guard effectiveMode == .drive, captureMode == .screen,
                   let move = await Task.detached(operation: { Self.finderMove() }).value, !Task.isCancelled else {
@@ -2806,7 +2829,7 @@ final class AppState: ObservableObject {
 
     private var browserChoice: (browser: SpokenTask.BrowserApp, count: Int)?
     private var browserOffers = Set<SpokenTask.BrowserApp>()
-    private var browserSuggestionID: String?
+    private var initiativeConfirmationID: String?
 
     var resolvedBrowser: SpokenTask.BrowserApp {
         guard companion.memoryEnabled,
@@ -2816,14 +2839,22 @@ final class AppState: ObservableObject {
         return browser
     }
 
+    private var mayOfferInitiative: Bool {
+        localOnly && proactiveSuggestions && voiceOn && !quietSessions
+    }
+
     private var mayOfferBrowserPreference: Bool {
-        localOnly && proactiveSuggestions && companion.memoryEnabled && voiceOn && !quietSessions
+        mayOfferInitiative && companion.memoryEnabled
+    }
+
+    private var canOpenBrowserDirectly: Bool {
+        localOnly && !quietSessions && disclosureAccepted && effectiveMode == .drive && captureMode == .screen
     }
 
     private func openBrowser(_ browser: SpokenTask.BrowserApp, learn: Bool) async {
         let requested: Bool
         let visible: Bool
-        if localOnly, effectiveMode == .drive, captureMode == .screen, disclosureAccepted {
+        if canOpenBrowserDirectly {
             // Opening a known app does not need a screen frame or a planner round trip.
             visible = await openLocalApplication(browser.rawValue)
             requested = visible
@@ -2854,25 +2885,31 @@ final class AppState: ObservableObject {
     private func offerBrowserPreference(_ browser: SpokenTask.BrowserApp, after outcome: String) {
         let prompt = spoken("Использовать \(browser.name), когда вы говорите «Открой браузер»?",
                             "Use \(browser.name) when you say Open the browser?")
+        offerInitiative(prompt, after: outcome) { state in
+            guard state.mayOfferBrowserPreference else { return }
+            do {
+                try state.memory.rememberBrowserPreference(browser.rawValue,
+                    label: state.spoken("Браузер Monsee: \(browser.name)", "Monsee browser: \(browser.name)"))
+                state.sendMemory()
+                state.publishControlReply(state.spoken("Запомнил \(browser.name).", "Saved \(browser.name) as your Monsee browser."))
+            } catch {
+                state.showProblem(state.spoken("Не удалось сохранить предпочтение.", "Could not save the preference."))
+            }
+        }
+    }
+
+    private func offerInitiative(_ prompt: String, after outcome: String, accept: @escaping (AppState) -> Void) {
         let id = UUID().uuidString
         let deadline = ContinuousClock.now + .seconds(20)
-        browserSuggestionID = id
+        initiativeConfirmationID = id
         describing = false
         label = .waiting
         overlay.model.requestConfirm(id: id, summary: prompt, countdown: 20) { [weak self] accepted in
-            guard let self, self.browserSuggestionID == id else { return }
-            self.browserSuggestionID = nil
+            guard let self, self.initiativeConfirmationID == id else { return }
+            self.initiativeConfirmationID = nil
             self.label = .listening
             self.overlay.model.set(state: .listening)
-            guard accepted, ContinuousClock.now < deadline, self.mayOfferBrowserPreference else { return }
-            do {
-                try self.memory.rememberBrowserPreference(browser.rawValue,
-                    label: self.spoken("Браузер Monsee: \(browser.name)", "Monsee browser: \(browser.name)"))
-                self.sendMemory()
-                self.publishControlReply(self.spoken("Запомнил \(browser.name).", "Saved \(browser.name) as your Monsee browser."))
-            } catch {
-                self.showProblem(self.spoken("Не удалось сохранить предпочтение.", "Could not save the preference."))
-            }
+            if accepted, ContinuousClock.now < deadline, self.mayOfferInitiative { accept(self) }
         }
         publishControlReply(outcome + " " + prompt)
         Task { [weak self] in
@@ -2880,6 +2917,68 @@ final class AppState: ObservableObject {
             guard let self, self.overlay.model.confirm?.id == id else { return }
             self.overlay.model.answerConfirm(false)
         }
+    }
+
+    private var offeredMessages = Set<String>()
+    private var replyDraft: (message: SelectedMessage.Receipt, expires: ContinuousClock.Instant)?
+
+    private func readSelectedMessage() async {
+        guard await sharpFrame() != nil, let app = Self.activeScreenApplication(),
+              session?.permitsScreenTarget(pid: app.pid) == true else {
+            await speakTaskOutcome(lead: spoken("Не вижу выделенное сообщение.", "The selected message is unavailable."),
+                                   problem: true, describe: false)
+            return
+        }
+        let message = await Task.detached(priority: .userInitiated) { SelectedMessage.read(pid: app.pid) }.value
+        guard !Task.isCancelled else { return }
+        guard let message, Self.activeScreenApplication()?.pid == app.pid,
+              ProcessIdentity.of(app.pid) == message.receipt.process else {
+            await speakTaskOutcome(lead: spoken("Выделите текст сообщения и повторите команду.",
+                                                "Select the message text and repeat the command."), problem: true, describe: false)
+            return
+        }
+        let receipt = message.receipt
+        if mayOfferInitiative, offeredMessages.insert(receipt.fingerprint).inserted {
+            offerInitiative(spoken("Хотите продиктовать черновик ответа?", "Would you like to dictate a reply draft?"),
+                            after: message.text) { state in
+                state.replyDraft = (receipt, ContinuousClock.now + .seconds(60))
+                state.publishControlReply(state.spoken("Продиктуйте черновик или скажите «отмена».",
+                                                        "Dictate your draft or say Cancel."))
+            }
+        } else {
+            await speakTaskOutcome(lead: message.text, problem: false, describe: false)
+        }
+    }
+
+    private func handleReplyDraft(_ text: String) -> Bool {
+        guard let recording = replyDraft else { return false }
+        replyDraft = nil
+        if SpokenTask.refuses(text) {
+            publishControlReply(spoken("Черновик отменён.", "Draft cancelled."))
+            return true
+        }
+        if MonseeControl.resolve(text) == .forgetConversation { return false }
+        let pid = recording.message.process.pid
+        guard ContinuousClock.now < recording.expires, Self.activeScreenApplication()?.pid == pid,
+              session?.permitsScreenTarget(pid: pid) == true, text.count <= 2_000 else {
+            showProblem(spoken("Черновик отменён. Снова прочитайте выделенное сообщение.",
+                               "Draft cancelled. Read the selected message again."))
+            return true
+        }
+        beginLocalRequest { state in
+            let current = await Task.detached(priority: .userInitiated) { SelectedMessage.read(pid: pid) }.value
+            guard !Task.isCancelled else { return }
+            guard Self.activeScreenApplication()?.pid == pid, let current,
+                  recording.message.matches(current.receipt) else {
+                await state.speakTaskOutcome(lead: state.spoken("Выделенное сообщение изменилось. Черновик отменён.",
+                                                               "The selected message changed. Draft cancelled."),
+                                             problem: true, describe: false)
+                return
+            }
+            await state.speakTaskOutcome(lead: state.spoken("Черновик: \(text)", "Draft: \(text)"),
+                                         problem: false, describe: false)
+        }
+        return true
     }
 
     private var lastBrowserQuery: String?
@@ -3208,6 +3307,7 @@ final class AppState: ObservableObject {
 
     private func stop(clientAlreadyStopped: Bool) {
         overlay.model.answerConfirm(false)
+        replyDraft = nil
         listedPreferences = nil
         scenarioDraft = nil
         contactClarification = nil

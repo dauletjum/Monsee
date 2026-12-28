@@ -61,6 +61,12 @@ import FreefallCore
         #expect(MonseeControl.resolve("Забудь разговор и открой Safari") == nil)
     }
 
+    @Test func selectedMessageCommandIsExactAndLocal() {
+        #expect(MonseeRoute.resolve("Монси, прочитай выделенное сообщение", replay: false) == .action)
+        #expect(MonseeRoute.resolve("Read the selected message", replay: false) == .action)
+        #expect(SpokenTask.direct("прочитай выделенное сообщение и отправь ответ") == nil)
+    }
+
     @Test func scenarioCommandsKeepStepsStructuredAndNamesExact() {
         #expect(ScenarioRequest.parse("Запомни команду «Начать работу»") == .record("Начать работу"))
         #expect(ScenarioRequest.parse("Run routine Start work") == .run("Start work"))
