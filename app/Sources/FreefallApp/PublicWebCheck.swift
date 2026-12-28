@@ -374,12 +374,12 @@ enum PublicWebCheck {
         if shouldRun("26") {
             let subjects: [(name: String, path: String, terms: [[String]])] = [
                 ("cat", "3/3a/Cat03.jpg", [["кош", "кот", "cat"], ["глаз", "eye"]]),
-                ("alpine_landscape", "3/3f/Fronalpstock_big.jpg",
+                ("alpine_landscape", "thumb/3/3f/Fronalpstock_big.jpg/500px-Fronalpstock_big.jpg",
                  [["гор", "mountain"], ["озер", "озёр", "вод", "lake"]]),
             ]
             for subject in subjects {
                 let url = URL(string: "https://upload.wikimedia.org/wikipedia/commons/" + subject.path)!
-                guard await select(url) else {
+                guard await selectPhoto(url) else {
                     record("26", site: "upload.wikimedia.org", status: "blocked",
                            detail: "\(subject.name); photo_or_capture_unavailable")
                     continue
