@@ -22,6 +22,9 @@ enum ProductCheck {
         if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_RECOVERY_ONLY"] == "1" {
             return await checkRecovery()
         }
+        if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_DIALOGUE_ONLY"] == "1" {
+            return await checkDialogue()
+        }
         var checks: [String: Bool] = [:]
         var metrics: [String: Double] = [:]
         var details: [String: String] = [:]
@@ -248,7 +251,9 @@ enum ProductCheck {
                 checks["browser_partial_label_does_not_change_conversation"] = browserShows("Orchid conversation open")
 
                 state.ask("Click \"Shared Archive\"")
-                checks["browser_duplicate_label_refused"] = await until(5) { state.answerIsProblem }
+                checks["browser_duplicate_label_requests_clarification"] = await until(5) {
+                    state.answer?.contains("I found multiple matches") == true
+                }
                 checks["browser_duplicate_label_does_not_change_conversation"] = browserShows("Orchid conversation open")
 
                 state.ask("Click \"Maple Lab\"")
@@ -288,6 +293,7 @@ enum ProductCheck {
                 checks["description_after_actions_completes"] = await until(22) {
                     !state.describing && !state.answerIsProblem && state.answer != nil
                 }
+
             }
             let listPage = root.appendingPathComponent("contacts.html")
             let listTitle = "Monsee contact check \(name)"
@@ -999,6 +1005,154 @@ enum ProductCheck {
         }
         return ["passed": restored && repeatSafe,
                 "checks": ["file_moved": moved, "file_restored": restored, "repeat_leaves_file_unchanged": repeatSafe]]
+    }
+
+    private static func checkDialogue() async -> [String: Any] {
+        var checks: [String: Bool] = [:]
+        var metrics: [String: Double] = [:]
+        func result() -> [String: Any] {
+            ["passed": !checks.isEmpty && checks.values.allSatisfy { $0 }, "checks": checks, "timings_ms": metrics]
+        }
+        let name = "Monsee dialogue check \(UUID().uuidString)"
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true)
+        let page = root.appendingPathComponent("recipients.html")
+        guard ScreenCapturer.hasPermission, AXPermission.trusted, let defaults = UserDefaults(suiteName: name) else {
+            checks["local_permissions_and_profile"] = false
+            return result()
+        }
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: root)
+        }
+        do {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            try """
+            <!doctype html><meta charset="utf-8"><title>\(name)</title>
+            <main style="font:26px system-ui; padding:42px">
+              <h1>Recipient list</h1>
+              <nav aria-label="Test recipients">
+                <button onclick="statusText('First Dima opened')">Дима Волков</button>
+                <button onclick="statusText('Second Dima opened')">Дима Соколов</button>
+              </nav>
+              <input type="search" aria-label="Find a recipient" onfocus="document.getElementById('search').textContent='Search focused'">
+              <p id="search">Search untouched</p>
+              <p role="status" id="status">No recipient selected</p>
+              <nav aria-label="Handbook">
+                <a href="#help">Service info</a>
+                <a href="#history">Service history</a>
+              </nav>
+              <p id="help">Help</p>
+              <p id="history">History</p>
+            </main>
+            <script>
+              function statusText(text) { document.getElementById('status').textContent = text; }
+            </script>
+            """.write(to: page, atomically: true, encoding: .utf8)
+        } catch {
+            checks["dialogue_fixture_written"] = false
+            return result()
+        }
+        guard let safari = await open(page, in: "com.apple.Safari") else {
+            checks["dialogue_fixture_open"] = false
+            return result()
+        }
+        let ax = AXNode.application(pid: safari.processIdentifier)
+        func has(_ window: AXNode, _ label: String) -> Bool {
+            window.first(maxNodes: 350) { [$0.title, $0.label, $0.value ?? ""].contains(label) } != nil
+        }
+        func browserShows(_ label: String) -> Bool {
+            ax.windows.first { $0.title == name }.map { has($0, label) } ?? false
+        }
+        checks["dialogue_fixture_open"] = await until(6) { safari.isActive && browserShows("No recipient selected") }
+        guard checks["dialogue_fixture_open"] == true else { return result() }
+
+        HistoryStore.enabled = false
+        let state = AppState(store: defaults)
+        state.voiceLanguage = "en"
+        state.captureMode = .app
+        state.privateApp = "Safari"
+        state.voiceOn = false
+        state.acceptDisclosure()
+        state.pickFirstModel { state.connect() }
+        defer { state.session?.close(); state.brain.stop() }
+        checks["dialogue_loopback_session"] = await until(25) {
+            state.status == .connected && state.session?.lastScreenJPEG != nil
+        }
+        guard checks["dialogue_loopback_session"] == true, let session = state.session else { return result() }
+        var postedClicks = 0
+        let commandDone = session.events.commandDone
+        session.events.commandDone = { command, outcome in
+            if command.line.hasPrefix("click "), outcome.ok { postedClicks += 1 }
+            commandDone(command, outcome)
+        }
+
+        state.ask("Click \"Service infp\"")
+        checks["approximate_link_requests_exact_label"] = await until(5) {
+            state.answer.map { $0.contains("Service info") && $0.contains("Say the exact name") } ?? false
+        }
+        checks["approximate_link_posts_no_click"] = postedClicks == 0
+
+
+        let ambiguityStarted = ProcessInfo.processInfo.systemUptime
+        state.ask("выбери контакт Дима")
+        checks["duplicate_first_name_names_both_recipients"] = await until(5) {
+            state.answer.map { $0.contains("Дима Волков") && $0.contains("Дима Соколов") } ?? false
+        }
+        checks["duplicate_first_name_posts_no_click"] = postedClicks == 0 && browserShows("No recipient selected")
+        if checks["duplicate_first_name_names_both_recipients"] == true {
+            metrics["contact_ambiguity_answer"] = (ProcessInfo.processInfo.systemUptime - ambiguityStarted) * 1000
+        }
+
+        let typoStarted = ProcessInfo.processInfo.systemUptime
+        state.ask("выбери контакт Дима Волкоф")
+        checks["approximate_name_asks_for_exact_name"] = await until(5) {
+            state.answer.map { $0.contains("Дима Волков") && $0.contains("Say the exact name") } ?? false
+        }
+        if checks["approximate_name_asks_for_exact_name"] == true {
+            metrics["contact_typo_answer"] = (ProcessInfo.processInfo.systemUptime - typoStarted) * 1000
+        }
+        checks["approximate_name_posts_no_click_or_search_focus"] =
+            postedClicks == 0 && browserShows("No recipient selected") && browserShows("Search untouched")
+
+        state.ask("да")
+        checks["yes_does_not_select_approximate_recipient"] = await until(5) {
+            state.answer == "Say the exact contact name." && browserShows("No recipient selected") && postedClicks == 0
+        }
+        state.ask("Дима Волков")
+        checks["exact_contact_after_clarification_is_selected"] = await until(12) {
+            browserShows("First Dima opened")
+        }
+
+        let otherPage = root.appendingPathComponent("different-window.html")
+        let otherTitle = "Monsee other recipient list \(name)"
+        let otherHTML = """
+        <!doctype html><meta charset="utf-8"><title>\(otherTitle)</title>
+        <button onclick="document.getElementById('result').textContent='Wrong recipient opened'">Дима Соколов</button>
+        <p id="result">Other recipient untouched</p>
+        """
+        try? otherHTML.write(to: otherPage, atomically: true, encoding: .utf8)
+        state.ask("выбери контакт Дима")
+        checks["second_contact_clarification_ready"] = await until(5) {
+            state.answer?.contains("Дима Соколов") == true
+        }
+        if await open(otherPage, in: "com.apple.Safari") != nil {
+            func otherWindow() -> AXNode? { ax.windows.first { $0.title == otherTitle } }
+            let ready = await until(5) { safari.isActive && otherWindow() != nil }
+            if ready {
+                _ = await waitForFixtureFrame(state, after: Date())
+                state.ask("Дима Соколов")
+                checks["contact_reply_after_window_change_refused"] = await until(6) {
+                    state.answer?.contains("The selection context changed.") == true
+                }
+                checks["contact_reply_after_window_change_posts_no_click"] =
+                    postedClicks == 1 && (otherWindow().map { has($0, "Other recipient untouched") } ?? false)
+            } else {
+                checks["contact_reply_after_window_change_refused"] = false
+            }
+        } else {
+            checks["contact_reply_after_window_change_refused"] = false
+        }
+        return result()
     }
 
     private static func coverProcess(over bounds: CGRect) -> Process {

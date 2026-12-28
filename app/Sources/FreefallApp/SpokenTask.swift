@@ -116,8 +116,39 @@ enum SpokenTask {
         parts(text, lead + #"(?:перейди к разделу|go to section|jump to section)\s+"# + quoted + #"[.!]?$"#)?.first
     }
 
+    static func namedContact(_ text: String) -> String? {
+        let command = lead + #"(?:выбери\s+контакт|select\s+contact)\s+"#
+        if let name = parts(text, command + quoted + #"[.!]?$"#)?.first { return name }
+        guard single(text) else { return nil }
+        return parts(text, command + #"([\p{L}\p{M}][\p{L}\p{M} '’-]{0,79}?)[.!]?$"#)?.first?
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    static func labelKey(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            .folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
+    }
+
+    // Approximate labels are for questions only.
+    static func nearbyLabel(_ label: String, to requested: String) -> Bool {
+        let source = Array(requested)
+        let target = Array(label)
+        guard (4...80).contains(source.count), abs(source.count - target.count) <= 1 else { return false }
+        if source.count == target.count {
+            let differences = source.indices.filter { source[$0] != target[$0] }
+            if differences.count == 1 { return true }
+            guard differences.count == 2 else { return false }
+            let (first, second) = (differences[0], differences[1])
+            return first + 1 == second && source[first] == target[second] && source[second] == target[first]
+        }
+        let (short, long) = source.count < target.count ? (source, target) : (target, source)
+        let mismatch = short.indices.first { short[$0] != long[$0] } ?? short.count
+        return short[mismatch...].elementsEqual(long[(mismatch + 1)...])
+    }
+
     /// Exact labels only, optionally scoped to a named application.
     static func namedClick(_ text: String) -> String? {
+        if let contact = namedContact(text) { return contact }
         if let match = parts(text, lead + #"(?:click|tap|нажми|нажать)\s+(?:the\s+|кнопку\s+|ссылку\s+)?"# + quoted + #"[.!]?$"#) {
             return match[0]
         }

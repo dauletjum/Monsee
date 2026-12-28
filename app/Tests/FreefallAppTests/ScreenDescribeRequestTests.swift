@@ -303,6 +303,18 @@ import Testing
         #expect(SpokenTask.browser("открой браузер и найди рецепт борща") != .openBrowser)
     }
 
+    @Test func explicitNamedContactAndNearLabels() {
+        #expect(SpokenTask.namedContact("выбери контакт Дима Волков") == "Дима Волков")
+        #expect(SpokenTask.namedContact("выбери контакт «Дима Соколов»") == "Дима Соколов")
+        #expect(SpokenTask.namedContact("Click \"Дима Волков\"") == nil)
+        #expect(MonseeRoute.resolve("выбери контакт Дима", replay: false) == .action)
+        #expect(SpokenTask.nearbyLabel("дима волков", to: "дима волкоф"))
+        #expect(SpokenTask.nearbyLabel("дима волков", to: "дима воклов"))
+        #expect(SpokenTask.nearbyLabel("дима волков", to: "дма волков"))
+        #expect(!SpokenTask.nearbyLabel("дима волков", to: "дима соколов"))
+        #expect(!SpokenTask.nearbyLabel("дим", to: "тим"))
+    }
+
     @Test func exactLabelIsUsedAcrossApps() {
         let lines = [
             ScreenText(text: "Найти или начать беседу", rect: [40, 40, 220, 18], confidence: 0.9),

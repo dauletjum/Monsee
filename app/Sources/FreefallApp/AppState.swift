@@ -1345,6 +1345,31 @@ final class AppState: ObservableObject {
             return  // the draft stays, so the request can be sent again once it is fixed
         }
         draft = ""
+        if !replay, let clarification = contactClarification {
+            let reply = SpokenTask.namedContact(t) ?? t
+            let requested = SpokenTask.labelKey(reply)
+            let withoutPunctuation = SpokenTask.labelKey(reply.trimmingCharacters(in: CharacterSet(charactersIn: ".!?")))
+            if let name = clarification.names.first(where: { [requested, withoutPunctuation].contains(SpokenTask.labelKey($0)) }) {
+                contactClarification = nil
+                beginLocalRequest { await $0.runNamedContactReply(name, clarification: clarification) }
+                return
+            }
+            if SpokenTask.confirms(t) {
+                beginLocalRequest {
+                    await $0.speakTaskOutcome(lead: $0.spoken("Назовите точное имя контакта.", "Say the exact contact name."),
+                                              problem: false, describe: false)
+                }
+                return
+            }
+            contactClarification = nil
+            if SpokenTask.refuses(t) {
+                beginLocalRequest {
+                    await $0.speakTaskOutcome(lead: $0.spoken("Выбор контакта отменён.", "Contact selection cancelled."),
+                                              problem: false, describe: false)
+                }
+                return
+            }
+        }
         adviceTopic = .classify(t)
         switch MonseeRoute.resolve(t, replay: replay) {
         case .action: startSpokenAction(t); return
@@ -1390,6 +1415,7 @@ final class AppState: ObservableObject {
                 cancelLocalRequest()
             }
             lastBrowserQuery = nil
+            contactClarification = nil
             lastScreenLines = []
             session?.setMemory(memoryContext, forgetConversation: true)
             reply = spoken("Контекст разговора очищен.", "Conversation context cleared.")
@@ -1442,7 +1468,7 @@ final class AppState: ObservableObject {
     /// The brain refuses an action until a frame newer than the last stop arrives.
     @discardableResult
     private func sendWhenScreenReady(_ text: String, replay: Bool, spokenInput: Bool = false,
-                                     clickTarget: ProcessIdentity? = nil, planner: Bool = false,
+                                     clickTarget: ProcessIdentity? = nil, clickValidator: (@Sendable () -> Bool)? = nil, planner: Bool = false,
                                      requestID: UUID = UUID()) async -> Bool {
         let ready = await waitForFreshFrame()
         guard !Task.isCancelled else { return false }
@@ -1457,7 +1483,7 @@ final class AppState: ObservableObject {
         activeRequest = MonseeRequest(id: requestID, session: brainSession, hybrid: hybrid)
         let wireID = localOnly ? requestID : nil
         if spokenInput { session.sendTranscript(text, requestID: wireID, hybrid: hybrid) }
-        else { session.sendText(text, replay: replay, clickTarget: clickTarget, requestID: wireID, hybrid: hybrid) }
+        else { session.sendText(text, replay: replay, clickTarget: clickTarget, clickValidator: clickValidator, requestID: wireID, hybrid: hybrid) }
         return true
     }
 
@@ -1679,6 +1705,37 @@ final class AppState: ObservableObject {
         }
         let pageLabels = SpokenTask.nextPageLabels(request)
         let labels = SpokenTask.namedClick(request).map { [$0] } ?? pageLabels
+        await runNamedAction(labels, pageLabels: pageLabels, openingSection: SpokenTask.namedSection(request) != nil,
+                             contact: SpokenTask.namedContact(request) != nil, expectedApp: expectedApp)
+    }
+
+    private var contactClarification: ContactClarification?
+
+    private struct ContactClarification {
+        let names: [String]
+        let target: ProcessIdentity
+        let window: FocusedWindow
+        let safariPosition: BrowserPosition?
+        let requiresSafariPosition: Bool
+        let expires: ContinuousClock.Instant
+
+        func matches(target: ProcessIdentity, window: FocusedWindow, current: BrowserPosition?) -> Bool {
+            guard ContinuousClock.now < expires, self.target == target,
+                  self.window.matches(window.element) else { return false }
+            if let safariPosition, let current {
+                return safariPosition.sameTab(as: current) && safariPosition.address == current.address
+            }
+            return !requiresSafariPosition
+        }
+    }
+
+    private func runNamedContactReply(_ name: String, clarification: ContactClarification) async {
+        await runNamedAction([name], pageLabels: [], openingSection: false, contact: true, expectedApp: nil,
+                             clarification: clarification)
+    }
+
+    private func runNamedAction(_ labels: [String], pageLabels: [String], openingSection: Bool,
+                                contact: Bool, expectedApp: pid_t?, clarification: ContactClarification? = nil) async {
         guard !labels.isEmpty, let jpeg = await sharpFrame(), let mapping = session?.screenMapping else {
             await speakTaskOutcome(
                 lead: spoken("Экран сейчас недоступен.", "The screen is not available yet."),
@@ -1692,27 +1749,60 @@ final class AppState: ObservableObject {
             await speakTaskOutcome(lead: spoken("Не удалось определить активное приложение.", "Could not identify the active application."), problem: true)
             return
         }
-        let openingSection = SpokenTask.namedSection(request) != nil
-        let resolution = await Task.detached(priority: .userInitiated) { () -> NamedTarget? in
-            if !pageLabels.isEmpty, let window = Self.focusedActionWindow(pid: pid),
+        let safari = foreground?.app.bundleIdentifier == "com.apple.Safari"
+        let resolution = await Task.detached(priority: .userInitiated) { () -> (NamedTarget?, FocusedWindow, BrowserPosition?) in
+            let window = Self.focusedActionWindow(pid: pid)
+            let identity = FocusedWindow(element: window?.element)
+            let browser = contact && safari
+                ? Self.safariPosition(pid: pid, window: window) : nil
+            if !pageLabels.isEmpty, let window,
                let link = ScreenDescribe.nextSearchURL(window: window, labels: pageLabels, jpeg: jpeg) {
-                return NamedTarget.link(link)
+                return (.link(link), identity, nil)
             }
-            return Self.namedTarget(labels, pid: pid, mapping: mapping, jpeg: jpeg, openingSection: openingSection)
+            return (Self.namedTarget(labels, window: window, mapping: mapping, jpeg: jpeg,
+                                     openingSection: openingSection, contact: contact), identity, browser)
         }.value
         guard !Task.isCancelled else { return }
-        guard session?.screenMapping == mapping, Self.activeScreenApplication()?.pid == pid else {
+        guard session?.screenMapping == mapping, Self.activeScreenApplication()?.pid == pid,
+              resolution.1.matches(Self.focusedActionWindow(pid: pid)?.element) else {
             await speakTaskOutcome(lead: spoken("Активное окно изменилось. Повторите команду.", "The active window changed. Try again."), problem: true)
             return
         }
-        guard let resolution else {
+        if let clarification, !clarification.matches(target: clickTarget, window: resolution.1, current: resolution.2) {
+            await speakTaskOutcome(lead: spoken("Контекст выбора изменился. Повторите команду в нужном окне.",
+                                                "The selection context changed. Repeat the command in the intended window."),
+                                   problem: false, describe: false)
+            return
+        }
+        guard let target = resolution.0 else {
             await speakTaskOutcome(
                 lead: spoken("Не нашёл единственную надпись с таким названием.", "I could not find a unique label with that name."),
                 problem: true
             )
             return
         }
-        if case .link(let link) = resolution {
+        if case .clarify(let alternatives, let ambiguous) = target {
+            if contact, resolution.1.element != nil {
+                contactClarification = ContactClarification(names: Array(alternatives.prefix(3)),
+                                                             target: clickTarget, window: resolution.1,
+                                                             safariPosition: resolution.2, requiresSafariPosition: safari,
+                                                             expires: ContinuousClock.now + .seconds(45))
+            }
+            let names = alternatives.prefix(3).map { "«\($0)»" }.joined(separator: ", ")
+            let reply: String
+            if ambiguous {
+                reply = names.isEmpty
+                    ? spoken("Вижу несколько совпадений. Уточните полное имя или откройте нужный список.",
+                             "I found multiple matches. Specify the full name or open the intended list.")
+                    : spoken("Какой вариант выбрать? Вижу \(names).", "Which one should I choose? I see \(names).")
+            } else {
+                reply = spoken("Вы имели в виду \(names)? Назовите точное имя.",
+                               "Did you mean \(names)? Say the exact name.")
+            }
+            await speakTaskOutcome(lead: reply, problem: false, describe: false)
+            return
+        }
+        if case .link(let link) = target {
             _ = await runInstant("open \"\(link.absoluteString)\"")
             let reached = await verifiedPage(link, pid: pid)
             await speakTaskOutcome(lead: reached
@@ -1722,17 +1812,24 @@ final class AppState: ObservableObject {
                                    problem: !reached, describe: !reached)
             return
         }
-        if case .browserLink(let point, let address) = resolution {
-            await followBrowserLink(point, address: address, target: clickTarget)
+        let validateClick: @Sendable () -> Bool = {
+            let currentWindow = Self.focusedActionWindow(pid: pid)
+            guard resolution.1.matches(currentWindow?.element) else { return false }
+            guard let before = resolution.2 else { return true }
+            guard let now = Self.safariPosition(pid: pid, window: currentWindow) else { return false }
+            return before.sameTab(as: now) && before.address == now.address
+        }
+        if case .browserLink(let point, let address) = target {
+            await followBrowserLink(point, address: address, target: clickTarget, validateClick: validateClick)
             return
         }
-        guard case .point(let found) = resolution else {
+        guard case .point(let found) = target else {
             guard let label = labels.first else { return }
             await speakTaskOutcome(lead: spoken("Раздел «\(label)» открыт.", "The “\(label)” section is open."),
                                    problem: false, describe: false)
             return
         }
-        let ok = await runInstant("click \(found.x) \(found.y)", clickTarget: clickTarget)
+        let ok = await runInstant("click \(found.x) \(found.y)", clickTarget: clickTarget, clickValidator: validateClick)
         await speakTaskOutcome(
             lead: ok
                 ? spoken("Нажал: \(found.text).", "Clicked \(found.text).")
@@ -1741,7 +1838,17 @@ final class AppState: ObservableObject {
         )
     }
 
+    private struct FocusedWindow: @unchecked Sendable {
+        let element: AXUIElement?
+
+        func matches(_ current: AXUIElement?) -> Bool {
+            if let element, let current { return CFEqual(element, current) }
+            return element == nil && current == nil
+        }
+    }
+
     private enum NamedTarget {
+        case clarify([String], ambiguous: Bool)
         case point(ScreenLayout.Target)
         case browserLink(ScreenLayout.Target, URL)
         case openSection
@@ -1776,11 +1883,12 @@ final class AppState: ObservableObject {
         return BrowserPosition(window: window.element, tab: selectedTab.element, address: address)
     }
 
-    private func followBrowserLink(_ point: ScreenLayout.Target, address: URL, target: ProcessIdentity) async {
+    private func followBrowserLink(_ point: ScreenLayout.Target, address: URL, target: ProcessIdentity,
+                                   validateClick: @escaping @Sendable () -> Bool) async {
         navigationUndo = nil
         let before = await Task.detached(priority: .userInitiated) { Self.safariPosition(pid: target.pid) }.value
         guard !Task.isCancelled, Self.activeScreenApplication()?.pid == target.pid else { return }
-        let clicked = await runInstant("click \(point.x) \(point.y)", clickTarget: target)
+        let clicked = await runInstant("click \(point.x) \(point.y)", clickTarget: target, clickValidator: validateClick)
         let reached = clicked ? await verifiedPage(address, pid: target.pid) : false
         if reached, let before, !ScreenDescribe.pageMatches(before.address, address),
            let after = await Task.detached(priority: .userInitiated, operation: { Self.safariPosition(pid: target.pid) }).value,
@@ -1906,60 +2014,77 @@ final class AppState: ObservableObject {
         return false
     }
 
-    nonisolated private static func namedTarget(_ labels: [String], pid: pid_t, mapping: Mapping, jpeg: Data,
-                                               openingSection: Bool) -> NamedTarget? {
-        if let window = focusedActionWindow(pid: pid) {
+    nonisolated private static func namedTarget(_ labels: [String], window: AXNode?, mapping: Mapping, jpeg: Data,
+                                               openingSection: Bool, contact: Bool) -> NamedTarget? {
+        if let window {
             let bounds = window.frame
             var pending = [window]
             var visited = Set<AXUIElement>()
             var target: (point: ScreenLayout.Target, enabled: Bool, address: URL?)?
+            var exactCount = 0
             var openSections = 0
+            var prefixes: [String] = []
+            var near: [String] = []
+            let keys = labels.map(SpokenTask.labelKey)
             let deadline = ProcessInfo.processInfo.systemUptime + 1.2
             let controls = ["AXButton", "AXLink", "AXMenuItem", "AXRow", "AXCheckBox", "AXRadioButton"]
             while visited.count < 5_000, ProcessInfo.processInfo.systemUptime < deadline, let node = pending.popLast() {
                 guard visited.insert(node.element).inserted else { continue }
                 let role = node.role
                 let children = node.children
+                pending.append(contentsOf: children.reversed())
                 let isSection = openingSection && ["AXList", "AXTabGroup", "AXOutline"].contains(role) && !children.isEmpty
-                if controls.contains(role) || isSection {
-                    let names = [node.title, node.label, node.value ?? ""]
-                    // Some links append roles or status to their AX name.
-                    // Their first visible text also serves as an exact label.
-                    let visibleTitle = role == "AXLink" ? node.first(maxNodes: 12, where: {
-                        $0.role == "AXStaticText" && $0.frame.map { !$0.isEmpty } == true
-                    }) : nil
-                    let visibleName = visibleTitle.flatMap { $0.value ?? ($0.title.isEmpty ? nil : $0.title) }
-                    if let label = labels.first(where: { label in
-                        (names + [visibleName ?? ""]).contains {
-                            $0.compare(label, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame
-                        }
-                    }),
-                       let frame = node.frame, !frame.isEmpty,
-                       bounds?.contains(CGPoint(x: frame.midX, y: frame.midY)) != false,
-                       let point = mapping.toShot(frame.midX, frame.midY) {
-                        if isSection {
-                            openSections += 1
-                        } else {
-                            guard target == nil else { return nil }
-                            let link = role == "AXLink" ? node.attr(kAXURLAttribute) : nil
-                            let address = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
-                            target = (ScreenLayout.Target(text: label, x: point.x, y: point.y), node.enabled, address)
-                        }
+                guard controls.contains(role) || isSection,
+                      let frame = node.frame, !frame.isEmpty,
+                      bounds?.contains(CGPoint(x: frame.midX, y: frame.midY)) != false,
+                      let point = mapping.toShot(frame.midX, frame.midY) else { continue }
+                // The first visible text can omit a link's Accessibility status suffix.
+                let visibleTitle = role == "AXLink" ? node.first(maxNodes: 12, where: {
+                    $0.role == "AXStaticText" && $0.frame.map { !$0.isEmpty } == true
+                }) : nil
+                let visibleName = visibleTitle.flatMap { $0.value ?? ($0.title.isEmpty ? nil : $0.title) }
+                let names = [node.title, node.label, node.value ?? "", visibleName ?? ""].filter { !$0.isEmpty }
+                let nameKeys = names.map(SpokenTask.labelKey)
+                if let index = keys.firstIndex(where: { nameKeys.contains($0) }) {
+                    if isSection {
+                        openSections += 1
+                    } else {
+                        exactCount += 1
+                        let link = role == "AXLink" ? node.attr(kAXURLAttribute) : nil
+                        let address = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
+                        target = (ScreenLayout.Target(text: labels[index], x: point.x, y: point.y), node.enabled, address)
+                    }
+                } else if !openingSection, let key = keys.first, keys.count == 1, node.enabled {
+                    if contact, let index = nameKeys.firstIndex(where: { $0.hasPrefix(key + " ") }) {
+                        prefixes.append(names[index])
+                    } else if let index = nameKeys.firstIndex(where: { SpokenTask.nearbyLabel($0, to: key) }) {
+                        near.append(names[index])
                     }
                 }
-                pending.append(contentsOf: children.reversed())
             }
-            if openSections != 0 || target != nil {
+            if exactCount > 1 || prefixes.count + exactCount > 1 {
+                let options = exactCount == 1 ? prefixes + labels : prefixes
+                return .clarify(Array(Set(options)).sorted(), ambiguous: true)
+            }
+            if openSections != 0 || target != nil || !near.isEmpty || !prefixes.isEmpty || contact {
                 guard pending.isEmpty, openSections <= 1 else { return nil }
                 if openSections == 1 { return .openSection }
-                guard let target, target.enabled else { return nil }
-                if let address = target.address, ["https", "http", "file"].contains(address.scheme ?? ""),
-                   address.user == nil, address.password == nil {
-                    return .browserLink(target.point, address)
+                if let target, target.enabled {
+                    if let address = target.address, ["https", "http", "file"].contains(address.scheme ?? ""),
+                       address.user == nil, address.password == nil {
+                        return .browserLink(target.point, address)
+                    }
+                    return .point(target.point)
                 }
-                return .point(target.point)
+                guard target == nil else { return nil }
+                let suggestions = prefixes.isEmpty ? near : prefixes
+                if !suggestions.isEmpty {
+                    return .clarify(Array(Set(suggestions)).sorted(), ambiguous: suggestions.count > 1)
+                }
+                return nil
             }
         }
+        guard !contact else { return nil }
         let lines = ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008)
         if labels.count == 1, let label = labels.first {
             return ScreenLayout.exactTarget(lines: lines, label: label, width: mapping.shotW,
@@ -2317,17 +2442,19 @@ final class AppState: ObservableObject {
     }
 
     /// Send one instant command and wait until that task ends.
-    private func runInstant(_ command: String, clickTarget: ProcessIdentity? = nil) async -> Bool {
+    private func runInstant(_ command: String, clickTarget: ProcessIdentity? = nil,
+                            clickValidator: (@Sendable () -> Bool)? = nil) async -> Bool {
         guard !Task.isCancelled else { return false }
         instantFailureHint = nil
         localCommands = [command]
         defer { if !Task.isCancelled { localCommands.remove(command) } }
-        return await sendInstant(command, clickTarget: clickTarget)
+        return await sendInstant(command, clickTarget: clickTarget, clickValidator: clickValidator)
     }
 
-    private func sendInstant(_ command: String, clickTarget: ProcessIdentity?) async -> Bool {
+    private func sendInstant(_ command: String, clickTarget: ProcessIdentity?,
+                             clickValidator: (@Sendable () -> Bool)?) async -> Bool {
         let id = UUID()
-        guard await sendWhenScreenReady(command, replay: false, clickTarget: clickTarget, requestID: id),
+        guard await sendWhenScreenReady(command, replay: false, clickTarget: clickTarget, clickValidator: clickValidator, requestID: id),
               let currentSession = session else { return false }
         defer {
             if activeRequest?.id == id { activeRequest = nil }
@@ -2602,6 +2729,7 @@ final class AppState: ObservableObject {
 
     private func stop(clientAlreadyStopped: Bool) {
         overlay.model.answerConfirm(false)
+        contactClarification = nil
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
         cancelLocalRequest()
         freshFrameAfter = Date()

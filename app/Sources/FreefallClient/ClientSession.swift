@@ -545,12 +545,12 @@ public final class ClientSession {
 
     /// `replay: true` (History's replay) asks the brain to start it as a
     /// model task: the title may be model text, so it is never remembered.
-    private var pendingClick: (line: String, target: ProcessIdentity)?
+    private var pendingClick: (line: String, target: ProcessIdentity, validate: (@Sendable () -> Bool)?)?
 
     public func sendText(_ text: String, replay: Bool = false, clickTarget: ProcessIdentity? = nil,
-                         requestID: UUID? = nil, hybrid: Bool = false) {
+                         clickValidator: (@Sendable () -> Bool)? = nil, requestID: UUID? = nil, hybrid: Bool = false) {
         resumeInput()
-        pendingClick = clickTarget.map { (text, $0) }
+        pendingClick = clickTarget.map { (text, $0, clickValidator) }
         send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil, requestID: requestID, hybrid: hybrid))
     }
 
@@ -1293,6 +1293,7 @@ public final class ClientSession {
         inFlight = cmd
         busy = true
         let clickTarget: ProcessIdentity?
+        let validateClick = pendingClick?.validate
         if let expected = pendingClick {
             guard expected.line == cmd.line else {
                 finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
@@ -1376,7 +1377,9 @@ public final class ClientSession {
             backend.commandCurrent = { [weak self] in self?.generation == ticket }
             defer { backend.commandCurrent = { true } }
             let insertion = journalAllowed ? self.textEditUndo.capture(for: command, mode: backend.mode, allowedPID: journalPID) : nil
-            let out = backend.execute(command, mapping: mapping, clickTarget: clickTarget)
+            let out = validateClick?() == false
+                ? ExecOutcome(ok: false, error: "stale_target", via: "none")
+                : backend.execute(command, mapping: mapping, clickTarget: clickTarget)
             if out.ok {
                 self.textEditUndo.record(insertion) { self.generation == ticket }
             }
