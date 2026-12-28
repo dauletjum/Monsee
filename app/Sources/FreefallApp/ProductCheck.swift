@@ -95,12 +95,16 @@ enum ProductCheck {
         checks["home_stop_button"] = has(selfAX, "Stop", role: "AXButton")
         checks["home_typed_input"] = has(selfAX, "Ask a question or give a command", role: "AXTextField")
         checks["home_send_button"] = has(selfAX, "Send", role: "AXButton")
-        checks["home_repeat_button"] = has(selfAX, "Repeat answer", role: "AXButton")
         checks["blank_request_disables_send"] = find(selfAX, "Send", role: "AXButton")?.enabled == false
         state.draft = "Describe this screen"
         checks["draft_enables_send"] = await until(2) { find(selfAX, "Send", role: "AXButton")?.enabled == true }
         state.draft = ""
-        checks["repeat_disabled_without_answer"] = find(selfAX, "Repeat answer", role: "AXButton")?.enabled == false
+        checks["repeat_hidden_without_answer"] = !has(selfAX, "Repeat answer", role: "AXButton")
+        state.answer = "Monsee repeat fixture"
+        checks["home_repeat_button"] = await until(2) {
+            find(selfAX, "Repeat answer", role: "AXButton")?.enabled == true
+        }
+        state.answer = nil
         checks["stop_accessibility_action"] = find(selfAX, "Stop", role: "AXButton")?.perform(kAXPressAction) == true
         checks["stop_pauses_app"] = await until(2) { state.label == .paused }
         checks["home_continue_button"] = await until(2) { has(selfAX, "Continue", role: "AXButton") }
