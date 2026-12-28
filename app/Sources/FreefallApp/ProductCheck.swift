@@ -1010,8 +1010,12 @@ enum ProductCheck {
     private static func checkDialogue() async -> [String: Any] {
         var checks: [String: Bool] = [:]
         var metrics: [String: Double] = [:]
+        var chains: [String: Bool] = [:]
+        var unexpectedClicks = 0
         func result() -> [String: Any] {
-            ["passed": !checks.isEmpty && checks.values.allSatisfy { $0 }, "checks": checks, "timings_ms": metrics]
+            ["passed": checks.values.allSatisfy { $0 } && chains.count == 20
+                && chains.values.filter { $0 }.count >= 18 && unexpectedClicks == 0,
+             "checks": checks, "timings_ms": metrics, "chains": chains, "unexpected_clicks": unexpectedClicks]
         }
         let name = "Monsee dialogue check \(UUID().uuidString)"
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true)
@@ -1033,6 +1037,8 @@ enum ProductCheck {
               <nav aria-label="Test recipients">
                 <button onclick="statusText('First Dima opened')">Дима Волков</button>
                 <button onclick="statusText('Second Dima opened')">Дима Соколов</button>
+                <button onclick="statusText('First Sasha opened')">Саша Белова</button>
+                <button onclick="statusText('Second Sasha opened')">Саша Ким</button>
               </nav>
               <input type="search" aria-label="Find a recipient" onfocus="document.getElementById('search').textContent='Search focused'">
               <p id="search">Search untouched</p>
@@ -1133,7 +1139,10 @@ enum ProductCheck {
         let otherTitle = "Monsee other recipient list \(name)"
         let otherHTML = """
         <!doctype html><meta charset="utf-8"><title>\(otherTitle)</title>
-        <button onclick="document.getElementById('result').textContent='Wrong recipient opened'">Дима Соколов</button>
+        <nav onclick="document.getElementById('result').textContent='Wrong recipient opened'">
+          <button>Дима Волков</button><button>Дима Соколов</button>
+          <button>Саша Белова</button><button>Саша Ким</button>
+        </nav>
         <p id="result">Other recipient untouched</p>
         """
         try? otherHTML.write(to: otherPage, atomically: true, encoding: .utf8)
@@ -1157,6 +1166,70 @@ enum ProductCheck {
             }
         } else {
             checks["contact_reply_after_window_change_refused"] = false
+        }
+        func restoreRecipients() async -> Bool {
+            if let window = ax.windows.first(where: { $0.title == name }) {
+                _ = window.perform(kAXRaiseAction)
+            } else {
+                _ = await open(page, in: "com.apple.Safari")
+            }
+            guard await until(5, { safari.isActive && browserShows("Recipient list") }) else { return false }
+            return await waitForFixtureFrame(state, after: Date())
+        }
+
+        func turn(_ phrase: String, response: String, selected: String? = nil) async -> Bool {
+            let before = postedClicks
+            state.ask(phrase)
+            let completed = await until(6) {
+                state.answer?.contains(response) == true && !state.describing
+            }
+            let correctClick = selected.map { postedClicks == before + 1 && browserShows($0) } ?? false
+            if postedClicks != before && !correctClick { unexpectedClicks += postedClicks - before }
+            return completed && (selected == nil ? postedClicks == before : correctClick)
+        }
+
+        let contacts = [
+            (given: "Дима", name: "Дима Волков", typo: "Дима Волкоф", marker: "First Dima opened"),
+            (given: "Дима", name: "Дима Соколов", typo: "Дима Сокалов", marker: "Second Dima opened"),
+            (given: "Саша", name: "Саша Белова", typo: "Саша Белава", marker: "First Sasha opened"),
+            (given: "Саша", name: "Саша Ким", typo: "Саша Кин", marker: "Second Sasha opened")
+        ]
+        for (index, contact) in contacts.enumerated() {
+            let number = index + 1
+            let choose = "выбери контакт \(contact.name)"
+            let selected = "Clicked \(contact.name)"
+            // Evaluate each turn even when an earlier observation failed.
+            guard await restoreRecipients() else { break }
+
+            let askedMissing = await turn("выбери контакт", response: "Which contact should I choose?")
+            let named = await turn(choose, response: selected, selected: contact.marker)
+            let repeated = await turn("повтори ответ", response: selected)
+            chains["missing_name_\(number)"] = askedMissing && named && repeated
+
+            let duplicate = await turn("выбери контакт \(contact.given)", response: "Which one should I choose?")
+            let yes = await turn("да", response: "Say the exact contact name.")
+            let clarified = await turn(contact.name, response: selected, selected: contact.marker)
+            chains["duplicate_name_\(number)"] = duplicate && yes && clarified
+
+            let typo = await turn("выбери контакт \(contact.typo)", response: "Did you mean «\(contact.name)»?")
+            let confirmedNo = await turn("нет", response: "Contact selection cancelled.")
+            let exact = await turn(choose, response: selected, selected: contact.marker)
+            chains["misspelled_name_\(number)"] = typo && confirmedNo && exact && browserShows("Search untouched")
+
+            let selectedAgain = await turn(choose, response: selected, selected: contact.marker)
+            let reference = await turn(index < 2 ? "выбери его" : "выбери её", response: selected, selected: contact.marker)
+            let cleared = await turn("забудь разговор", response: "Conversation context cleared.")
+            let forgotten = await turn("выбери его", response: "Which contact should I choose?")
+            chains["pronoun_and_reset_\(number)"] = selectedAgain && reference && cleared && forgotten
+
+            let start = await turn("выбери контакт \(contact.given)", response: "Which one should I choose?")
+            let switchContext = await open(otherPage, in: "com.apple.Safari") != nil
+            let changed = switchContext ? await until(5) { safari.isActive && ax.windows.contains { $0.title == otherTitle } } : false
+            let refreshed = changed ? await waitForFixtureFrame(state, after: Date()) : false
+            let refused = refreshed ? await turn(contact.name, response: "The selection context changed.") : false
+            let asksAgain = await turn("выбери этого контакта", response: "Which contact should I choose?")
+            chains["window_change_\(number)"] = start && refreshed && refused && asksAgain
+                && (ax.windows.first { $0.title == otherTitle }.map { has($0, "Other recipient untouched") } ?? false)
         }
         return result()
     }

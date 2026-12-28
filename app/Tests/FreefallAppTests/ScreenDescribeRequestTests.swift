@@ -304,6 +304,9 @@ import Testing
     }
 
     @Test func explicitNamedContactAndNearLabels() {
+        #expect(MonseeRoute.resolve("Монси, выбери её", replay: false) == .action)
+        #expect(SpokenTask.refersToContact("select him"))
+        #expect(!SpokenTask.refersToContact("выбери его и напиши"))
         #expect(SpokenTask.namedContact("выбери контакт Дима Волков") == "Дима Волков")
         #expect(SpokenTask.namedContact("выбери контакт «Дима Соколов»") == "Дима Соколов")
         #expect(SpokenTask.namedContact("Click \"Дима Волков\"") == nil)

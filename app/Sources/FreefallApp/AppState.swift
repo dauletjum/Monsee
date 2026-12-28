@@ -940,6 +940,8 @@ final class AppState: ObservableObject {
         fileMoveUndo = nil
         navigationUndo = nil
         lastBrowserQuery = nil
+        contactClarification = nil
+        recentContact = nil
         lastScreenLines = []
         session?.close()
         session = nil
@@ -1415,6 +1417,7 @@ final class AppState: ObservableObject {
                 cancelLocalRequest()
             }
             lastBrowserQuery = nil
+            recentContact = nil
             contactClarification = nil
             lastScreenLines = []
             session?.setMemory(memoryContext, forgetConversation: true)
@@ -1663,7 +1666,13 @@ final class AppState: ObservableObject {
     }
 
     private func runSpokenAction(_ request: String) async {
-        if SpokenTask.needsContactName(request) {
+        if SpokenTask.refersToContact(request), let recentContact, let name = recentContact.names.first {
+            self.recentContact = nil
+            await runNamedContactReply(name, clarification: recentContact)
+            return
+        }
+        if SpokenTask.needsContactName(request) || SpokenTask.refersToContact(request) {
+            recentContact = nil
             await speakTaskOutcome(
                 lead: spoken("Какой контакт выбрать? Скажите «Выбери контакт» и добавьте полное имя.",
                              "Which contact should I choose? Say Select contact followed by the full name."),
@@ -1718,6 +1727,7 @@ final class AppState: ObservableObject {
     }
 
     private var contactClarification: ContactClarification?
+    private var recentContact: ContactClarification?
 
     private struct ContactClarification {
         let names: [String]
@@ -1744,6 +1754,7 @@ final class AppState: ObservableObject {
 
     private func runNamedAction(_ labels: [String], pageLabels: [String], openingSection: Bool,
                                 contact: Bool, expectedApp: pid_t?, clarification: ContactClarification? = nil) async {
+        if contact { recentContact = nil }
         guard !labels.isEmpty, let jpeg = await sharpFrame(), let mapping = session?.screenMapping else {
             await speakTaskOutcome(
                 lead: spoken("Экран сейчас недоступен.", "The screen is not available yet."),
@@ -1838,11 +1849,16 @@ final class AppState: ObservableObject {
             return
         }
         let ok = await runInstant("click \(found.x) \(found.y)", clickTarget: clickTarget, clickValidator: validateClick)
+        if ok, contact, !Task.isCancelled {
+            recentContact = ContactClarification(names: [found.text], target: clickTarget, window: resolution.1,
+                                                  safariPosition: resolution.2, requiresSafariPosition: safari,
+                                                  expires: ContinuousClock.now + .seconds(45))
+        }
         await speakTaskOutcome(
             lead: ok
                 ? spoken("Нажал: \(found.text).", "Clicked \(found.text).")
                 : spoken("Не получилось нажать: \(found.text).", "Could not click \(found.text)."),
-            problem: !ok
+            problem: !ok, describe: !contact || !ok
         )
     }
 
@@ -2738,6 +2754,7 @@ final class AppState: ObservableObject {
     private func stop(clientAlreadyStopped: Bool) {
         overlay.model.answerConfirm(false)
         contactClarification = nil
+        recentContact = nil
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
         cancelLocalRequest()
         freshFrameAfter = Date()

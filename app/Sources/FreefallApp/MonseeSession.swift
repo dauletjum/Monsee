@@ -93,7 +93,8 @@ enum MonseeRoute: Equatable {
     static func resolve(_ text: String, replay: Bool) -> Self {
         if replay { return .planner }
         if SpokenTask.direct(text) != nil || !SpokenTask.nextPageLabels(text).isEmpty
-            || SpokenTask.sectionOnPage(text) != nil || SpokenTask.needsContactName(text) { return .action }
+            || SpokenTask.sectionOnPage(text) != nil || SpokenTask.needsContactName(text)
+            || SpokenTask.refersToContact(text) { return .action }
         if ScreenDescribe.listClickIndex(text) != nil { return .listClick }
         if ScreenDescribe.isReadRequest(text) { return .describe }
         if SpokenTask.browser(text) != nil || SpokenTask.namedClick(text) != nil || SpokenTask.appToOpen(text) != nil {
