@@ -13,6 +13,9 @@ enum ProductCheck {
         if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_UNDO_FILE_ONLY"] == "1" {
             return await checkFileUndo()
         }
+        if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_UNDO_NAV_ONLY"] == "1" {
+            return await checkNavigationUndo()
+        }
         var checks: [String: Bool] = [:]
         var metrics: [String: Double] = [:]
         var details: [String: String] = [:]
@@ -663,6 +666,156 @@ enum ProductCheck {
             session.sendAudio(pcm.subdata(in: start..<end), seq: UInt32(i + 1))
         }
         session.endAudio()
+    }
+
+    private static func checkNavigationUndo() async -> [String: Any] {
+        let name = "MonseeNavigation-\(UUID().uuidString)"
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true)
+        let first = folder.appendingPathComponent("first.html")
+        let second = folder.appendingPathComponent("second.html")
+        let other = folder.appendingPathComponent("other.html")
+        let entry = folder.appendingPathComponent("entry.html")
+        guard ScreenCapturer.hasPermission, AXPermission.trusted, let defaults = UserDefaults(suiteName: name) else {
+            return ["passed": false, "blocked": "permissions_or_profile"]
+        }
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            try """
+            <!doctype html><meta charset="utf-8"><title>First \(name)</title>
+            <main style="padding: 100px; font: 28px system-ui"><a href="second.html">Open second test page</a></main>
+            """.write(to: first, atomically: true, encoding: .utf8)
+            try "<title>Second \(name)</title><p>Second test page</p>".write(to: second, atomically: true, encoding: .utf8)
+            try "<title>Other \(name)</title><p>Other test page</p>".write(to: other, atomically: true, encoding: .utf8)
+            try """
+            <title>Entry \(name)</title><a href="second.html">Open duplicate page in fixture window</a>
+            """.write(to: entry, atomically: true, encoding: .utf8)
+        } catch { return ["passed": false, "blocked": "fixture"] }
+
+        HistoryStore.enabled = false
+        let state = AppState(store: defaults)
+        state.captureMode = .app
+        state.privateApp = "Safari"
+        state.voiceLanguage = "en"
+        state.voiceOn = false
+        state.acceptDisclosure()
+        defer { state.session?.close(); state.brain.stop() }
+        guard let safari = await open(first, in: "com.apple.Safari") else {
+            return ["passed": false, "blocked": "Safari"]
+        }
+        let ax = AXNode.application(pid: safari.processIdentifier)
+        func focusedWindow() -> AXUIElement? {
+            guard safari.isActive, let window = ax.attr(kAXFocusedWindowAttribute),
+                  CFGetTypeID(window) == AXUIElementGetTypeID() else { return nil }
+            return (window as! AXUIElement)
+        }
+        func visible(_ prefix: String) -> Bool {
+            focusedWindow().map { AXNode($0).title == prefix + " " + name } ?? false
+        }
+        state.pickFirstModel { state.connect() }
+        guard await until(25, { state.status == .connected && visible("First") }),
+              await waitForFixtureFrame(state, after: Date()) else {
+            return ["passed": false, "blocked": "frame_or_window"]
+        }
+        var openError: String?
+        if let session = state.session {
+            let commandDone = session.events.commandDone
+            session.events.commandDone = { command, outcome in
+                if command.line.hasPrefix("click ") { openError = outcome.error?.split(separator: ":").first.map(String.init) ?? "posted" }
+                commandDone(command, outcome)
+            }
+        }
+        state.ask("Click “Open second test page”")
+        let navigated = await until(8) { visible("Second") && !state.describing && state.answer != nil }
+        guard navigated else {
+            let response = state.answer ?? ""
+            return ["passed": false, "checks": ["link_opened": false],
+                    "details": ["click": openError ?? "not_sent",
+                                "answer_kind": response.hasPrefix("Could not") ? "could_not" :
+                                    response.hasPrefix("Opened link") ? "opened" : "other",
+                                "first": visible("First"), "second": visible("Second")]]
+        }
+        state.ask("Undo navigation")
+        let restored = await until(8) {
+            visible("First") && !state.describing && state.answer?.hasPrefix("Returned to the previous page.") == true
+        }
+        guard restored else {
+            return ["passed": false, "checks": ["link_opened": true, "previous_page_restored": false],
+                    "details": ["no_receipt": state.answer?.hasPrefix("There is no verified navigation") == true,
+                                "still_on_second": visible("Second")]]
+        }
+        state.ask("Undo navigation")
+        let repeatSafe = await until(4) {
+            visible("First") && state.answer?.hasPrefix("There is no verified navigation") == true
+        }
+        state.ask("Click “Open second test page”")
+        let repeated = await until(8) { visible("Second") && !state.describing && state.answer != nil }
+        let switched = repeated ? await open(other, in: "com.apple.Safari") != nil : false
+        let otherVisible = switched ? await until(6) { visible("Other") } : false
+        if otherVisible { state.ask("Undo navigation") }
+        let otherSafe = otherVisible ? await until(5) {
+            visible("Other") && state.answerIsProblem &&
+                state.answer?.hasPrefix("The original tab or its Back button") == true
+        } : false
+        var otherWindowSafe = false
+        var windowProbe = "link_not_repeated"
+        if otherSafe, await open(first, in: "com.apple.Safari") != nil, await until(6, { visible("First") }),
+           await waitForFixtureFrame(state, after: Date()) {
+            state.ask("Click “Open second test page”")
+            let ready = await until(8) { visible("Second") && !state.describing && state.answer?.hasPrefix("Opened link") == true }
+            if ready, let original = focusedWindow(),
+               let menuBar = ax.attr(kAXMenuBarAttribute), CFGetTypeID(menuBar) == AXUIElementGetTypeID(),
+               let file = AXNode(menuBar as! AXUIElement).children.first(where: {
+                   $0.role == "AXMenuBarItem" && ["File", "Файл"].contains($0.title)
+               }) {
+                windowProbe = "menu_missing_new_window"
+                let openedMenu = file.perform(kAXPressAction)
+                let listed = openedMenu ? await until(3) {
+                    file.first(maxNodes: 120, where: {
+                        $0.role == "AXMenuItem" && ["New Window", "Новое окно"].contains($0.title)
+                    }) != nil
+                } : false
+                if listed, let item = file.first(maxNodes: 120, where: {
+                    $0.role == "AXMenuItem" && ["New Window", "Новое окно"].contains($0.title)
+                }), item.perform(kAXPressAction) {
+                    windowProbe = "new_window_not_focused"
+                    let separate = await until(6) { focusedWindow().map { !CFEqual(original, $0) } ?? false }
+                    if separate, await open(entry, in: "com.apple.Safari") != nil,
+                       await until(6, { visible("Entry") }),
+                       let window = focusedWindow(), !CFEqual(original, window),
+                       let link = AXNode(window).first(maxNodes: 350, where: {
+                           $0.role == "AXLink" && [$0.title, $0.label, $0.value ?? ""].contains("Open duplicate page in fixture window")
+                       }), link.perform(kAXPressAction) {
+                        windowProbe = "same_address_not_open_in_new_window"
+                        let changed = await until(6) { visible("Second") && (focusedWindow().map { !CFEqual(original, $0) } ?? false) }
+                        if changed {
+                            windowProbe = "undo_refusal_not_observed"
+                            state.ask("Undo navigation")
+                            otherWindowSafe = await until(5) {
+                                visible("Second") && state.answerIsProblem &&
+                                    state.answer?.hasPrefix("The original tab or its Back button") == true
+                            }
+                        }
+                    }
+                }
+            } else if ready {
+                windowProbe = "file_menu_unavailable"
+            }
+        }
+        state.ask("Undo sending the message")
+        let declinedSendUndo = await until(4) {
+            visible("Second") && state.answerIsProblem &&
+                state.answer?.hasPrefix("Monsee cannot undo sending a message.") == true
+        }
+        return ["passed": restored && repeatSafe && otherSafe && otherWindowSafe && declinedSendUndo,
+                "checks": ["link_opened": navigated, "previous_page_restored": restored,
+                           "repeated_undo_leaves_page_unchanged": repeatSafe, "changed_page_refuses_undo": otherSafe,
+                           "same_address_in_other_window_refuses_undo": otherWindowSafe,
+                           "message_send_undo_declined_locally": declinedSendUndo],
+                "window_probe": otherWindowSafe ? "refused_as_expected" : windowProbe]
     }
 
     private static func checkFileUndo() async -> [String: Any] {

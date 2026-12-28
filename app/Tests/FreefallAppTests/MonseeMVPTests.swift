@@ -23,6 +23,13 @@ import FreefallCore
         #expect(MonseeRoute.resolve("Какие приложения открыты?", replay: false) == .action)
     }
 
+    @Test func undoNavigationIsAnExplicitLocalCommand() {
+        #expect(MonseeRoute.resolve("Отмени переход", replay: false) == .action)
+        #expect(SpokenTask.direct("Undo navigation") == .undoNavigation)
+        #expect(SpokenTask.direct("Отмени отправку сообщения") == .undoMessageSend)
+        #expect(SpokenTask.direct("Отмени переход и закрой окно") == nil)
+    }
+
     @Test func routesVisibleComparisonsWithoutTurningThemIntoTranscription() {
         for query in ["Which laptop on this page has the lowest price?",
                       "Describe and compare the three laptops on this page by memory and price",

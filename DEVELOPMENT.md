@@ -93,6 +93,14 @@ MONSEE_PRODUCT_UNDO_FILE_ONLY=1 app/build/Monsee.app/Contents/MacOS/Monsee --che
 
 Проверка выделяет временный файл в Finder, подтверждает перенос в Документы и выполняет обе команды возврата. В отчёте записываются только результаты проверок. Обычные файлы и системные разрешения стенд не меняет.
 
+### Отмена перехода в Safari на Mac
+
+```sh
+MONSEE_PRODUCT_UNDO_NAV_ONLY=1 app/build/Monsee.app/Contents/MacOS/Monsee --check-product "$PWD/.scratch/undo-navigation.json"
+```
+
+Стенд использует временные HTML-страницы. Он проверяет возврат в той же вкладке, повтор команды, переход вручную и совпадающий адрес в отдельном окне Safari.
+
 ### Приёмочные сценарии
 
 ```sh

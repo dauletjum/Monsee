@@ -61,6 +61,6 @@ struct FileMoveUndoTests {
     @Test func routesTheExplicitFileUndoLocally() {
         #expect(MonseeRoute.resolve("Верни файл на место", replay: false) == .action)
         #expect(SpokenTask.direct("Undo the file move") == .undoFileMove)
-        #expect(SpokenTask.direct("Отмени отправку сообщения") == nil)
+        #expect(SpokenTask.direct("Отмени отправку сообщения") != .undoFileMove)
     }
 }

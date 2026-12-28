@@ -933,6 +933,7 @@ final class AppState: ObservableObject {
         let attempt = UUID()
         connectionAttempt = attempt
         fileMoveUndo = nil
+        navigationUndo = nil
         session?.close()
         session = nil
         brainReportsVoiceLocal = nil  // the next brain says for itself
@@ -1702,6 +1703,10 @@ final class AppState: ObservableObject {
                                    problem: !reached, describe: !reached)
             return
         }
+        if case .browserLink(let point, let address) = resolution {
+            await followBrowserLink(point, address: address, target: clickTarget)
+            return
+        }
         guard case .point(let found) = resolution else {
             guard let label = labels.first else { return }
             await speakTaskOutcome(lead: spoken("Раздел «\(label)» открыт.", "The “\(label)” section is open."),
@@ -1719,8 +1724,105 @@ final class AppState: ObservableObject {
 
     private enum NamedTarget {
         case point(ScreenLayout.Target)
+        case browserLink(ScreenLayout.Target, URL)
         case openSection
         case link(URL)
+    }
+
+    // These immutable Accessibility references are compared by element identity.
+    private struct BrowserPosition: @unchecked Sendable {
+        let window: AXUIElement
+        let tab: AXUIElement
+        let address: URL
+
+        func sameTab(as other: Self) -> Bool { CFEqual(window, other.window) && CFEqual(tab, other.tab) }
+    }
+
+    private struct NavigationUndo {
+        let target: ProcessIdentity
+        let before: BrowserPosition
+        let after: BrowserPosition
+    }
+
+    private var navigationUndo: NavigationUndo?
+
+    private nonisolated static func safariPosition(pid: pid_t, window supplied: AXNode? = nil) -> BrowserPosition? {
+        guard NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.Safari",
+              let window = supplied ?? focusedActionWindow(pid: pid), let address = ScreenDescribe.pageURL(window: window),
+              ["https", "http", "file"].contains(address.scheme ?? ""),
+              address.user == nil, address.password == nil,
+              let selectedTab = window.first(maxNodes: 300, where: {
+                  $0.subrole == "AXTabButton" && ($0.attr(kAXValueAttribute) as? NSNumber)?.boolValue == true
+              }) else { return nil }
+        return BrowserPosition(window: window.element, tab: selectedTab.element, address: address)
+    }
+
+    private func followBrowserLink(_ point: ScreenLayout.Target, address: URL, target: ProcessIdentity) async {
+        navigationUndo = nil
+        let before = await Task.detached(priority: .userInitiated) { Self.safariPosition(pid: target.pid) }.value
+        guard !Task.isCancelled, Self.activeScreenApplication()?.pid == target.pid else { return }
+        let clicked = await runInstant("click \(point.x) \(point.y)", clickTarget: target)
+        let reached = clicked ? await verifiedPage(address, pid: target.pid) : false
+        if reached, let before, !ScreenDescribe.pageMatches(before.address, address),
+           let after = await Task.detached(priority: .userInitiated, operation: { Self.safariPosition(pid: target.pid) }).value,
+           before.sameTab(as: after), ScreenDescribe.pageMatches(after.address, address),
+           !Task.isCancelled {
+            navigationUndo = NavigationUndo(target: target, before: before, after: after)
+        }
+        await speakTaskOutcome(
+            lead: reached ? spoken("Открыл ссылку: \(point.text).", "Opened link: \(point.text).")
+                : clicked ? spoken("Нажал ссылку, но не смог подтвердить переход.", "Clicked the link, but could not confirm navigation.")
+                : spoken("Не получилось нажать: \(point.text).", "Could not click: \(point.text)."),
+            problem: !reached, describe: !reached
+        )
+    }
+
+    private func undoBrowserNavigation() async {
+        guard let receipt = navigationUndo else {
+            await speakTaskOutcome(lead: spoken("Нет подтверждённого перехода, который можно отменить.",
+                                                "There is no verified navigation to undo."), problem: true, describe: false)
+            return
+        }
+        navigationUndo = nil
+        let target = receipt.target
+        guard effectiveMode == .drive, session?.permitsScreenTarget(pid: target.pid) == true, !Task.isCancelled else {
+            await speakTaskOutcome(lead: spoken("Для отмены перехода нужен режим управления.",
+                                                "Undoing navigation requires Drive mode."), problem: true, describe: false)
+            return
+        }
+        async let pressed = Self.pressSafariBack(target: target, expected: receipt.after)
+        guard await pressed, !Task.isCancelled else {
+            await speakTaskOutcome(lead: spoken("Не удалось подтвердить ту же вкладку и доступную кнопку «Назад». Переход не отменён.",
+                                                "The original tab or its Back button could not be verified. Navigation was not undone."), problem: true, describe: false)
+            return
+        }
+        let reached = await verifiedPage(receipt.before.address, pid: target.pid)
+        let current = reached ? await Task.detached(priority: .userInitiated) {
+            Self.safariPosition(pid: target.pid)
+        }.value : nil
+        let restored = current.map {
+            $0.sameTab(as: receipt.before) && ScreenDescribe.pageMatches($0.address, receipt.before.address)
+        } == true
+        await speakTaskOutcome(lead: restored ? spoken("Вернулся на предыдущую страницу.", "Returned to the previous page.")
+            : spoken("Не удалось подтвердить возврат на предыдущую страницу.", "Could not confirm the return to the previous page."),
+                               problem: !restored, describe: false)
+    }
+
+    private nonisolated static func pressSafariBack(target: ProcessIdentity, expected: BrowserPosition) async -> Bool {
+        guard !Task.isCancelled, Apps.frontmostPID == target.pid, ProcessIdentity.of(target.pid) == target,
+              let window = focusedActionWindow(pid: target.pid),
+              let current = safariPosition(pid: target.pid, window: window),
+              current.sameTab(as: expected), ScreenDescribe.pageMatches(current.address, expected.address),
+              let toolbar = window.first(maxNodes: 150, where: { $0.role == "AXToolbar" }),
+              let button = toolbar.first(maxNodes: 100, where: {
+                  let names = [$0.title, $0.label, $0.string(kAXHelpAttribute) ?? ""].map { $0.lowercased() }
+                  return $0.role == "AXButton" && $0.enabled &&
+                      names.contains { ["back", "show previous page", "go back", "назад", "показать предыдущую страницу"].contains($0) }
+              }),
+              let latest = safariPosition(pid: target.pid),
+              latest.sameTab(as: expected), ScreenDescribe.pageMatches(latest.address, expected.address),
+              Apps.frontmostPID == target.pid, !Task.isCancelled else { return false }
+        return button.perform(kAXPressAction)
     }
 
     private func openSectionOnPage(_ section: String) async {
@@ -1791,7 +1893,7 @@ final class AppState: ObservableObject {
             let bounds = window.frame
             var pending = [window]
             var visited = Set<AXUIElement>()
-            var target: (point: ScreenLayout.Target, enabled: Bool)?
+            var target: (point: ScreenLayout.Target, enabled: Bool, address: URL?)?
             var openSections = 0
             let deadline = ProcessInfo.processInfo.systemUptime + 1.2
             let controls = ["AXButton", "AXLink", "AXMenuItem", "AXRow", "AXCheckBox", "AXRadioButton"]
@@ -1820,7 +1922,9 @@ final class AppState: ObservableObject {
                             openSections += 1
                         } else {
                             guard target == nil else { return nil }
-                            target = (ScreenLayout.Target(text: label, x: point.x, y: point.y), node.enabled)
+                            let link = role == "AXLink" ? node.attr(kAXURLAttribute) : nil
+                            let address = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
+                            target = (ScreenLayout.Target(text: label, x: point.x, y: point.y), node.enabled, address)
                         }
                     }
                 }
@@ -1830,6 +1934,10 @@ final class AppState: ObservableObject {
                 guard pending.isEmpty, openSections <= 1 else { return nil }
                 if openSections == 1 { return .openSection }
                 guard let target, target.enabled else { return nil }
+                if let address = target.address, ["https", "http", "file"].contains(address.scheme ?? ""),
+                   address.user == nil, address.password == nil {
+                    return .browserLink(target.point, address)
+                }
                 return .point(target.point)
             }
         }
@@ -1938,6 +2046,13 @@ final class AppState: ObservableObject {
             return
         case .undoFileMove:
             await undoFileMove()
+            return
+        case .undoNavigation:
+            await undoBrowserNavigation()
+            return
+        case .undoMessageSend:
+            await speakTaskOutcome(lead: spoken("Monsee не может отменить уже отправленное сообщение.",
+                                                "Monsee cannot undo sending a message."), problem: true, describe: false)
             return
         case .whatChanged:
             await speakScreenChange()

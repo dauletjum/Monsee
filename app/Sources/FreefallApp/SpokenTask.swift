@@ -21,6 +21,8 @@ enum SpokenTask {
         case translate
         case moveToDocuments
         case undoFileMove
+        case undoNavigation
+        case undoMessageSend
         case whatChanged
         case runningApps
     }
@@ -54,6 +56,10 @@ enum SpokenTask {
             ("move the file to documents", .moveToDocuments),
             ("отмени перемещение", .undoFileMove), ("верни файл на место", .undoFileMove),
             ("undo the file move", .undoFileMove), ("put the file back", .undoFileMove),
+            ("отмени переход", .undoNavigation), ("верни предыдущую страницу", .undoNavigation),
+            ("undo navigation", .undoNavigation), ("undo the navigation", .undoNavigation),
+            ("отмени отправку сообщения", .undoMessageSend), ("отмени отправку последнего сообщения", .undoMessageSend),
+            ("undo sending the message", .undoMessageSend), ("undo the message send", .undoMessageSend),
             ("что изменилось", .whatChanged), ("что изменилось на экране", .whatChanged),
             ("what changed", .whatChanged),
             ("какие приложения открыты", .runningApps), ("перечисли открытые приложения", .runningApps),
