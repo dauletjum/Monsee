@@ -94,7 +94,9 @@ public final class Executor {
             return []
         }
         let own = OwnWindows.snapshot()
-        return Self.clickStack(info, target: pid, own: ownPID, ownClickThrough: own.clickThrough, ownTakingClicks: own.takingClicks)
+        let docks = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").map(\.processIdentifier))
+        return Self.clickStack(info, target: pid, own: ownPID, ownClickThrough: own.clickThrough,
+                               ownTakingClicks: own.takingClicks, dockPIDs: docks, displays: Displays.all())
     }
 
     /// The windows a HID click can land on, front to back, from
@@ -106,7 +108,8 @@ public final class Executor {
     /// the parts of those that still take clicks (`ownTakingClicks`, Quartz
     /// global points) go on top as blocking.
     static func clickStack(_ info: [[String: Any]], target pid: pid_t, own: pid_t,
-                           ownClickThrough: Set<Int>, ownTakingClicks: [CGRect]) -> [StackedWindow] {
+                           ownClickThrough: Set<Int>, ownTakingClicks: [CGRect],
+                           dockPIDs: Set<pid_t> = [], displays: [DisplayGeometry] = []) -> [StackedWindow] {
         var out = ownTakingClicks.map {
             StackedWindow(x: Double($0.minX), y: Double($0.minY), w: Double($0.width), h: Double($0.height), isTarget: false, owner: "Freefall")
         }
@@ -114,9 +117,20 @@ public final class Executor {
             guard let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
             if let a = (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue, a <= 0 { continue }
             let owner = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
+            let ownerName = w[kCGWindowOwnerName as String] as? String
+            let layer = (w[kCGWindowLayer as String] as? NSNumber)?.intValue
+            // The window server reports cursor images at this level. They do not receive clicks or wheel events.
+            if ownerName == "Window Server", layer == Int(CGWindowLevelForKey(.cursorWindow)) { continue }
             if owner == own, let n = (w[kCGWindowNumber as String] as? NSNumber)?.intValue, ownClickThrough.contains(n) { continue }
-            out.append(StackedWindow(x: Double(b["X"] ?? 0), y: Double(b["Y"] ?? 0), w: Double(b["Width"] ?? 0), h: Double(b["Height"] ?? 0),
-                                     isTarget: owner == pid && owner != own, owner: w[kCGWindowOwnerName as String] as? String))
+            let x = Double(b["X"] ?? 0), y = Double(b["Y"] ?? 0)
+            let width = Double(b["Width"] ?? 0), height = Double(b["Height"] ?? 0)
+            // Dock can report a display-sized surface even when the pointer reaches an app below it.
+            let backdrop = owner.map(dockPIDs.contains) == true &&
+                layer == Int(CGWindowLevelForKey(.dockWindow)) &&
+                displays.contains { $0.x == x && $0.y == y && $0.widthPt == width && $0.heightPt == height }
+            out.append(StackedWindow(x: x, y: y, w: width, h: height,
+                                     isTarget: owner == pid && owner != own,
+                                     owner: ownerName, isDockBackdrop: backdrop))
         }
         return out
     }
@@ -383,7 +397,7 @@ public final class Executor {
                         // Check the window stack *as it is at dispatch*, after
                         // any of our own panels have been made click-through.
                         guard let stack = windowStack() else { throw OffTargetWindow(error: "no_target_app", note: nil) }
-                        if let off = CaptureSource.offTarget(planned, stack: stack, pointer: pointerLocation()) {
+                        if let off = offTarget(planned, stack: stack, targetPID: keyTarget()?.pid) {
                             let msg = Self.offTarget(app: targetApp, blocker: off.blocker)
                             throw OffTargetWindow(error: msg.error, note: msg.localNote)
                         }
@@ -1074,10 +1088,25 @@ public final class Executor {
         let note: String?
     }
 
+    var accessibilityHitPID: (CGPoint) -> pid_t? = { AXNode.systemWide.element(at: $0)?.pid }
+
+    func offTarget(_ planned: [OSEvent], stack: [StackedWindow], targetPID: pid_t?)
+        -> (point: (x: Double, y: Double), blocker: StackedWindow?)? {
+        var verified: [CGPoint] = []
+        return CaptureSource.offTarget(planned, stack: stack, pointer: pointerLocation()) { window, x, y in
+            guard window.isDockBackdrop, let targetPID, frontmostPID() == targetPID else { return false }
+            let point = CGPoint(x: x, y: y)
+            if verified.contains(point) { return true }
+            guard accessibilityHitPID(point) == targetPID else { return false }
+            verified.append(point)
+            return true
+        }
+    }
+
     private func pinnedClickRefusal(_ planned: [OSEvent], target: ProcessIdentity) -> OffTargetWindow? {
         guard targetAlive(target) else { return OffTargetWindow(error: "stale_target", note: nil) }
         let stack = clickStackForProcess(target.pid)
-        guard let off = CaptureSource.offTarget(planned, stack: stack, pointer: pointerLocation()) else { return nil }
+        guard let off = offTarget(planned, stack: stack, targetPID: target.pid) else { return nil }
         let message = Self.offTarget(app: "the target application", blocker: off.blocker)
         return OffTargetWindow(error: message.error, note: message.localNote)
     }

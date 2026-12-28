@@ -572,6 +572,47 @@ import Testing
         #expect(poster.log.isEmpty)
     }
 
+    @Test func cursorImagesDoNotBlockScrollButSystemMenusDo() {
+        let cursorLayer = Int(CGWindowLevelForKey(.cursorWindow))
+        let cursor = row(600, layer: cursorLayer, 200, 200, 32, 32, name: "Window Server")
+        let menu = row(600, layer: 24, 150, 150, 300, 80, name: "Window Server")
+        let target = row(500, layer: 0, 100, 100, 400, 300)
+        let events = [OSEvent(.scroll, x: 210, y: 210)]
+        func refused(_ rows: [[String: Any]]) -> Bool {
+            let stack = Executor.clickStack(rows, target: 500, own: 700, ownClickThrough: [], ownTakingClicks: [])
+            return CaptureSource.offTarget(events, stack: stack, pointer: (0, 0)) != nil
+        }
+        #expect(!refused([cursor, target]))
+        #expect(refused([cursor, menu, target]))
+    }
+
+    @Test func displaySizedDockRequiresIndependentHitTest() {
+        let executor = Executor(mode: .drive, poster: RecordingPoster())
+        executor.frontmostPID = { 500 }
+        let display = DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 800, heightPt: 600, scale: 1)
+        let dockLayer = Int(CGWindowLevelForKey(.dockWindow))
+        let fullDock = row(600, layer: dockLayer, 0, 0, 800, 600, name: "Dock")
+        let smallDock = row(600, layer: dockLayer, 100, 100, 300, 300, name: "Dock")
+        let target = row(500, layer: 0, 100, 100, 400, 300)
+        let panel = row(601, layer: 3, 120, 120, 200, 200, name: "Other App")
+        let events = [OSEvent(.mouseDown, x: 200, y: 200), OSEvent(.mouseUp, x: 200, y: 200)]
+        func blocker(_ rows: [[String: Any]]) -> String? {
+            let stack = Executor.clickStack(rows, target: 500, own: 700, ownClickThrough: [], ownTakingClicks: [],
+                                            dockPIDs: [600], displays: [display])
+            return executor.offTarget(events, stack: stack, targetPID: 500)?.blocker?.owner
+        }
+        executor.accessibilityHitPID = { _ in 600 }
+        #expect(blocker([fullDock, target]) == "Dock")
+        executor.accessibilityHitPID = { _ in nil }
+        #expect(blocker([fullDock, target]) == "Dock")
+        executor.accessibilityHitPID = { _ in 500 }
+        #expect(blocker([fullDock, target]) == nil)
+        #expect(blocker([smallDock, target]) == "Dock")
+        #expect(blocker([fullDock, panel, target]) == "Other App")
+        executor.frontmostPID = { 501 }
+        #expect(blocker([fullDock, target]) == "Dock")
+    }
+
     @Test func offTargetNamesTheFirstWindowUnderThePoint() {
         let info = [row(600, layer: 3, 150, 150, 100, 80, name: "Slack"), row(601, layer: 0, 120, 120, 300, 200, name: "Mail"),
                     row(602, layer: 0, 400, 380, 50, 50), row(500, layer: 0, 100, 100, 400, 300, name: "FixtureApp")]

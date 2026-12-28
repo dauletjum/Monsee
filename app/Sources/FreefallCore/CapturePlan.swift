@@ -127,7 +127,8 @@ public enum CaptureSource: String, Equatable, Sendable {
     /// Same, plus the window that would take the event instead: another
     /// app's window on top, or nil for a point no window covers (a gap, the
     /// padding, the desktop).
-    public static func offTarget(_ planned: [OSEvent], stack: [StackedWindow], pointer: (x: Double, y: Double))
+    public static func offTarget(_ planned: [OSEvent], stack: [StackedWindow], pointer: (x: Double, y: Double),
+                                 ignoring: (StackedWindow, Double, Double) -> Bool = { _, _, _ in false })
         -> (point: (x: Double, y: Double), blocker: StackedWindow?)?
     {
         for e in planned {
@@ -138,7 +139,7 @@ public enum CaptureSource: String, Equatable, Sendable {
             default:
                 continue
             }
-            let top = stack.first(where: { $0.contains(p.x, p.y) })
+            let top = stack.first { $0.contains(p.x, p.y) && !ignoring($0, p.x, p.y) }
             if top?.isTarget != true { return (p, top) }
         }
         return nil
@@ -151,13 +152,16 @@ public struct StackedWindow: Equatable, Sendable {
     public var x, y, w, h: Double
     public var isTarget: Bool
     public var owner: String?
-    public init(x: Double, y: Double, w: Double, h: Double, isTarget: Bool, owner: String? = nil) {
+    public var isDockBackdrop: Bool
+    public init(x: Double, y: Double, w: Double, h: Double, isTarget: Bool, owner: String? = nil,
+                isDockBackdrop: Bool = false) {
         self.x = x
         self.y = y
         self.w = w
         self.h = h
         self.isTarget = isTarget
         self.owner = owner
+        self.isDockBackdrop = isDockBackdrop
     }
 
     public func contains(_ px: Double, _ py: Double) -> Bool { px >= x && px < x + w && py >= y && py < y + h }
