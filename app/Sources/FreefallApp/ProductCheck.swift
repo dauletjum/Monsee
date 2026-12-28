@@ -1086,6 +1086,12 @@ enum ProductCheck {
             commandDone(command, outcome)
         }
 
+        state.ask("выбери контакт")
+        checks["missing_contact_name_requests_an_argument"] = await until(5) {
+            state.answer?.hasPrefix("Which contact should I choose?") == true
+        }
+        checks["missing_contact_name_posts_no_click"] = postedClicks == 0 && browserShows("No recipient selected")
+
         state.ask("Click \"Service infp\"")
         checks["approximate_link_requests_exact_label"] = await until(5) {
             state.answer.map { $0.contains("Service info") && $0.contains("Say the exact name") } ?? false

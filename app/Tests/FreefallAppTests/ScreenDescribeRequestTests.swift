@@ -308,6 +308,8 @@ import Testing
         #expect(SpokenTask.namedContact("выбери контакт «Дима Соколов»") == "Дима Соколов")
         #expect(SpokenTask.namedContact("Click \"Дима Волков\"") == nil)
         #expect(MonseeRoute.resolve("выбери контакт Дима", replay: false) == .action)
+        #expect(MonseeRoute.resolve("Монси, выбери контакт", replay: false) == .action)
+        #expect(!SpokenTask.needsContactName("выбери следующий контакт"))
         #expect(SpokenTask.nearbyLabel("дима волков", to: "дима волкоф"))
         #expect(SpokenTask.nearbyLabel("дима волков", to: "дима воклов"))
         #expect(SpokenTask.nearbyLabel("дима волков", to: "дма волков"))

@@ -1663,6 +1663,14 @@ final class AppState: ObservableObject {
     }
 
     private func runSpokenAction(_ request: String) async {
+        if SpokenTask.needsContactName(request) {
+            await speakTaskOutcome(
+                lead: spoken("Какой контакт выбрать? Скажите «Выбери контакт» и добавьте полное имя.",
+                             "Which contact should I choose? Say Select contact followed by the full name."),
+                problem: false, describe: false
+            )
+            return
+        }
         if let direct = SpokenTask.direct(request) {
             await runDirect(direct)
             return

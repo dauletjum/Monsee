@@ -116,6 +116,10 @@ enum SpokenTask {
         parts(text, lead + #"(?:перейди к разделу|go to section|jump to section)\s+"# + quoted + #"[.!]?$"#)?.first
     }
 
+    static func needsContactName(_ text: String) -> Bool {
+        ["выбери контакт", "select contact", "select a contact"].contains(bare(text))
+    }
+
     static func namedContact(_ text: String) -> String? {
         let command = lead + #"(?:выбери\s+контакт|select\s+contact)\s+"#
         if let name = parts(text, command + quoted + #"[.!]?$"#)?.first { return name }
