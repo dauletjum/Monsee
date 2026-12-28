@@ -200,8 +200,8 @@ enum PublicWebCheck {
                     }
                     _ = await until(8) { state.answer != nil && !state.describing }
                 }
-                let expected = after.filter { !before.contains($0.path) && !$0.title.isEmpty }.prefix(3)
-                let changed = !before.isEmpty && expected.count == 3
+                let expected = after.prefix(3)
+                let changed = !before.isEmpty && after.filter { !before.contains($0.path) }.count >= 3
                 let answer = state.answer ?? ""
                 let outcome = answer.contains("Не нашёл единственную") ? "next_control_ambiguous_or_missing" :
                     answer.contains("Не получилось открыть") ? "open_failed" :
@@ -221,8 +221,15 @@ enum PublicWebCheck {
                     }
                     readingTime = elapsed
                     if complete && !state.answerIsProblem {
-                        let spoken = " " + normalized(state.answer ?? "") + " "
-                        hits = expected.filter { spoken.contains(" " + $0.title + " ") }.count
+
+                        var remaining = " " + normalized(state.answer ?? "") + " "
+                        for result in expected {
+                            let articleTitle = normalized(String(result.path.dropFirst("/wiki/".count)))
+                            guard let match = remaining.range(of: " " + result.title + " ")
+                                ?? remaining.range(of: " " + articleTitle + " ") else { break }
+                            hits += 1
+                            remaining = " " + remaining[match.upperBound...]
+                        }
                     }
                 }
                 record("02", site: "en.wikipedia.org",
@@ -347,6 +354,33 @@ enum PublicWebCheck {
             }
         } else if shouldRun("26") {
             record("26", site: "upload.wikimedia.org", status: "blocked", detail: "photo_or_capture_unavailable")
+        }
+
+        if shouldRun("26") {
+            let subjects: [(name: String, path: String, terms: [[String]])] = [
+                ("cat", "3/3a/Cat03.jpg", [["кош", "кот", "cat"], ["глаз", "eye"]]),
+                ("alpine_landscape", "3/3f/Fronalpstock_big.jpg",
+                 [["гор", "mountain"], ["озер", "озёр", "вод", "lake"]]),
+            ]
+            for subject in subjects {
+                let url = URL(string: "https://upload.wikimedia.org/wikipedia/commons/" + subject.path)!
+                guard await select(url) else {
+                    record("26", site: "upload.wikimedia.org", status: "blocked",
+                           detail: "\(subject.name); photo_or_capture_unavailable")
+                    continue
+                }
+                let (complete, elapsed) = await ask("Что изображено на этой фотографии?") {
+                    !state.describing && state.answer != nil
+                }
+                let caption = normalized(state.answer ?? "")
+                let facts = subject.terms.filter { alternatives in
+                    alternatives.contains { caption.contains($0) }
+                }.count
+                let correct = complete && !state.answerIsProblem && facts == subject.terms.count
+                record("26", site: "upload.wikimedia.org", status: correct ? "partial" : "failed",
+                       detail: "\(subject.name); selected_facts_\(facts)_of_\(subject.terms.count); relative_position_unchecked",
+                       time: elapsed)
+            }
         }
 
         var report: [String: Any] = [
@@ -575,8 +609,12 @@ enum PublicWebCheck {
             guard visited.insert(node.element).inserted else { continue }
             if node.role == "AXLink", let url = node.attr(kAXURLAttribute) as? URL,
                url.host == "en.wikipedia.org", url.path.hasPrefix("/wiki/"), !url.path.contains(":") {
-                if paths.insert(url.path).inserted {
-                    let title = normalized(node.title.isEmpty ? node.label : node.title)
+                let title = normalized(node.title.isEmpty ? node.label : node.title)
+                let containers = [node.parent, node.parent?.parent]
+                let isResultHeading = containers.compactMap { $0 }.contains {
+                    ($0.attr("AXDOMClassList") as? [String])?.contains("mw-search-result-heading") == true
+                }
+                if isResultHeading, !title.isEmpty, paths.insert(url.path).inserted {
                     links.append((url.path, title))
                 }
             }

@@ -42,6 +42,14 @@ import FreefallCore
         #expect(ScreenDescribe.prompt(for: query).contains("colors and positions"))
     }
 
+    @Test func searchResultReadingPreservesTheCount() {
+        let request = "Прочитай названия первых трёх результатов поиска на текущей странице Wikipedia"
+        #expect(MonseeRoute.resolve(request, replay: false) == .describe)
+        #expect(ScreenDescribe.searchResultCount(request) == 3)
+        #expect(ScreenDescribe.searchResultCount("Read the first two search results on this page") == 2)
+        #expect(ScreenDescribe.searchResultCount(request + " и открой второй") == nil)
+    }
+
     @Test func headlineRequestsPreserveTheCount() {
         let request = "Read the first three news headlines on this page"
         #expect(MonseeRoute.resolve(request, replay: false) == .describe)

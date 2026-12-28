@@ -2112,6 +2112,20 @@ final class AppState: ObservableObject {
                 return
             }
             guard !Task.isCancelled else { return }
+            if let count = ScreenDescribe.searchResultCount(request),
+               let app = Self.activeScreenApplication(), session?.permitsScreenTarget(pid: app.pid) == true {
+                let results = await Task.detached(priority: .userInitiated) {
+                    Self.focusedActionWindow(pid: app.pid).flatMap {
+                        ScreenDescribe.wikipediaSearchTitles(window: $0, limit: count)
+                    }
+                }.value
+                if let (page, titles) = results, await verifiedPage(page, pid: app.pid),
+                   session?.lastScreenJPEG != nil {
+                    await speakTaskOutcome(lead: titles.joined(separator: ". "), problem: false, describe: false)
+                    return
+                }
+            }
+            guard !Task.isCancelled else { return }
             if let count = ScreenDescribe.headlineCount(request),
                let app = Self.activeScreenApplication(), session?.permitsScreenTarget(pid: app.pid) == true {
                 let headlines = await Task.detached(priority: .userInitiated) {
