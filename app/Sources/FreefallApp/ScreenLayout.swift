@@ -193,11 +193,14 @@ enum ScreenLayout {
             if var last = rows.last, let anchor = last.first {
                 let near = abs(line.rect[0] - anchor.rect[0]) <= slack
                     || (line.rect[0] > anchor.rect[0] && line.rect[0] - (anchor.rect[0] + anchor.rect[2]) <= max(48, width / 20))
-                let sameBand = near && abs(line.rect[1] - anchor.rect[1]) <= max(10, anchor.rect[3])
+                let overlap = min(line.rect[1] + line.rect[3], anchor.rect[1] + anchor.rect[3])
+                    - max(line.rect[1], anchor.rect[1])
+                let sameBand = near && overlap > 0 && overlap * 2 >= min(line.rect[3], anchor.rect[3])
                 let previous = last[last.count - 1]
                 let gapBelow = line.rect[1] - (previous.rect[1] + previous.rect[3])
                 // A status line sits just under the name. The next list item is farther down.
-                let subtitle = gapBelow >= -2 && gapBelow <= max(8, previous.rect[3] / 2)
+                let subtitle = previous == anchor && line.rect[3] * 5 <= anchor.rect[3] * 4
+                    && gapBelow >= -2 && gapBelow <= max(8, previous.rect[3] / 2)
                     && abs(line.rect[0] - anchor.rect[0]) <= slack
                 if sameBand || subtitle {
                     last.append(line)
@@ -242,7 +245,9 @@ enum ScreenLayout {
             let prevLabel = labelLine(current[current.count - 1])
             let hereLabel = labelLine(row)
             let gap = hereLabel.rect[1] - (prevLabel.rect[1] + prevLabel.rect[3])
-            if gap >= 0, gap <= gapLimit {
+            let smallerHeight = min(prevLabel.rect[3], hereLabel.rect[3])
+            let largerHeight = max(prevLabel.rect[3], hereLabel.rect[3])
+            if gap >= 0, gap <= gapLimit, smallerHeight * 3 >= largerHeight * 2 {
                 current.append(row)
             } else {
                 if current.count > best.count { best = current }

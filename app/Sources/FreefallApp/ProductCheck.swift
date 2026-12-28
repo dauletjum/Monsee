@@ -291,18 +291,32 @@ enum ProductCheck {
             </main>
             """
             try? listHTML.write(to: listPage, atomically: true, encoding: .utf8)
-            let listOpened = Date()
             if await open(listPage, in: "com.apple.Safari") != nil {
                 func contactWindow() -> AXNode? { ax.windows.first { $0.title == listTitle } }
                 let active = await until(5) {
                     safari.isActive && (contactWindow().map { has($0, "Nobody selected") } ?? false)
                 }
-                checks["contact_fixture_open"] = active ? await waitForFixtureFrame(state, after: listOpened) : false
+                checks["contact_fixture_open"] = active ? await waitForFixtureFrame(state, after: Date()) : false
                 if checks["contact_fixture_open"] == true {
                     state.voiceLanguage = "ru"
+                    posted = false
+                    actionError = nil
                     state.ask("Выбери третий контакт слева")
                     checks["third_contact_selected"] = await until(14) {
                         contactWindow().map { has($0, "Clover selected") } ?? false
+                    }
+                    checks["third_contact_click_acknowledged"] = posted
+                    if checks["third_contact_selected"] != true {
+                        details["third_contact"] = actionError ?? (state.answerIsProblem ? "unresolved_row" : "selection_not_observed")
+                        let labels = ["Hazel", "Aster", "Clover", "Ivy"]
+                        let selected = labels.first { label in
+                            contactWindow().map { has($0, "\(label) selected") } ?? false
+                        }
+                        details["third_contact_actual_selection"] = selected ?? "none"
+                        let answer = state.answer ?? ""
+                        details["third_contact_reported_target"] = (labels + ["Contact list"]).first {
+                            answer.contains($0)
+                        } ?? "unknown"
                     }
                     state.voiceLanguage = "en"
                 }

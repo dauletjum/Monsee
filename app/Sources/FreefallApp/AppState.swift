@@ -1504,24 +1504,46 @@ final class AppState: ObservableObject {
             await speakTaskOutcome(lead: spoken("Экран сейчас недоступен.", "The screen is not available yet."), problem: true, describe: false)
             return
         }
-        let clickTarget = Self.activeScreenApplication().flatMap { app in
-            session?.permitsScreenTarget(pid: app.pid) == true ? ProcessIdentity.of(app.pid) : nil
+        guard let app = Self.activeScreenApplication(), session?.permitsScreenTarget(pid: app.pid) == true,
+              let clickTarget = ProcessIdentity.of(app.pid) else {
+            await speakTaskOutcome(lead: spoken("Не удалось определить активное приложение.", "Could not identify the active application."), problem: true)
+            return
         }
         let size = ScreenDescribe.imageSize(jpeg)
-        let lines = await Task.detached(priority: .userInitiated) {
-            ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008)
+        let resolved = await Task.detached(priority: .userInitiated) { () -> (ScreenLayout.Target, CGRect)? in
+            guard let window = Self.focusedActionWindow(pid: app.pid), let bounds = window.frame else { return nil }
+            let web = window.first(maxNodes: 350) { $0.role == "AXWebArea" && $0.frame?.isEmpty == false }
+            let content = web?.frame.map { $0.intersection(bounds) } ?? bounds
+            guard !content.isEmpty, !content.isNull else { return nil }
+            let lines = ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008)
+            let scoped = lines.filter { line in
+                guard line.rect.count == 4 else { return false }
+                let center = ScreenLayout.Target(text: "", x: line.rect[0] + line.rect[2] / 2,
+                                                 y: line.rect[1] + line.rect[3] / 2)
+                let point = ScreenLayout.scale(center, fromWidth: size.width, fromHeight: size.height,
+                                               toWidth: mapping.shotW, toHeight: mapping.shotH)
+                let global = mapping.toGlobal(Double(point.x), Double(point.y))
+                return content.contains(CGPoint(x: global.x, y: global.y))
+            }
+            return ScreenLayout.listTarget(lines: scoped, request: request, width: size.width, height: size.height,
+                                           index: index).map { ($0, bounds) }
         }.value
         guard !Task.isCancelled else { return }
-        guard let found = ScreenLayout.listTarget(lines: lines, request: request, width: size.width, height: size.height, index: index) else {
+        guard let (found, bounds) = resolved else {
             await speakTaskOutcome(lead: spoken("Не удалось однозначно определить строку.", "I could not identify the row."), problem: true)
             return
         }
-        let ok: Bool
-        if let clickTarget, session?.screenMapping == mapping, !Task.isCancelled {
-            ok = await runInstant("click \(found.x) \(found.y)", clickTarget: clickTarget)
-        } else {
-            ok = false
+        let currentBounds = await Task.detached(priority: .userInitiated) {
+            Self.focusedActionWindow(pid: app.pid)?.frame
+        }.value
+        guard !Task.isCancelled else { return }
+        guard currentBounds == bounds, Self.activeScreenApplication()?.pid == app.pid, session?.screenMapping == mapping else {
+            await speakTaskOutcome(lead: spoken("Активное окно изменилось. Повторите команду.", "The active window changed. Try again."), problem: true)
+            return
         }
+        let point = ScreenLayout.scale(found, fromWidth: size.width, fromHeight: size.height,
+                                       toWidth: mapping.shotW, toHeight: mapping.shotH)
+        let ok = await runInstant("click \(point.x) \(point.y)", clickTarget: clickTarget)
         await speakTaskOutcome(
             lead: ok
                 ? spoken("Нажал: \(found.text).", "Clicked \(found.text).")

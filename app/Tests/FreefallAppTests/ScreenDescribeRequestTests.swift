@@ -249,6 +249,18 @@ import Testing
         #expect(fifth?.text != "Задания")
     }
 
+    @Test func tightlySpacedNamesRemainSeparateRows() {
+        let names = ["Hazel", "Aster", "Clover", "Ivy"]
+        let heading = ScreenText(text: "Contact list", rect: [70, 49, 160, 30], confidence: 0.9)
+        let lines = [heading] + names.enumerated().map { index, name in
+            ScreenText(text: name, rect: [72, 100 + index * 24, 65, 18], confidence: 0.9)
+        }
+        let target = ScreenLayout.listTarget(lines: lines, request: "Выбери третий контакт слева",
+                                             width: 1280, height: 800, index: 3)
+        #expect(target?.text == "Clover")
+        #expect(target?.y == 157)
+    }
+
     @Test func aStatusLineAndAnIconDoNotShiftTheFifthName() {
         let lines = [
             ScreenText(text: "Друзья", rect: [145, 178, 74, 22], confidence: 0.9),
