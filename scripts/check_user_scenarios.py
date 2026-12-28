@@ -23,16 +23,21 @@ BUILD = ROOT / "app" / "build"
 APP = BUILD / "Monsee.app"
 PRODUCT_TIMEOUT = 240
 CONTEXT_TIMEOUT = 100
+PUBLIC_WEB_CASES = {
+    "wikipedia_next_results": ("02", 1),
+    "bbc_headlines": ("03", 1),
+    "wikimedia_photo_facts": ("26", 3),
+}
 PROTOCOL_TESTS = {
     "test_everyday_request_first_try[switch-to-safari]": "tests/bench/everyday_requests/test_everyday_requests.py",
     "test_real_wire_planner_receives_private_hint_or_falls_back": "tests/test_monsee_hybrid.py",
 }
 
 
-def execute(args: list[str], timeout: int) -> str:
+def execute(args: list[str], timeout: int, *, env: dict[str, str] | None = None) -> str:
     """Terminate the diagnostic and its child processes on timeout or interruption."""
     with subprocess.Popen(
-        args, cwd=ROOT, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        args, cwd=ROOT, env=env, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     ) as process:
         try:
             rc = process.wait(timeout=timeout)
@@ -126,6 +131,36 @@ def mac_check(group: str, out: Path) -> dict:
                 fixture.wait()
 
 
+def public_web_check(scenarios: list[Scenario], out: Path) -> dict:
+    selected = {key: PUBLIC_WEB_CASES[key] for item in scenarios for key in item.evidence}
+    report = out / "public-web.json"
+    env = {**os.environ, "MONSEE_PUBLIC_WEB_CASES": ",".join(sorted({case for case, _ in selected.values()})),
+           "MONSEE_PUBLIC_WEB_MIC": "0", "MONSEE_PUBLIC_WEB_PCM": "0"}
+    process = execute([str(APP / "Contents/MacOS/Monsee"), "--check-public-web", str(report)], 180, env=env)
+    if not report.is_file() or process == "timeout":
+        return {"blocked": f"Public sites diagnostic did not produce a report ({process})"}
+    try:
+        raw = json.loads(report.read_text())
+        checks = {}
+        timings = {}
+        for key, (case, expected_rows) in selected.items():
+            rows = [row for row in raw.get("scenarios", []) if row.get("id") == case]
+            statuses = [row.get("status") for row in rows]
+            if "failed" in statuses:
+                checks[key] = False
+            elif len(rows) == expected_rows:
+                acceptable = {"passed"} if case == "02" else {"passed", "partial"}
+                if all(status in acceptable for status in statuses):
+                    checks[key] = True
+                elif case == "02" and statuses == ["partial"]:
+                    checks[key] = False
+            if len(rows) == 1 and isinstance(rows[0].get("elapsed_ms"), int):
+                timings[f"{key}_ms"] = rows[0]["elapsed_ms"]
+        return {"checks": checks, "timings_ms": timings, "process": process, "blocked": raw.get("blocked")}
+    except (OSError, ValueError, AttributeError, TypeError) as exc:
+        return {"blocked": type(exc).__name__}
+
+
 def evaluate(item: Scenario, groups: dict[str, dict]) -> dict:
     row = {
         "id": item.id,
@@ -194,7 +229,12 @@ def main() -> int:
                 result = protocol_checks([item for item in items if item.group == group], run_dir)
             else:
                 blocker = mac_preflight() if args.mac else "Enable --mac to run GUI diagnostics"
-                result = {"blocked": blocker} if blocker else mac_check(group, run_dir)
+                if blocker:
+                    result = {"blocked": blocker}
+                elif group == "public_web":
+                    result = public_web_check([item for item in items if item.group == group], run_dir)
+                else:
+                    result = mac_check(group, run_dir)
             result["duration_ms"] = round((time.monotonic() - start) * 1000)
             results[group] = result
             for key, value in result.get("timings_ms", {}).items():
