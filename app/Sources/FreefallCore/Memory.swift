@@ -44,6 +44,7 @@ public final class MemoryStore {
         public enum Step: Codable, Equatable, Sendable {
             case openApp(bundleID: String)
             case openDownloads
+            case closeWindow(bundleID: String)
         }
 
         public static let maxSteps = 12

@@ -25,14 +25,16 @@ enum ScenarioRequest: Equatable {
 
     static func step(_ input: String) -> MemoryStore.Scenario.Step? {
         if SpokenTask.direct(input) == .downloads { return .openDownloads }
-        // Only a complete app-open command can be saved as a launch step.
+        // Only an explicit application name can be saved as a launch or close step.
         let request = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let match = request.wholeMatch(of: #/(?i)(?:открой(?: приложение)?|open(?: app)?)\s+(?:«([^»\r\n]+)»|"([^"\r\n]+)"|([\p{L}\p{N} .-]+?))[.!]?/#),
-              let name = (match.1 ?? match.2 ?? match.3)?.trimmingCharacters(in: .whitespaces),
+        guard let match = request.wholeMatch(of: #/(?i)(открой(?: приложение)?|open(?: app)?|закрой окно приложения|close window of)\s+(?:«([^»\r\n]+)»|"([^"\r\n]+)"|([\p{L}\p{N} .-]+?))[.!]?/#),
+              let name = (match.2 ?? match.3 ?? match.4)?.trimmingCharacters(in: .whitespaces),
               SpokenTask.single(name),
               case .app(let path)? = ApplicationNames.installed(name),
               let identifier = Bundle(url: URL(fileURLWithPath: path))?.bundleIdentifier,
               identifier != Bundle.main.bundleIdentifier else { return nil }
-        return .openApp(bundleID: identifier)
+        return ["закрой окно приложения", "close window of"].contains(match.1.lowercased())
+            ? .closeWindow(bundleID: identifier)
+            : .openApp(bundleID: identifier)
     }
 }

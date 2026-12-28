@@ -25,6 +25,9 @@ enum ProductCheck {
         if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_SCENARIOS_ONLY"] == "1" {
             return await checkScenarios()
         }
+        if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_SCENARIO_CLOSE_ONLY"] == "1" {
+            return await checkScenarioClose()
+        }
         if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_TOOLBAR_ONLY"] == "1" {
             return await checkToolbarMemory()
         }
@@ -1115,6 +1118,111 @@ enum ProductCheck {
         try? await Task.sleep(for: .milliseconds(600))
         state.ask("подтверждаю")
         checks["confirmed_delete_keeps_other_scenario"] = state.memory.load().scenarios == [missing]
+        return result()
+    }
+
+    private static func checkScenarioClose() async -> [String: Any] {
+        var checks: [String: Bool] = [:]
+        func result() -> [String: Any] {
+            ["passed": !checks.isEmpty && checks.values.allSatisfy { $0 }, "checks": checks]
+        }
+        let profile = "MonseeScenarioClose-\(UUID().uuidString)"
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(profile)
+        guard AXPermission.trusted, let defaults = UserDefaults(suiteName: profile) else {
+            checks["accessibility_available"] = false
+            return result()
+        }
+        defaults.set(CaptureMode.screen.rawValue, forKey: "captureMode")
+        defer {
+            defaults.removePersistentDomain(forName: profile)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let process = Process()
+        process.executableURL = Bundle.main.bundleURL.deletingLastPathComponent()
+            .appendingPathComponent("FixtureApp.app/Contents/MacOS/FixtureApp")
+        var environment = ProcessInfo.processInfo.environment
+        environment["FIXTURE_SCENARIO"] = "scenario-close"
+        environment["FIXTURE_ACTIVATE"] = "1"
+        process.environment = environment
+        do { try process.run() } catch { checks["fixture_launched"] = false; return result() }
+        defer { if process.isRunning { process.terminate() } }
+        let pid = process.processIdentifier
+        let app = AXNode.application(pid: pid)
+        func window(_ title: String) -> AXNode? { app.windows.first { $0.title == title } }
+        checks["fixture_active"] = await until(8) {
+            Apps.frontmostPID == pid && window("Scenario window A") != nil && window("Scenario window B") != nil
+        }
+        guard checks["fixture_active"] == true,
+              let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier else { return result() }
+        HistoryStore.enabled = false
+        let state = AppState(store: defaults, memory: MemoryStore(directory: directory))
+        state.voiceOn = false
+        state.voiceLanguage = "en"
+        state.acceptDisclosure()
+        defer { state.session?.close(); state.brain.stop() }
+        let routine = MemoryStore.Scenario(name: "Close test window", steps: [.closeWindow(bundleID: bundle)])
+        do { try state.memory.changeScenario(routine, replacing: nil) } catch {
+            checks["fixture_routine_saved"] = false
+            return result()
+        }
+        func prompt(for title: String) async -> Bool {
+            state.ask(routine.name)
+            return await until(5) { state.overlay.model.confirm?.summary.contains(title) == true }
+        }
+        func bothOpen() -> Bool { window("Scenario window A") != nil && window("Scenario window B") != nil }
+        checks["first_run_requests_confirmation"] = await prompt(for: "Scenario window A") && bothOpen()
+        state.ask("cancel")
+        checks["decline_preserves_windows"] = await until(4) {
+            state.answer == "The step was not confirmed. The routine stopped." && bothOpen()
+        }
+
+        checks["rerun_requests_new_confirmation"] = await prompt(for: "Scenario window A") && bothOpen()
+        state.stop()
+        checks["stop_cancels_without_closing"] = state.overlay.model.confirm == nil && bothOpen()
+
+        let waiting = await prompt(for: "Scenario window A")
+        if let second = window("Scenario window B"), waiting {
+            _ = second.set(kAXMainAttribute, kCFBooleanTrue)
+            _ = second.perform(kAXRaiseAction)
+        }
+        checks["switching_windows_invalidates_confirmation"] = await until(5) {
+            waiting && state.overlay.model.confirm == nil && bothOpen()
+                && ScenarioWindow.capture(pid)?.title == "Scenario window B"
+        }
+
+        let bound = await prompt(for: "Scenario window B")
+        try? await Task.sleep(for: .milliseconds(650))
+        state.ask("confirm")
+        let closed = await until(6) {
+            state.answer == "Routine “Close test window” completed." &&
+                window("Scenario window B") == nil && window("Scenario window A") != nil
+        }
+        checks["approved_closes_only_bound_window"] = bound && closed
+        let next = await prompt(for: "Scenario window A")
+        checks["approval_never_carries_to_next_run"] = next && window("Scenario window A") != nil
+        state.ask("cancel")
+        let expiring = await prompt(for: "Scenario window A")
+        let expired = expiring ? await until(32) {
+            state.overlay.model.confirm == nil && state.answer == "The step was not confirmed. The routine stopped."
+        } : false
+        checks["confirmation_expires_without_action"] = expired && window("Scenario window A") != nil
+
+        if let edited = window("Scenario unsaved window") {
+            _ = edited.set(kAXMainAttribute, kCFBooleanTrue)
+            _ = edited.perform(kAXRaiseAction)
+        }
+        let editedFocused = await until(4) { ScenarioWindow.capture(pid)?.title == "Scenario unsaved window" }
+        let asksBeforeClosingEdited = editedFocused ? await prompt(for: "Scenario unsaved window") : false
+        if asksBeforeClosingEdited {
+            try? await Task.sleep(for: .milliseconds(650))
+            state.ask("confirm")
+        }
+        checks["native_save_prompt_is_left_for_user"] = await until(7) {
+            asksBeforeClosingEdited
+                && state.answer?.contains("stopped at step 1") == true
+                && state.answerIsProblem
+                && window("Scenario unsaved window")?.children.contains { $0.role == "AXSheet" } == true
+        }
         return result()
     }
 

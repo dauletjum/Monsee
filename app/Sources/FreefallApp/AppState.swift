@@ -1568,8 +1568,8 @@ final class AppState: ObservableObject {
                 publishControlReply(spoken("Записан шаг \(recording.steps.count + 1): \(scenarioStepName(step)).",
                                            "Recorded step \(recording.steps.count + 1): \(scenarioStepName(step))."))
             } else {
-                publishControlReply(spoken("Запись продолжается. Назовите установленное приложение или скажите «Открой Загрузки».",
-                                           "Recording continues. Name an installed app or say Open Downloads."))
+                publishControlReply(spoken("Запись продолжается. Скажите «Открой приложение», «Открой Загрузки» или «Закрой окно приложения» и назовите приложение, если нужно.",
+                                           "Recording continues. Say Open app, Open Downloads, or Close window of followed by the app’s name."))
             }
             return true
         }
@@ -1634,10 +1634,18 @@ final class AppState: ObservableObject {
         case .openDownloads:
             return spoken("Открыть Загрузки", "Open Downloads")
         case .openApp(let bundleID):
-            let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
-            let name = url.map { FileManager.default.displayName(atPath: $0.path) } ?? bundleID
+            let name = scenarioApplicationName(bundleID)
             return spoken("Открыть \(name)", "Open \(name)")
+        case .closeWindow(let bundleID):
+            let name = scenarioApplicationName(bundleID)
+            return spoken("Закрыть окно \(name). Нужно отдельное подтверждение при каждом запуске.",
+                          "Close a \(name) window. Requires confirmation every time.")
         }
+    }
+
+    private func scenarioApplicationName(_ bundleID: String) -> String {
+        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        return url.map { FileManager.default.displayName(atPath: $0.path) } ?? bundleID
     }
 
     private var mayRunScenario: Bool {
@@ -1658,6 +1666,16 @@ final class AppState: ObservableObject {
                 succeeded = await runInstant("open \"Downloads\"")
             case .openApp(let bundleID):
                 succeeded = await openScenarioApplication(bundleID)
+            case .closeWindow(let bundleID):
+                switch await closeScenarioWindow(bundleID) {
+                case .closed: succeeded = true
+                case .failed: succeeded = false
+                case .declined:
+                    await speakTaskOutcome(lead: spoken("Шаг не подтверждён. Сценарий остановлен.",
+                                                        "The step was not confirmed. The routine stopped."),
+                                           problem: false, describe: false)
+                    return
+                }
             }
             guard !Task.isCancelled else { return }
             guard succeeded else {
@@ -1686,6 +1704,33 @@ final class AppState: ObservableObject {
               let app = try? await NSWorkspace.shared.openApplication(at: url, configuration: config),
               app.bundleIdentifier == bundleID else { return false }
         return await waitUntil(timeout: 3) { Apps.frontmost?.bundleIdentifier == bundleID }
+    }
+
+    private enum ScenarioCloseResult { case closed, declined, failed }
+
+    private func closeScenarioWindow(_ bundleID: String) async -> ScenarioCloseResult {
+        guard let app = Self.activeScreenApplication(), app.app.bundleIdentifier == bundleID,
+              let target = ScenarioWindow.capture(app.pid) else { return .failed }
+
+        let prompt = spoken("Закрыть окно «\(target.title)» приложения \(scenarioApplicationName(bundleID))?",
+                            "Close “\(target.title)” in \(scenarioApplicationName(bundleID))?")
+        let confirmationID = UUID().uuidString
+        let deadline = ContinuousClock.now + .seconds(30)
+        var approved: Bool?
+        label = .waiting
+        overlay.model.requestConfirm(id: confirmationID, summary: prompt, countdown: 30) {
+            approved = $0 && ContinuousClock.now < deadline
+        }
+        publishControlReply(prompt + " " + spoken("Скажите «подтверждаю» или «отмена».", "Say confirm or cancel."))
+        _ = await waitUntil(timeout: 30) {
+            approved != nil || !self.mayRunScenario || !target.isCurrent(activePID: Self.activeScreenApplication()?.pid)
+        }
+        if overlay.model.confirm?.id == confirmationID { overlay.model.answerConfirm(false) }
+        guard !Task.isCancelled, approved == true else { return .declined }
+        guard mayRunScenario, target.closeIfCurrent(activePID: Self.activeScreenApplication()?.pid) else { return .failed }
+        label = .working
+        let closed = await waitUntil(timeout: 2) { target.isClosed() }
+        return closed ? .closed : .failed
     }
 
     func offerAdvice() {

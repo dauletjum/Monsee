@@ -170,10 +170,12 @@ struct FixtureView: View {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let model = FixtureModel()
     var window: NSWindow?
     private var toolbarFixture: ToolbarFixture?
+    private var scenarioCompanionWindow: NSWindow?
+    private var scenarioUnsavedWindow: NSWindow?
 
     func installMenu() {
         let main = NSMenu()
@@ -232,6 +234,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             fixture.install(in: w)
             toolbarFixture = fixture
         }
+        if ProcessInfo.processInfo.environment["FIXTURE_SCENARIO"] == "scenario-close" {
+            w.title = "Scenario window A"
+            func fixtureWindow(_ title: String, offset: CGFloat) -> NSWindow {
+                let other = NSWindow(contentRect: w.frame.offsetBy(dx: offset, dy: 40),
+                                     styleMask: [.titled, .closable], backing: .buffered, defer: false)
+                other.title = title
+                other.isReleasedWhenClosed = false
+                other.contentView = NSHostingView(rootView: Text("Disposable scenario window"))
+                other.collectionBehavior = w.collectionBehavior
+                other.orderFront(nil)
+                return other
+            }
+            scenarioCompanionWindow = fixtureWindow("Scenario window B", offset: -80)
+            scenarioUnsavedWindow = fixtureWindow("Scenario unsaved window", offset: -160)
+            scenarioUnsavedWindow?.isDocumentEdited = true
+            scenarioUnsavedWindow?.delegate = self
+        }
         w.orderFront(nil)
         window = w
         FileHandle.standardError.write(Data("FixtureApp: window at \(w.frame) visible=\(w.isVisible)\n".utf8))
@@ -250,6 +269,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         default:
             break
         }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard sender === scenarioUnsavedWindow else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Save fixture edits?"
+        alert.addButton(withTitle: "Discard fixture edits")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: sender) { response in
+            if response == .alertFirstButtonReturn { sender.close() }
+        }
+        return false
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

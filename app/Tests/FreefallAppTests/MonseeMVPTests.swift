@@ -65,6 +65,8 @@ import FreefallCore
         #expect(ScenarioRequest.parse("Запомни команду «Начать работу»") == .record("Начать работу"))
         #expect(ScenarioRequest.parse("Run routine Start work") == .run("Start work"))
         #expect(ScenarioRequest.step("Открой загрузки") == .openDownloads)
+        #expect(ScenarioRequest.step("Close window of Calculator") == .closeWindow(bundleID: "com.apple.calculator"))
+        #expect(ScenarioRequest.step("Закрой окно") == nil)
         #expect(ScenarioRequest.step("Открой Калькулятор и отправь сообщение") == nil)
         #expect(ScenarioRequest.step("Open https://example.com") == nil)
         #expect(ScenarioRequest.step("Type a private draft") == nil)
