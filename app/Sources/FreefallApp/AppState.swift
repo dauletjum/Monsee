@@ -2353,10 +2353,13 @@ final class AppState: ObservableObject {
                 spoken("Действие перекрывает окно: \($0).", "The action was blocked by \($0).")
             } ?? note)
         } ?? lead
-        answer = result
+        let announced = problem && describe
+            ? spoken("Извините. ", "Sorry. ") + result
+            : result
+        answer = announced
         answerNote = nil
         answerIsProblem = problem
-        speakNow(result)
+        speakNow(announced)
         if describe {
             freshFrameAfter = Date()
             let request = problem ? ScreenDescribe.afterFailedCommand(russian: spoken("да", "no") == "да")

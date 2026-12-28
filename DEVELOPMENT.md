@@ -109,6 +109,14 @@ MONSEE_PRODUCT_UNDO_TEXT_ONLY=1 app/build/Monsee.app/Contents/MacOS/Monsee --che
 
 Стенд использует временные документы TextEdit и исполняет обычную команду вставки, затем проверяет отмену, повтор, ручную правку и смену окна.
 
+### Восстановление после отказа на Mac
+
+```sh
+MONSEE_PRODUCT_RECOVERY_ONLY=1 app/build/Monsee.app/Contents/MacOS/Monsee --check-product "$PWD/.scratch/recovery.json"
+```
+
+Стенд запускает локальную Qwen, открывает временную страницу Safari и перекрывает первый маршрут отдельным окном FixtureApp. Он проверяет отказ, открытие панели другим способом и остановку генерации описания. Речь выключена, кадры и текст страницы не записываются.
+
 ### Приёмочные сценарии
 
 ```sh

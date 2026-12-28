@@ -390,7 +390,7 @@ MONSEE_STEP_LIMIT = 8
 MONSEE_DRIVE_RECOVERY = {
     "stale_target": "The old target is no longer valid. Find the intended control in the fresh observation.",
     "element_disabled": "The control is disabled. Check its prerequisites or use a different visible route.",
-    "off_target_window": "The click was blocked before dispatch. Find another visible route or ask the user to uncover the target.",
+    "off_target_window": "The click was blocked before dispatch. Prefer a fresh accessibility element reference for a different visible control, or ask the user to uncover the target.",
     "off_target_element": "Use a different visible control in the intended application.",
 }
 MONSEE_UNCERTAIN = {"no acknowledgement", "target_changed"}

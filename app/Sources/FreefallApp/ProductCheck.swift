@@ -19,6 +19,9 @@ enum ProductCheck {
         if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_UNDO_TEXT_ONLY"] == "1" {
             return await checkTextEditUndo()
         }
+        if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_RECOVERY_ONLY"] == "1" {
+            return await checkRecovery()
+        }
         var checks: [String: Bool] = [:]
         var metrics: [String: Double] = [:]
         var details: [String: String] = [:]
@@ -376,15 +379,7 @@ enum ProductCheck {
                            }
                        }), let bounds = button.frame {
                         _ = await until(8) { !state.describing }
-                        let cover = Process()
-                        cover.executableURL = Bundle.main.bundleURL.deletingLastPathComponent()
-                            .appendingPathComponent("FixtureApp.app/Contents/MacOS/FixtureApp")
-                        let screenHeight = CGDisplayBounds(CGMainDisplayID()).height
-                        let rectangle = [bounds.minX - 12, screenHeight - bounds.maxY - 12,
-                                         bounds.width + 24, bounds.height + 24]
-                        var environment = ProcessInfo.processInfo.environment
-                        environment["MONSEE_TEST_COVER_RECT"] = rectangle.map { String(Double($0)) }.joined(separator: ",")
-                        cover.environment = environment
+                        let cover = coverProcess(over: bounds)
                         defer { if cover.isRunning { cover.terminate() } }
                         do {
                             try cover.run()
@@ -1004,6 +999,134 @@ enum ProductCheck {
         }
         return ["passed": restored && repeatSafe,
                 "checks": ["file_moved": moved, "file_restored": restored, "repeat_leaves_file_unchanged": repeatSafe]]
+    }
+
+    private static func coverProcess(over bounds: CGRect) -> Process {
+        let cover = Process()
+        cover.executableURL = Bundle.main.bundleURL.deletingLastPathComponent()
+            .appendingPathComponent("FixtureApp.app/Contents/MacOS/FixtureApp")
+        let screenHeight = CGDisplayBounds(CGMainDisplayID()).height
+        let rectangle = [bounds.minX - 12, screenHeight - bounds.maxY - 12,
+                         bounds.width + 24, bounds.height + 24]
+        var environment = ProcessInfo.processInfo.environment
+        environment["MONSEE_TEST_COVER_RECT"] = rectangle.map { String(Double($0)) }.joined(separator: ",")
+        cover.environment = environment
+        return cover
+    }
+
+    private static func checkRecovery() async -> [String: Any] {
+        let name = "MonseeRecovery-\(UUID().uuidString)"
+        let page = FileManager.default.temporaryDirectory.appendingPathComponent(name + ".html")
+        guard ScreenCapturer.hasPermission, AXPermission.trusted, let defaults = UserDefaults(suiteName: name) else {
+            return ["passed": false, "blocked": "permissions_or_profile"]
+        }
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: page)
+        }
+        do {
+            try """
+            <!doctype html><meta charset="utf-8"><title>\(name)</title>
+            <main style="padding:60px;font:24px system-ui">
+              <h1>Test messenger</h1>
+              <div style="display:flex;gap:5%;width:100%">
+                <button style="font:inherit;width:43%;height:190px" onclick="panel.hidden=false;statusLine.textContent='Opened using shortcut'">Messages shortcut</button>
+                <button style="font:inherit;width:43%;height:190px" onclick="panel.hidden=false;statusLine.textContent='Opened using menu'">Messages menu</button>
+              </div>
+              <p id="statusLine">Messages are closed</p>
+              <section id="panel" hidden><h2>Private messages</h2><p>Test conversation Cedar</p></section>
+            </main>
+            """.write(to: page, atomically: true, encoding: .utf8)
+        } catch { return ["passed": false, "blocked": "fixture"] }
+        guard let safari = await open(page, in: "com.apple.Safari") else {
+            return ["passed": false, "blocked": "Safari"]
+        }
+        let ax = AXNode.application(pid: safari.processIdentifier)
+        func window() -> AXNode? { ax.windows.first { $0.title == name } }
+        func shows(_ label: String) -> Bool {
+            window()?.first(maxNodes: 350) { [$0.title, $0.label, $0.value ?? ""].contains(label) } != nil
+        }
+        guard await until(6, { safari.isActive && shows("Messages are closed") }),
+              let shortcut = window()?.first(maxNodes: 350, where: {
+                  $0.role == "AXButton" && [$0.title, $0.label].contains("Messages shortcut")
+              }), let bounds = shortcut.frame else {
+            return ["passed": false, "blocked": "fixture_controls"]
+        }
+        let cover = coverProcess(over: bounds)
+        defer { if cover.isRunning { cover.terminate() } }
+        do { try cover.run() } catch { return ["passed": false, "blocked": "cover_launch"] }
+        let covered = await until(5) {
+            let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+            let center = CGPoint(x: bounds.midX, y: bounds.midY)
+            return safari.isActive && windows.contains {
+                guard ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == cover.processIdentifier,
+                      let raw = $0[kCGWindowBounds as String] as? NSDictionary,
+                      let frame = CGRect(dictionaryRepresentation: raw as CFDictionary) else { return false }
+                return frame.contains(center)
+            }
+        }
+        guard covered else { return ["passed": false, "blocked": "cover_not_visible"] }
+
+        HistoryStore.enabled = false
+        let state = AppState(store: defaults)
+        state.captureMode = .app
+        state.privateApp = "Safari"
+        state.voiceLanguage = "en"
+        state.voiceOn = false
+        state.premiumEnabled = false
+        state.acceptDisclosure()
+        defer { state.session?.close(); state.brain.stop() }
+        state.pickFirstModel { state.connect() }
+        guard await until(25, { state.status == .connected }), await waitForFixtureFrame(state, after: Date()),
+              let session = state.session else { return ["passed": false, "blocked": "frame_or_session"] }
+
+        var firstRefused = false
+        var inputLines: [String] = []
+        var errors: [String] = []
+        let originalError = session.events.error
+        session.events.error = { event in
+            errors.append(event.code)
+            originalError(event)
+        }
+        let original = session.events.commandDone
+        session.events.commandDone = { command, result in
+            if command.line.hasPrefix("click ") || command.line.hasPrefix("press ") {
+                let outcome = result.error?.split(separator: ":").first.map(String.init) ?? (result.ok ? "posted" : "refused")
+                let place = result.via == "ax-press" ? "element" :
+                    (result.cursor.map { bounds.contains($0) ? "shortcut" : "elsewhere" } ?? "no_point")
+                inputLines.append("\(outcome)/\(result.via)/\(place)")
+            }
+            if result.error?.hasPrefix("off_target_window") == true,
+               result.cursor.map(bounds.contains) == true, shows("Messages are closed") {
+                firstRefused = true
+            }
+            original(command, result)
+        }
+        state.ask("Open private messages. Use a coordinate click on Messages shortcut first. If that click is blocked, use the Messages menu accessibility button by its element number instead.")
+        _ = await until(55) {
+            (firstRefused && shows("Opened using menu") && shows("Test conversation Cedar")) ||
+                state.overlay.model.confirm != nil || state.answerIsProblem
+        }
+        let menuAfterRefusal = firstRefused && shows("Opened using menu") && shows("Test conversation Cedar")
+        let pendingConfirmation = state.overlay.model.confirm != nil
+        state.stop()
+        state.ask("Click “Missing fixture action”")
+        let descriptionStarted = await until(8) { state.answerIsProblem && state.describing }
+        let apology = descriptionStarted ? await until(9) {
+            let answer = (state.answer ?? "").lowercased()
+            return answer.contains("sorry") || answer.contains("apolog")
+        } : false
+        state.stop()
+        let stoppedAnswer = state.answer
+        try? await Task.sleep(for: .milliseconds(500))
+        let descriptionStopped = descriptionStarted && !state.describing && state.session?.stopped == true &&
+            state.answer == stoppedAnswer
+        return ["passed": menuAfterRefusal && apology && descriptionStopped,
+                "checks": ["blocked_shortcut_did_not_click": firstRefused, "alternate_menu_opened_panel": menuAfterRefusal,
+                           "failure_description_started": descriptionStarted, "description_apologized": apology,
+                           "description_stopped_without_late_text": descriptionStopped],
+                "input_outcomes": inputLines, "error_codes": errors, "pending_confirmation": pendingConfirmation,
+                "shortcut_opened": shows("Opened using shortcut"), "menu_opened": shows("Opened using menu")]
     }
 
     private static func waitForFixtureFrame(_ state: AppState, after opened: Date) async -> Bool {
