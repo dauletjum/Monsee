@@ -1918,18 +1918,22 @@ final class AppState: ObservableObject {
                                    problem: !reached, describe: !reached)
             return
         }
+        let accessibility = target.accessibility
+        let resolvedWindow = resolution.1
+        let resolvedBrowser = resolution.2
         let validateClick: @Sendable () -> Bool = {
             let currentWindow = Self.focusedActionWindow(pid: pid)
-            guard resolution.1.matches(currentWindow?.element) else { return false }
-            guard let before = resolution.2 else { return true }
+            guard resolvedWindow.matches(currentWindow?.element),
+                  accessibility?.isCurrent(in: currentWindow) != false else { return false }
+            guard let before = resolvedBrowser else { return true }
             guard let now = Self.safariPosition(pid: pid, window: currentWindow) else { return false }
             return before.sameTab(as: now) && before.address == now.address
         }
-        if case .browserLink(let point, let address) = target {
+        if case .browserLink(let point, let address, _) = target {
             await followBrowserLink(point, address: address, target: clickTarget, validateClick: validateClick)
             return
         }
-        guard case .point(let found) = target else {
+        guard case .point(let found, _) = target else {
             guard let label = labels.first else { return }
             await speakTaskOutcome(lead: spoken("Раздел «\(label)» открыт.", "The “\(label)” section is open."),
                                    problem: false, describe: false)
@@ -1960,10 +1964,18 @@ final class AppState: ObservableObject {
 
     private enum NamedTarget {
         case clarify([String], ambiguous: Bool)
-        case point(ScreenLayout.Target)
-        case browserLink(ScreenLayout.Target, URL)
+        case point(ScreenLayout.Target, NamedClickEvidence? = nil)
+        case browserLink(ScreenLayout.Target, URL, NamedClickEvidence)
         case openSection
         case link(URL)
+
+        var accessibility: NamedClickEvidence? {
+            switch self {
+            case .point(_, let evidence): return evidence
+            case .browserLink(_, _, let evidence): return evidence
+            default: return nil
+            }
+        }
     }
 
     // These immutable Accessibility references are compared by element identity.
@@ -2131,7 +2143,7 @@ final class AppState: ObservableObject {
             let bounds = window.frame
             var pending = [window]
             var visited = Set<AXUIElement>()
-            var target: (point: ScreenLayout.Target, enabled: Bool, address: URL?)?
+            var target: (point: ScreenLayout.Target, enabled: Bool, evidence: NamedClickEvidence)?
             var exactCount = 0
             var openSections = 0
             var prefixes: [String] = []
@@ -2145,32 +2157,30 @@ final class AppState: ObservableObject {
                 let children = node.children
                 pending.append(contentsOf: children.reversed())
                 let isSection = openingSection && ["AXList", "AXTabGroup", "AXOutline"].contains(role) && !children.isEmpty
-                guard controls.contains(role) || isSection,
+                guard controls.contains(role) || isSection else { continue }
+                let names = NamedClickEvidence.names(of: node, role: role)
+                let nameKeys = names.map(SpokenTask.labelKey)
+                let exact = keys.firstIndex(where: { nameKeys.contains($0) })
+                let prefix = !openingSection && contact && keys.count == 1
+                    ? nameKeys.firstIndex(where: { $0.hasPrefix(keys[0] + " ") }) : nil
+                let similar = !openingSection && keys.count == 1 && exact == nil && prefix == nil
+                    ? nameKeys.firstIndex(where: { SpokenTask.nearbyLabel($0, to: keys[0]) }) : nil
+                // Geometry is only needed for potential targets, never unrelated controls.
+                guard exact != nil || prefix != nil || similar != nil,
                       let frame = node.frame, !frame.isEmpty,
                       bounds?.contains(CGPoint(x: frame.midX, y: frame.midY)) != false,
                       let point = mapping.toShot(frame.midX, frame.midY) else { continue }
-                // The first visible text can omit a link's Accessibility status suffix.
-                let visibleTitle = role == "AXLink" ? node.first(maxNodes: 12, where: {
-                    $0.role == "AXStaticText" && $0.frame.map { !$0.isEmpty } == true
-                }) : nil
-                let visibleName = visibleTitle.flatMap { $0.value ?? ($0.title.isEmpty ? nil : $0.title) }
-                let names = [node.title, node.label, node.value ?? "", visibleName ?? ""].filter { !$0.isEmpty }
-                let nameKeys = names.map(SpokenTask.labelKey)
-                if let index = keys.firstIndex(where: { nameKeys.contains($0) }) {
+                if let exact {
                     if isSection {
                         openSections += 1
                     } else {
                         exactCount += 1
-                        let link = role == "AXLink" ? node.attr(kAXURLAttribute) : nil
-                        let address = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
-                        target = (ScreenLayout.Target(text: labels[index], x: point.x, y: point.y), node.enabled, address)
+                        let evidence = NamedClickEvidence(node: node, role: role, label: labels[exact], frame: frame)
+                        target = (ScreenLayout.Target(text: labels[exact], x: point.x, y: point.y), node.enabled, evidence)
                     }
-                } else if !openingSection, let key = keys.first, keys.count == 1, node.enabled {
-                    if contact, let index = nameKeys.firstIndex(where: { $0.hasPrefix(key + " ") }) {
-                        prefixes.append(names[index])
-                    } else if let index = nameKeys.firstIndex(where: { SpokenTask.nearbyLabel($0, to: key) }) {
-                        near.append(names[index])
-                    }
+                } else if node.enabled {
+                    if let prefix { prefixes.append(names[prefix]) }
+                    else if let similar { near.append(names[similar]) }
                 }
             }
             if exactCount > 1 || prefixes.count + exactCount > 1 {
@@ -2181,11 +2191,11 @@ final class AppState: ObservableObject {
                 guard pending.isEmpty, openSections <= 1 else { return nil }
                 if openSections == 1 { return .openSection }
                 if let target, target.enabled {
-                    if let address = target.address, ["https", "http", "file"].contains(address.scheme ?? ""),
+                    if let address = target.evidence.address, ["https", "http", "file"].contains(address.scheme ?? ""),
                        address.user == nil, address.password == nil {
-                        return .browserLink(target.point, address)
+                        return .browserLink(target.point, address, target.evidence)
                     }
-                    return .point(target.point)
+                    return .point(target.point, target.evidence)
                 }
                 guard target == nil else { return nil }
                 let suggestions = prefixes.isEmpty ? near : prefixes
@@ -2199,7 +2209,7 @@ final class AppState: ObservableObject {
         let lines = ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008)
         if labels.count == 1, let label = labels.first {
             return ScreenLayout.exactTarget(lines: lines, label: label, width: mapping.shotW,
-                                            height: mapping.shotH).map(NamedTarget.point)
+                                            height: mapping.shotH).map { NamedTarget.point($0) }
         }
         let matching = lines.filter { line in
             labels.contains { $0.compare(line.text.trimmingCharacters(in: .whitespaces),
@@ -2207,7 +2217,7 @@ final class AppState: ObservableObject {
         }
         guard matching.count == 1, let match = matching.first else { return nil }
         return ScreenLayout.exactTarget(lines: matching, label: match.text,
-                                        width: mapping.shotW, height: mapping.shotH).map(NamedTarget.point)
+                                        width: mapping.shotW, height: mapping.shotH).map { NamedTarget.point($0) }
     }
 
     nonisolated private static func focusedActionWindow(pid: pid_t) -> AXNode? {

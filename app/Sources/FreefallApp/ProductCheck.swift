@@ -1049,6 +1049,8 @@ enum ProductCheck {
               </nav>
               <p id="help">Help</p>
               <p id="history">History</p>
+              <button id="movable" onclick="statusText('Moved control clicked')">Movable control</button>
+              <button onclick="document.getElementById('movable').style.marginLeft='100px'">Move test control</button>
             </main>
             <script>
               function statusText(text) { document.getElementById('status').textContent = text; }
@@ -1273,6 +1275,26 @@ enum ProductCheck {
             let asksAgain = await turn("выбери этого контакта", response: "Which contact should I choose?")
             chains["window_change_\(number)"] = start && refreshed && refused && asksAgain
                 && (ax.windows.first { $0.title == otherTitle }.map { has($0, "Other recipient untouched") } ?? false)
+        }
+        if await restoreRecipients(), let window = ax.windows.first(where: { $0.title == name }),
+           let button = window.first(maxNodes: 350, where: { $0.role == "AXButton" && $0.title == "Movable control" }),
+           let frame = button.frame {
+            let evidence = NamedClickEvidence(node: button, role: "AXButton", label: button.title, frame: frame)
+            checks["click_evidence_matches_current_control"] = evidence.isCurrent(in: window)
+            let mover = window.first(maxNodes: 350) { $0.role == "AXButton" && $0.title == "Move test control" }
+            let moved = mover?.perform(kAXPressAction) == true
+            let newFrame = moved ? await until(4) { button.frame != nil && button.frame != frame } : false
+            checks["click_evidence_rejects_moved_control"] = newFrame && !evidence.isCurrent(in: window)
+            let before = postedClicks
+            state.ask("Click \"Movable control\"")
+            checks["fresh_search_clicks_repositioned_control"] = await until(12) {
+                postedClicks == before + 1 && browserShows("Moved control clicked")
+            }
+            if !checks["fresh_search_clicks_repositioned_control", default: false] {
+                unexpectedClicks += max(0, postedClicks - before)
+            }
+        } else {
+            checks["click_evidence_matches_current_control"] = false
         }
         return result()
     }
