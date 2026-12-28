@@ -2050,6 +2050,9 @@ final class AppState: ObservableObject {
         case .undoNavigation:
             await undoBrowserNavigation()
             return
+        case .undoTextEditInsertion:
+            await undoTextEditInsertion()
+            return
         case .undoMessageSend:
             await speakTaskOutcome(lead: spoken("Monsee не может отменить уже отправленное сообщение.",
                                                 "Monsee cannot undo sending a message."), problem: true, describe: false)
@@ -2107,6 +2110,22 @@ final class AppState: ObservableObject {
         } catch {
             await speakTaskOutcome(lead: spoken("Не получилось переместить файл.", "Could not move the file."), problem: true)
         }
+    }
+
+    private func undoTextEditInsertion() async {
+        let result = effectiveMode == .drive && !Task.isCancelled
+            ? (await session?.undoTextEditInsertion() ?? .unavailable) : .unavailable
+        let reply: String
+        switch result {
+        case .restored: reply = spoken("Удалил текст, который ввёл в TextEdit.", "Removed the text I inserted in TextEdit.")
+        case .unavailable: reply = spoken("Нет подтверждённого ввода в TextEdit, который можно отменить.",
+                                         "There is no verified TextEdit insertion to undo.")
+        case .changed: reply = spoken("Документ, окно или позиция курсора изменились. Отмена остановлена.",
+                                     "The document, window or cursor position changed. The insertion was not undone.")
+        case .unverified: reply = spoken("Не удалось подтвердить отмену ввода в TextEdit.",
+                                        "Could not verify that the TextEdit insertion was undone.")
+        }
+        await speakTaskOutcome(lead: reply, problem: result != .restored, describe: false)
     }
 
     private func undoFileMove() async {

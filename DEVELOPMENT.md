@@ -101,6 +101,14 @@ MONSEE_PRODUCT_UNDO_NAV_ONLY=1 app/build/Monsee.app/Contents/MacOS/Monsee --chec
 
 Стенд использует временные HTML-страницы. Он проверяет возврат в той же вкладке, повтор команды, переход вручную и совпадающий адрес в отдельном окне Safari.
 
+### Отмена вставки в TextEdit на Mac
+
+```sh
+MONSEE_PRODUCT_UNDO_TEXT_ONLY=1 app/build/Monsee.app/Contents/MacOS/Monsee --check-product "$PWD/.scratch/undo-textedit.json"
+```
+
+Стенд использует временные документы TextEdit и исполняет обычную команду вставки, затем проверяет отмену, повтор, ручную правку и смену окна.
+
 ### Приёмочные сценарии
 
 ```sh

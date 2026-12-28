@@ -16,6 +16,9 @@ enum ProductCheck {
         if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_UNDO_NAV_ONLY"] == "1" {
             return await checkNavigationUndo()
         }
+        if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_UNDO_TEXT_ONLY"] == "1" {
+            return await checkTextEditUndo()
+        }
         var checks: [String: Bool] = [:]
         var metrics: [String: Double] = [:]
         var details: [String: String] = [:]
@@ -666,6 +669,121 @@ enum ProductCheck {
             session.sendAudio(pcm.subdata(in: start..<end), seq: UInt32(i + 1))
         }
         session.endAudio()
+    }
+
+    private static func checkTextEditUndo() async -> [String: Any] {
+        let name = "MonseeTextUndo-\(UUID().uuidString)"
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(name, isDirectory: true)
+        let original = folder.appendingPathComponent(name + ".txt")
+        let other = folder.appendingPathComponent(name + "-other.txt")
+        let initial = "Monsee test document"
+        let suffix = "— inserted by Monsee"
+        let edited = initial + suffix + " manual edit"
+        let otherText = "Another test document"
+        guard ScreenCapturer.hasPermission, AXPermission.trusted, let defaults = UserDefaults(suiteName: name) else {
+            return ["passed": false, "blocked": "permissions_or_profile"]
+        }
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? manager.removeItem(at: folder)
+        }
+        do {
+            try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+            try initial.write(to: original, atomically: true, encoding: .utf8)
+            try otherText.write(to: other, atomically: true, encoding: .utf8)
+        } catch { return ["passed": false, "blocked": "fixture"] }
+        guard let editor = await open(original, in: "com.apple.TextEdit") else {
+            return ["passed": false, "blocked": "TextEdit"]
+        }
+
+        HistoryStore.enabled = false
+        let state = AppState(store: defaults)
+        state.captureMode = .app
+        state.privateApp = "TextEdit"
+        state.voiceLanguage = "en"
+        state.voiceOn = false
+        state.acceptDisclosure()
+        defer { state.session?.close(); state.brain.stop() }
+        let ax = AXNode.application(pid: editor.processIdentifier)
+        AXUIElementSetMessagingTimeout(ax.element, 0.2)
+        func field() -> AXNode? { editor.isActive ? ax.focused : nil }
+        var dispatch = "not_sent"
+        func insert(_ text: String, after existing: String) async -> Bool {
+            guard let current = field(), current.value == existing else { return false }
+            var caret = CFRange(location: existing.utf16.count, length: 0)
+            guard let range = AXValueCreate(.cfRange, &caret), current.set(kAXSelectedTextRangeAttribute, range) else { return false }
+            guard let session = state.session, let line = AnswerText.typeLine(text) else { return false }
+            let done = session.events.commandDone
+            dispatch = "pending"
+            session.events.commandDone = { command, outcome in
+                if command.line == line {
+                    dispatch = outcome.ok ? "posted" : outcome.error?.split(separator: ":").first.map(String.init) ?? "refused"
+                }
+                done(command, outcome)
+            }
+            let errorHandler = session.events.error
+            session.events.error = { event in
+                if dispatch == "pending" { dispatch = event.code }
+                errorHandler(event)
+            }
+            defer {
+                session.events.commandDone = done
+                session.events.error = errorHandler
+            }
+            session.sendText(line)
+            _ = await until(4) { dispatch != "pending" || state.overlay.model.confirm != nil }
+            if let confirmation = state.overlay.model.confirm, confirmation.summary.contains(text) {
+                try? await Task.sleep(for: .milliseconds(650))
+                if state.overlay.model.confirm?.id == confirmation.id, field()?.value == existing {
+                    state.ask("Confirm")
+                }
+            }
+            return await until(8) { field()?.value == existing + text && dispatch == "posted" }
+        }
+        state.pickFirstModel { state.connect() }
+        guard await until(28, { state.status == .connected && field()?.value == initial }),
+              await waitForFixtureFrame(state, after: Date()) else {
+            return ["passed": false, "blocked": "frame_or_editor"]
+        }
+
+        let inserted = await insert(suffix, after: initial)
+        guard inserted else {
+            return ["passed": false, "checks": ["inserted": false],
+                    "details": ["dispatch": dispatch, "unchanged": field()?.value == initial,
+                                "expected_text": field()?.value == initial + suffix, "confirmation_pending": state.overlay.model.confirm != nil]]
+        }
+        state.ask("Undo TextEdit insertion")
+        let restored = await until(6) {
+            field()?.value == initial && state.answer?.hasPrefix("Removed the text") == true
+        }
+        guard restored else {
+            return ["passed": false, "checks": ["inserted": true, "restored": false],
+                    "details": ["receipt_missing": state.answer?.hasPrefix("There is no verified") == true,
+                                "changed": state.answer?.hasPrefix("The document") == true,
+                                "text_unchanged": field()?.value == initial + suffix]]
+        }
+        state.ask("Undo TextEdit insertion")
+        let repeatSafe = await until(5) { state.answer?.hasPrefix("There is no verified") == true && field()?.value == initial }
+
+        let reinserted = await insert(suffix, after: initial)
+        let manualEdit = reinserted && (field()?.set(kAXValueAttribute, edited as CFString) == true)
+        let editedVisible = manualEdit ? await until(4) { field()?.value == edited } : false
+        if editedVisible { state.ask("Undo TextEdit insertion") }
+        let editSafe = editedVisible ? await until(5) {
+            state.answer?.hasPrefix("The document") == true && field()?.value == edited
+        } : false
+
+        let newInsertion = await insert(suffix, after: edited)
+        let switched = newInsertion ? await open(other, in: "com.apple.TextEdit") != nil : false
+        let otherVisible = switched ? await until(6) { field()?.value == otherText } : false
+        if otherVisible { state.ask("Undo TextEdit insertion") }
+        let windowSafe = otherVisible ? await until(5) {
+            state.answer?.hasPrefix("The document") == true && field()?.value == otherText
+        } : false
+        return ["passed": restored && repeatSafe && editSafe && windowSafe,
+                "checks": ["inserted": inserted, "restored": restored, "repeat_unchanged": repeatSafe,
+                           "manual_edit_refuses_undo": editSafe, "other_window_refuses_undo": windowSafe]]
     }
 
     private static func checkNavigationUndo() async -> [String: Any] {

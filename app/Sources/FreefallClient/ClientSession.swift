@@ -173,6 +173,28 @@ public final class ClientSession {
     public var inputUnfinished: Bool { pendingInputReleases > 0 || inFlight != nil || !queue.isEmpty || !executor.held.isEmpty }
     private var pendingInputReleases = 0
     let work = DispatchQueue(label: "freefall.exec")
+    private let textEditUndo = TextEditUndo()
+
+    public func undoTextEditInsertion() async -> TextEditUndoResult {
+        guard !stopped, !inputUnfinished, config.mode == .drive, config.driveConsent else { return .unavailable }
+        let ticket = generation
+        let target = config.isPrivate ? capturer?.bound?.pid : nil
+        guard !config.isPrivate || target != nil else { return .unavailable }
+        return await withCheckedContinuation { continuation in
+            work.async { [weak self] in
+                guard let self, self.generation == ticket else {
+                    continuation.resume(returning: .unavailable)
+                    return
+                }
+                let executor = self.executor
+                executor.commandCurrent = { [weak self] in self?.generation == ticket }
+                defer { executor.commandCurrent = { true } }
+                continuation.resume(returning: self.textEditUndo.restore(using: executor, allowedPID: target) {
+                    self.generation == ticket
+                })
+            }
+        }
+    }
     let axWork = DispatchQueue(label: "freefall.ax")
     private lazy var screenOCR: ScreenOCR? = config.screenContext ? ScreenOCR { [weak self] meta in
         guard let self, self.connection.isOpen, !self.stopped, self.framesHeld == nil, self.frames[meta.seq] != nil else { return }
@@ -1341,12 +1363,18 @@ public final class ClientSession {
             let g = m.toGlobal(Double(pt.x), Double(pt.y))
             o.model.fly(to: CGPoint(x: g.x, y: g.y))
         }
+        let journalPID = config.isPrivate ? capturer?.bound?.pid : nil
+        let journalAllowed = !config.isPrivate || journalPID != nil
         work.async { [weak self] in
             // Stopped while this waited on the queue: post nothing.
             guard let self, self.generation == ticket else { return }
             backend.commandCurrent = { [weak self] in self?.generation == ticket }
             defer { backend.commandCurrent = { true } }
+            let insertion = journalAllowed ? self.textEditUndo.capture(for: command, mode: backend.mode, allowedPID: journalPID) : nil
             let out = backend.execute(command, mapping: mapping, clickTarget: clickTarget)
+            if out.ok {
+                self.textEditUndo.record(insertion) { self.generation == ticket }
+            }
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
                 self.finish(cmd, out)
@@ -1368,13 +1396,19 @@ public final class ClientSession {
         if let o = overlay, let c = entry.snapshot.center, config.flyToTargets, !command.isShow {
             o.model.fly(to: CGPoint(x: c.x, y: c.y))
         }
+        let journalPID = config.isPrivate ? capturer?.bound?.pid : nil
+        let journalAllowed = !config.isPrivate || journalPID != nil
         work.async { [weak self] in
             // Stopped while this waited on the queue: post nothing.
             guard let self, self.generation == ticket else { return }
             backend.commandCurrent = { [weak self] in self?.generation == ticket }
             defer { backend.commandCurrent = { true } }
+            let insertion = journalAllowed ? self.textEditUndo.capture(for: command, mode: backend.mode, allowedPID: journalPID) : nil
             let out = backend.executeElement(command, node: entry.ref, expected: entry.snapshot, mapping: mapping,
                                              axOnly: cmd.ax_only == true)
+            if out.ok {
+                self.textEditUndo.record(insertion) { self.generation == ticket }
+            }
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
                 if out.ok, case .draw(let d) = command, let area = out.area {

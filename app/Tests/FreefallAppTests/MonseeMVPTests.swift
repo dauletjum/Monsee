@@ -23,6 +23,12 @@ import FreefallCore
         #expect(MonseeRoute.resolve("Какие приложения открыты?", replay: false) == .action)
     }
 
+    @Test func undoTextEditInsertionIsLocalAndExact() {
+        #expect(MonseeRoute.resolve("Отмени ввод в TextEdit", replay: false) == .action)
+        #expect(SpokenTask.direct("Undo typing in TextEdit") == .undoTextEditInsertion)
+        #expect(SpokenTask.direct("Отмени ввод текста и отправь сообщение") == nil)
+    }
+
     @Test func undoNavigationIsAnExplicitLocalCommand() {
         #expect(MonseeRoute.resolve("Отмени переход", replay: false) == .action)
         #expect(SpokenTask.direct("Undo navigation") == .undoNavigation)
