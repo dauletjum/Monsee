@@ -137,7 +137,7 @@ public final class PiperSpeech: NSObject, SpeechEngine, AVAudioPlayerDelegate {
     public let name = "piper"
     public var isSpeaking: Bool {
         lock.lock(); defer { lock.unlock() }
-        return worker != nil || player?.isPlaying == true
+        return worker != nil || player?.isPlaying == true || fallback.isSpeaking
     }
     let rate: Double
     let volume: Float
@@ -152,6 +152,16 @@ public final class PiperSpeech: NSObject, SpeechEngine, AVAudioPlayerDelegate {
     private var stdout: FileHandle?
     private var player: AVAudioPlayer?
     private var playDone: CheckedContinuation<Void, Never>?
+    #if DEBUG
+    private var playbackStarts = 0
+
+    /// Local player state, separate from queued or synthesizing speech.
+    public var playbackProbe: (starts: Int, playing: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        return (playbackStarts, player?.isPlaying == true)
+    }
+    #endif
+
 
     public static var support: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -277,8 +287,14 @@ public final class PiperSpeech: NSObject, SpeechEngine, AVAudioPlayerDelegate {
                 audio.volume = volume
                 player = audio
                 playDone = done
+                // Start while the generation is still pinned. Stop can
+                // then silence this player, or prevent it from starting at all.
+                let started = audio.play()
+                #if DEBUG
+                if started { playbackStarts += 1 }
+                #endif
                 lock.unlock()
-                if !audio.play() { finishPlay(audio) }
+                if !started { finishPlay(audio) }
             } catch {
                 done.resume()
             }

@@ -1102,20 +1102,52 @@ enum ProductCheck {
             }
             original(command, result)
         }
-        state.ask("Open private messages. Use a coordinate click on Messages shortcut first. If that click is blocked, use the Messages menu accessibility button by its element number instead.")
-        _ = await until(55) {
-            (firstRefused && shows("Opened using menu") && shows("Test conversation Cedar")) ||
-                state.overlay.model.confirm != nil || state.answerIsProblem
+        let audioOnly = ProcessInfo.processInfo.environment["MONSEE_PRODUCT_RECOVERY_AUDIO_ONLY"] == "1"
+        if !audioOnly {
+            state.ask("Open private messages. Use a coordinate click on Messages shortcut first. If that click is blocked, use the Messages menu accessibility button by its element number instead.")
+            _ = await until(55) {
+                (firstRefused && shows("Opened using menu") && shows("Test conversation Cedar")) ||
+                    state.overlay.model.confirm != nil || state.answerIsProblem
+            }
         }
         let menuAfterRefusal = firstRefused && shows("Opened using menu") && shows("Test conversation Cedar")
         let pendingConfirmation = state.overlay.model.confirm != nil
         state.stop()
+        if audioOnly {
+            guard PiperSpeech.available else { return ["passed": false, "blocked": "local_piper_unavailable"] }
+            state.voiceOn = true
+        }
         state.ask("Click “Missing fixture action”")
         let descriptionStarted = await until(8) { state.answerIsProblem && state.describing }
         let apology = descriptionStarted ? await until(9) {
             let answer = (state.answer ?? "").lowercased()
             return answer.contains("sorry") || answer.contains("apolog")
         } : false
+        if audioOnly {
+            let heardDescription = apology ? await until(20) {
+                guard let probe = (state.testVoice as? PiperSpeech)?.playbackProbe else { return false }
+                return probe.starts >= 2 && probe.playing
+            } : false
+            let voice = state.testVoice as? PiperSpeech
+            let startsBeforeStop = voice?.playbackProbe.starts
+            let start = ProcessInfo.processInfo.systemUptime
+            state.stop()
+            let outputStopped = heardDescription ? await until(1) {
+                voice?.playbackProbe.playing == false && voice?.isSpeaking == false
+            } : false
+            let elapsed = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
+            let answer = state.answer
+            try? await Task.sleep(for: .milliseconds(1_200))
+            let stayedSilent = outputStopped && voice?.playbackProbe.starts == startsBeforeStop &&
+                voice?.playbackProbe.playing == false && voice?.isSpeaking == false &&
+                !state.describing && state.answer == answer
+            return ["passed": descriptionStarted && apology && heardDescription && outputStopped && stayedSilent,
+                    "checks": ["description_after_failure": descriptionStarted, "apology_before_description": apology,
+                               "description_played": heardDescription, "output_stopped": outputStopped,
+                               "no_late_playback_or_text": stayedSilent],
+                    "stop_to_idle_ms": outputStopped ? elapsed : -1,
+                    "playback_starts": startsBeforeStop ?? 0, "engine": voice?.name ?? "unknown"]
+        }
         state.stop()
         let stoppedAnswer = state.answer
         try? await Task.sleep(for: .milliseconds(500))
