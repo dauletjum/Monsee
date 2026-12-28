@@ -9,10 +9,12 @@ public final class MemoryStore {
     public struct Entry: Codable, Equatable, Sendable, Identifiable {
         public var text: String
         public var at: Date
+        public var browser: String?
         public var id: String { "\(at.timeIntervalSince1970)|\(text)" }
-        public init(text: String, at: Date) {
+        public init(text: String, at: Date, browser: String? = nil) {
             self.text = text
             self.at = at
+            self.browser = browser
         }
     }
 
@@ -119,6 +121,15 @@ public final class MemoryStore {
         contents.preferences.insert(Entry(text: preference, at: now), at: 0)
         contents.preferences = Array(contents.preferences.prefix(Self.maxPreferences))
         return true
+    }
+
+    public func rememberBrowserPreference(_ bundleID: String, label: String, at now: Date = Date()) throws {
+        var next = contents
+        next.preferences.removeAll { $0.browser != nil || $0.text == label }
+        next.preferences.insert(Entry(text: label, at: now, browser: bundleID), at: 0)
+        next.preferences = Array(next.preferences.prefix(Self.maxPreferences))
+        try save(next)
+        contents = next
     }
 
     /// Replace or remove one exact entry. Keep its position and report write failures.

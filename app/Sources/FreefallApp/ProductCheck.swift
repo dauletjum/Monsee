@@ -22,6 +22,9 @@ enum ProductCheck {
         if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_RECOVERY_ONLY"] == "1" {
             return await checkRecovery()
         }
+        if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_HABITS_ONLY"] == "1" {
+            return await checkBrowserHabits()
+        }
         if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_SCENARIOS_ONLY"] == "1" {
             return await checkScenarios()
         }
@@ -1014,6 +1017,114 @@ enum ProductCheck {
         }
         return ["passed": restored && repeatSafe,
                 "checks": ["file_moved": moved, "file_restored": restored, "repeat_leaves_file_unchanged": repeatSafe]]
+    }
+
+    private final class SilentHabitsVoice: SpeechEngine {
+        let name = "Silent product check"
+        var isSpeaking: Bool { false }
+        func speak(_ text: String) {}
+        func stop() {}
+    }
+
+    private static func checkBrowserHabits() async -> [String: Any] {
+        var checks: [String: Bool] = [:]
+        func result() -> [String: Any] {
+            ["passed": !checks.isEmpty && checks.values.allSatisfy { $0 }, "checks": checks]
+        }
+        let profile = "MonseeHabitsCheck-\(UUID().uuidString)"
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(profile)
+        guard ScreenCapturer.hasPermission, let defaults = UserDefaults(suiteName: profile),
+              NSWorkspace.shared.urlForApplication(withBundleIdentifier: "org.mozilla.firefox") != nil else {
+            checks["browser_and_capture_available"] = false
+            return result()
+        }
+        defaults.set(CaptureMode.screen.rawValue, forKey: "captureMode")
+        defer {
+            defaults.removePersistentDomain(forName: profile)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        HistoryStore.enabled = false
+        let memory = MemoryStore(directory: directory)
+        let state = AppState(store: defaults, memory: memory)
+        state.voiceLanguage = "en"
+        state.voiceOn = false
+        state.companion.memoryEnabled = true
+        state.acceptDisclosure()
+        state.pickFirstModel { state.connect() }
+        defer { state.session?.close(); state.brain.stop() }
+        func ready() async -> Bool {
+            await until(25) { state.status == .connected && state.session?.lastScreenJPEG != nil }
+        }
+        guard await ready() else { checks["session_ready"] = false; return result() }
+        func choose() async -> Bool {
+            state.ask("Open Firefox")
+            return await until(8) {
+                state.answer?.hasPrefix("Opened Firefox.") == true && Apps.frontmost?.bundleIdentifier == "org.mozilla.firefox"
+            }
+        }
+        func completeThreeChoices() async -> Bool {
+            for _ in 0..<3 {
+                guard await choose() else { return false }
+            }
+            return true
+        }
+        checks["quiet_use_never_offers_memory"] = await completeThreeChoices() && state.overlay.model.confirm == nil
+            && memory.load().preferences.isEmpty
+        guard checks["quiet_use_never_offers_memory"] == true else { return result() }
+
+        state.voiceOn = true
+        state.testVoice = SilentHabitsVoice()
+        guard await ready() else { checks["session_after_sound_enabled"] = false; return result() }
+        let first = await choose()
+        let firstQuiet = state.overlay.model.confirm == nil
+        let second = await choose()
+        let secondQuiet = state.overlay.model.confirm == nil
+        let third = await choose()
+        checks["first_two_choices_without_prompt"] = first && firstQuiet && second && secondQuiet
+        checks["offer_only_after_three_verified_choices"] = first && second && third
+            && state.overlay.model.confirm?.summary.contains("Use Firefox") == true && memory.load().preferences.isEmpty
+        guard checks["offer_only_after_three_verified_choices"] == true else { return result() }
+        checks["silence_does_not_save"] = await until(22) {
+            state.overlay.model.confirm == nil && memory.load().preferences.isEmpty
+        }
+
+        state.connect()
+        guard await ready() else { checks["session_after_silence"] = false; return result() }
+        let declinedOffer = await completeThreeChoices() && state.overlay.model.confirm != nil
+        state.ask("no")
+        checks["decline_does_not_save"] = declinedOffer && state.overlay.model.confirm == nil && memory.load().preferences.isEmpty
+
+        state.connect()
+        guard await ready() else { checks["session_after_decline"] = false; return result() }
+        let acceptedOffer = await completeThreeChoices() && state.overlay.model.confirm != nil
+        try? await Task.sleep(for: .milliseconds(650))
+        state.ask("yes")
+        checks["consent_saves_browser"] = acceptedOffer && memory.load().preferences.first?.browser == "org.mozilla.firefox"
+            && state.resolvedBrowser == .firefox
+        state.ask("Open the browser")
+        checks["generic_open_uses_saved_browser"] = await until(8) {
+            state.answer == "Opened Firefox." && Apps.frontmost?.bundleIdentifier == "org.mozilla.firefox"
+        }
+        state.ask("list saved preferences")
+        state.ask("delete preference 1")
+        try? await Task.sleep(for: .milliseconds(650))
+        state.ask("confirm")
+        checks["deleting_preference_restores_safari"] = memory.load().preferences.isEmpty && state.resolvedBrowser == .safari
+        state.ask("Open the browser")
+        checks["generic_open_uses_safari_after_deletion"] = await until(8) {
+            state.answer == "Opened Safari." && Apps.frontmost?.bundleIdentifier == "com.apple.Safari"
+        }
+
+        state.connect()
+        guard await ready() else { checks["session_after_deletion"] = false; return result() }
+        let optOutOffer = await completeThreeChoices() && state.overlay.model.confirm != nil
+        state.ask("Больше не предлагай")
+        checks["opt_out_persists_and_declines_current_offer"] = optOutOffer && state.overlay.model.confirm == nil
+            && !defaults.bool(forKey: "proactiveSuggestions") && memory.load().preferences.isEmpty
+        state.connect()
+        guard await ready() else { checks["session_after_opt_out"] = false; return result() }
+        checks["opt_out_prevents_future_offers"] = await completeThreeChoices() && state.overlay.model.confirm == nil
+        return result()
     }
 
     private static func checkScenarios() async -> [String: Any] {

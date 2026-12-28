@@ -230,6 +230,21 @@ import Testing
         #expect(try mode(store.url) == 0o600)
     }
 
+    @Test func structuredBrowserPreferenceIsRemovedWithItsEntry() throws {
+        let dir = scratchDir()
+        defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+        let store = MemoryStore(directory: dir)
+        store.recordPreference(from: "I prefer short answers")
+        try store.rememberBrowserPreference("org.mozilla.firefox", label: "Monsee browser: Firefox")
+        try store.rememberBrowserPreference("com.google.Chrome", label: "Monsee browser: Chrome")
+        let reloaded = MemoryStore(directory: dir)
+        #expect(reloaded.contents.preferences.compactMap(\.browser) == ["com.google.Chrome"])
+        #expect(!reloaded.preferencesContext().contains("com.google.Chrome"))
+        let entry = try #require(reloaded.contents.preferences.first)
+        try reloaded.updatePreference(entry, replacement: nil)
+        #expect(reloaded.load().preferences.map(\.text) == ["I prefer short answers"])
+    }
+
     @Test func memoryIsCappedAndSkipsSecrets() throws {
         let dir = scratchDir()
         defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }

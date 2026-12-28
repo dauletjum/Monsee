@@ -743,6 +743,7 @@ struct SettingsView: View {
                 }
             }
             if state.localOnly {
+                Toggle(state.spoken("Инициативные подсказки", "Proactive suggestions"), isOn: $state.proactiveSuggestions)
                 Toggle(isOn: $state.rememberInterfaceRoutes) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(state.spoken("Запоминать кнопки панелей", "Remember toolbar buttons"))

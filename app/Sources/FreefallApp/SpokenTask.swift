@@ -3,8 +3,44 @@ import Foundation
 /// Spoken jobs the small model kept failing: open the browser, open a link,
 /// search the web. The words come from the user's request, not from the screen.
 enum SpokenTask {
+    enum BrowserApp: String {
+        case safari = "com.apple.Safari"
+        case firefox = "org.mozilla.firefox"
+        case chrome = "com.google.Chrome"
+        case edge = "com.microsoft.edgemac"
+        case brave = "com.brave.Browser"
+
+        var name: String {
+            switch self {
+            case .safari: return "Safari"
+            case .firefox: return "Firefox"
+            case .chrome: return "Google Chrome"
+            case .edge: return "Microsoft Edge"
+            case .brave: return "Brave Browser"
+            }
+        }
+
+        static func explicitlyOpened(_ request: String) -> Self? {
+            let phrase = SpokenTask.bare(request)
+            let aliases: [(Self, [String])] = [
+                (.safari, ["safari", "сафари"]),
+                (.firefox, ["firefox", "фаерфокс", "файрфокс"]),
+                (.chrome, ["chrome", "google chrome", "хром", "гугл хром"]),
+                (.edge, ["edge", "microsoft edge", "эдж"]),
+                (.brave, ["brave", "brave browser", "брейв"])
+            ]
+            return aliases.first { _, names in
+                names.contains {
+                    phrase == "open " + $0 || phrase == "open app " + $0
+                        || phrase == "открой " + $0 || phrase == "открой приложение " + $0
+                }
+            }?.0
+        }
+    }
+
     enum Browser: Equatable {
         case openBrowser
+        case openNamedBrowser(BrowserApp)
         case openURL(String)
         case search(String)
         case searchPrevious
@@ -227,8 +263,10 @@ enum SpokenTask {
             return .channel(name: handle ?? name, handle: handle)
         }
         if let query = searchQuery(in: text) { return .search(query) }
-        if ["открой браузер", "открыть браузер", "open browser", "open the browser",
-            "open safari", "открой safari", "открой сафари"].contains(bare(text)) { return .openBrowser }
+        if let explicit = BrowserApp.explicitlyOpened(text) { return .openNamedBrowser(explicit) }
+        if ["открой браузер", "открыть браузер", "open browser", "open the browser"].contains(bare(text)) {
+            return .openBrowser
+        }
         return nil
     }
 

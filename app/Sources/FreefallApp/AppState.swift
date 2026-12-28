@@ -357,6 +357,15 @@ final class AppState: ObservableObject {
     var showMonseeSettings: () -> Void = {}
     var closeMonseeSettings: () -> Void = {}
 
+    @Published var proactiveSuggestions: Bool {
+        didSet {
+            defaults.set(proactiveSuggestions, forKey: "proactiveSuggestions")
+            if !proactiveSuggestions, let id = browserSuggestionID, overlay.model.confirm?.id == id {
+                overlay.model.answerConfirm(false)
+            }
+        }
+    }
+
     @Published var rememberInterfaceRoutes: Bool {
         didSet { defaults.set(rememberInterfaceRoutes, forKey: "rememberInterfaceRoutes") }
     }
@@ -555,6 +564,7 @@ final class AppState: ObservableObject {
         self.premiumEnabled = premium
         self.automaticPlanning = localOnly && premium && store.bool(forKey: "automaticPlanningV1")
         self.memory = memory
+        self.proactiveSuggestions = localOnly && (store.object(forKey: "proactiveSuggestions") as? Bool ?? true)
         self.rememberInterfaceRoutes = localOnly && store.bool(forKey: "rememberInterfaceRoutes")
         self.localOnly = localOnly
         self.loginItem = loginItem
@@ -945,6 +955,11 @@ final class AppState: ObservableObject {
         fileMoveUndo = nil
         navigationUndo = nil
         lastBrowserQuery = nil
+        browserChoice = nil
+        browserOffers.removeAll()
+        if let id = browserSuggestionID, overlay.model.confirm?.id == id {
+            overlay.model.answerConfirm(false)
+        }
         listedPreferences = nil
         scenarioDraft = nil
         contactClarification = nil
@@ -1323,6 +1338,12 @@ final class AppState: ObservableObject {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         if !replay, SpokenTask.isStop(t) { stop(); draft = ""; return }
+        if !replay, localOnly, ["больше не предлагай", "stop suggesting", "do not suggest again"].contains(SpokenTask.bare(t)) {
+            proactiveSuggestions = false
+            draft = ""
+            publishControlReply(spoken("Инициативные подсказки выключены.", "Proactive suggestions are off."))
+            return
+        }
         if !replay, overlay.model.confirm != nil {
             if SpokenTask.confirms(t) || SpokenTask.refuses(t) {
                 overlay.model.answerConfirm(SpokenTask.confirms(t))
@@ -1430,6 +1451,7 @@ final class AppState: ObservableObject {
                 cancelLocalRequest()
             }
             lastBrowserQuery = nil
+            browserChoice = nil
             listedPreferences = nil
             scenarioDraft = nil
             recentContact = nil
@@ -1665,7 +1687,7 @@ final class AppState: ObservableObject {
             case .openDownloads:
                 succeeded = await runInstant("open \"Downloads\"")
             case .openApp(let bundleID):
-                succeeded = await openScenarioApplication(bundleID)
+                succeeded = await openLocalApplication(bundleID)
             case .closeWindow(let bundleID):
                 switch await closeScenarioWindow(bundleID) {
                 case .closed: succeeded = true
@@ -1695,7 +1717,7 @@ final class AppState: ObservableObject {
                                problem: false, describe: false)
     }
 
-    private func openScenarioApplication(_ bundleID: String) async -> Bool {
+    private func openLocalApplication(_ bundleID: String) async -> Bool {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
               Bundle(url: url)?.bundleIdentifier == bundleID else { return false }
         let config = NSWorkspace.OpenConfiguration()
@@ -2755,12 +2777,9 @@ final class AppState: ObservableObject {
     private func runBrowser(_ job: SpokenTask.Browser) async {
         switch job {
         case .openBrowser:
-            let requested = await runInstant("open Safari")
-            let visible = Self.activeScreenApplication()?.app.bundleIdentifier == "com.apple.Safari"
-            await speakTaskOutcome(lead: visible ? spoken("Открыл Safari.", "Opened Safari.") :
-                requested ? spoken("Отправил команду открытия Safari.", "I asked Safari to open.") :
-                    spoken("Не удалось открыть браузер.", "Could not open the browser."),
-                problem: !visible && !requested, describe: !visible && !requested)
+            await openBrowser(resolvedBrowser, learn: false)
+        case .openNamedBrowser(let browser):
+            await openBrowser(browser, learn: true)
         case .openURL(let address):
             await openBrowserPage(URL(string: address),
                                   verified: spoken("Ссылка открыта.", "The link is open."),
@@ -2782,6 +2801,84 @@ final class AppState: ObservableObject {
                                                                   "The YouTube channel search is open.") :
                                       spoken("Канал \(name) открыт.", "The \(name) channel is open."),
                                   submitted: spoken("Отправил запрос в YouTube.", "I sent the request to YouTube."))
+        }
+    }
+
+    private var browserChoice: (browser: SpokenTask.BrowserApp, count: Int)?
+    private var browserOffers = Set<SpokenTask.BrowserApp>()
+    private var browserSuggestionID: String?
+
+    var resolvedBrowser: SpokenTask.BrowserApp {
+        guard companion.memoryEnabled,
+              let id = memory.contents.preferences.first(where: { $0.browser != nil })?.browser,
+              let browser = SpokenTask.BrowserApp(rawValue: id),
+              NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) != nil else { return .safari }
+        return browser
+    }
+
+    private var mayOfferBrowserPreference: Bool {
+        localOnly && proactiveSuggestions && companion.memoryEnabled && voiceOn && !quietSessions
+    }
+
+    private func openBrowser(_ browser: SpokenTask.BrowserApp, learn: Bool) async {
+        let requested: Bool
+        let visible: Bool
+        if localOnly, effectiveMode == .drive, captureMode == .screen, disclosureAccepted {
+            // Opening a known app does not need a screen frame or a planner round trip.
+            visible = await openLocalApplication(browser.rawValue)
+            requested = visible
+        } else {
+            requested = await runInstant("open \"\(browser.rawValue)\"")
+            visible = requested ? await waitUntil(timeout: 2) {
+                Self.activeScreenApplication()?.app.bundleIdentifier == browser.rawValue
+            } : false
+        }
+        guard !Task.isCancelled else { return }
+        let opened = spoken("Открыл \(browser.name).", "Opened \(browser.name).")
+        if visible, learn, mayOfferBrowserPreference && browser != resolvedBrowser {
+            let count = browserChoice?.browser == browser ? (browserChoice?.count ?? 0) + 1 : 1
+            browserChoice = (browser, min(3, count))
+            if count >= 3, browserOffers.insert(browser).inserted {
+                offerBrowserPreference(browser, after: opened)
+                return
+            }
+        } else if learn {
+            browserChoice = nil
+        }
+        let pending = spoken("Отправил команду открытия \(browser.name).", "I asked \(browser.name) to open.")
+        await speakTaskOutcome(lead: visible ? opened : requested ? pending
+                               : spoken("Не удалось открыть браузер.", "Could not open the browser."),
+                               problem: !requested, describe: !requested)
+    }
+
+    private func offerBrowserPreference(_ browser: SpokenTask.BrowserApp, after outcome: String) {
+        let prompt = spoken("Использовать \(browser.name), когда вы говорите «Открой браузер»?",
+                            "Use \(browser.name) when you say Open the browser?")
+        let id = UUID().uuidString
+        let deadline = ContinuousClock.now + .seconds(20)
+        browserSuggestionID = id
+        describing = false
+        label = .waiting
+        overlay.model.requestConfirm(id: id, summary: prompt, countdown: 20) { [weak self] accepted in
+            guard let self, self.browserSuggestionID == id else { return }
+            self.browserSuggestionID = nil
+            self.label = .listening
+            self.overlay.model.set(state: .listening)
+            guard accepted, ContinuousClock.now < deadline, self.mayOfferBrowserPreference else { return }
+            do {
+                try self.memory.rememberBrowserPreference(browser.rawValue,
+                    label: self.spoken("Браузер Monsee: \(browser.name)", "Monsee browser: \(browser.name)"))
+                self.sendMemory()
+                self.publishControlReply(self.spoken("Запомнил \(browser.name).", "Saved \(browser.name) as your Monsee browser."))
+            } catch {
+                self.showProblem(self.spoken("Не удалось сохранить предпочтение.", "Could not save the preference."))
+            }
+        }
+        publishControlReply(outcome + " " + prompt)
+        Task { [weak self] in
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            guard let self, self.overlay.model.confirm?.id == id else { return }
+            self.overlay.model.answerConfirm(false)
         }
     }
 
