@@ -1,95 +1,21 @@
-# Monsee protocol
+# Канал между приложением и локальным сервисом
 
-`monsee-protocol.v1.json` is the wire contract between the Mac app and the local helper, written as JSON Schema (draft 2020-12). One WebSocket per session at `ws://127.0.0.1:8765/v1/session`.
-Each text frame is one JSON envelope `{type, id, session, ts, data}` and
-validates against the schema; binary frames carry media with a 13-byte header
-(`x-media`).
+Источник формата — [JSON Schema v1](monsee-protocol.v1.json). Swift-клиент и Python-сервис используют WebSocket на loopback по пути `/v1/session`. Бери порт из настроек запущенного профиля. Текстовый кадр несёт событие, двоичный — медиа с 13-байтовым заголовком из `x-media`.
 
-## What the file holds
+## Проследить одну команду
 
-- `$defs/Envelope`: the envelope, the list of event types, and which `data`
-  schema each type uses. Brain frames always carry `id`, `session` and `ts`.
-- One `$defs` entry per payload, with `x-events` (the event names that use it),
-  `x-direction` (`client-to-brain` or `brain-to-client`), `x-swift` (the
-  Swift type) and `examples`.
-- `x-media`, `x-modes` (`dry-run` is the default), `x-capabilities`,
-  `x-client-errors` and `x-observed-via`: the enumerations clients share.
-- `x-draw`: drawing on screen (shapes, ink, the answer card): the lines, options,
-  limits and user controls. The macOS client implements it; Windows and Linux
-  are marked TODO there and do not send the `draw` capability yet.
+1. В `session.create` клиент сообщает возможности. Сверь согласованный режим и ответ `session.created`. В dry-run ввод не публикуется, в Guide действия блокирует сам клиент.
+2. Для новой команды Monsee связывает `input.text.append.request_id` с сессией. Это UUID в нижнем регистре. Сервис возвращает его в `task.updated` до терминального события, включая прямые команды. Старые клиенты могут опустить ID.
+3. Флаг `hybrid` действует только для этой команды и требует ID. Проверяются владелец локального процесса и Drive. История, мгновенные действия и сохранённые маршруты не запускают облачное планирование.
+4. В `computer.label.updated.detail` приходят статусы планирования. Их смысл описан в [справочнике](../DEVELOPMENT.md). Для завершения сопоставь ID с задачей и отдельно проверь внешний эффект.
+5. Без интерфейса подтверждения отклоняй `confirm.request`. Двойной Esc прекращает исполнение через `computer.input.nack` с областью `escape`. Не применяй запоздалые результаты к новой задаче.
 
-Unknown fields are rejected (`additionalProperties: false`), so a field added
-on one side and not here fails the tests.
+## Границы сессии
 
-## Who checks it
+В Private привязывай захват к процессу и времени запуска. Потеря окна, чужой кадр или переиспользование PID исключают дальнейшую работу с неподтверждённой целью. AX ограничен целевым приложением. Не читай защищённые поля и их потомков.
 
-| Implementation | Test |
-|---|---|
-| Python brain | `tests/test_protocol_spec.py`: the events the brain receives and emits match the spec, emitted keyword fields are known, every frame of a fake dry-run session validates, the media header and modes match |
-| Swift client | `tests/test_protocol_spec.py` reads `Protocol.swift` (events, fields, JSON types, what may be null); `ProtocolSpecTests.swift` decodes every example into the Swift types |
+После согласования `routines` событие `routines.set` заменяет список сценариев текущей сессии. Пустой список очищает его. Регистрация ничего не исполняет. Кандидат из `task.updated` требует просмотра перед сохранением. Сохраняй роли и подписи без координат и значений полей. При `routine_only` отсутствующий сценарий отклоняется. Проверяй цель, подтверждение и ответ клиента на каждом шаге.
 
-`make test-protocol` runs the Python and Swift checks.
+## Изменить формат
 
-## Changing the protocol
-
-1. Edit the schema first, with an example for any new payload.
-2. Update the Python service and the Swift client.
-3. `make test-protocol`. A new optional field keeps v1; removing or renaming a
-   field, or changing what a field means, needs v2 at a new path.
-
-## Rules every client keeps
-
-- Dry-run is the default mode: plan every event, post nothing.
-- Guide mode never acts: the client itself refuses every input-posting line
-  (click, press, type, element lines) in a guide session, whatever the brain sends.
-- `session.create.platform` (`macos`, `windows`, `linux`; absent: the brain
-  assumes its own OS) tells the brain which keyboard to plan for: ctrl
-  shortcuts on Windows and Linux, where `cmd` is the Windows or Super key.
-- Full-screen capture is the default; Private mode binds to one app instance
-  (pid plus start time) and fails closed (no window, no frame; a foreign frame
-  or a reused pid stops capture for good).
-- Accessibility reads only the bound target. Secure text fields and everything
-  under them are never read or listed. Another app's name never goes to the
-  brain (`client.state.frontmost_app` is the target's name or null).
-- Esc twice stops everything (`computer.input.nack` with scope `escape`). A client
-  that draws clears its drawings on one Esc and says so (`draw.event` cleared).
-- Drawings never post input and are never drawn over a password field.
-- A client without UI denies every `confirm.request`.
-- The brain listens on loopback only unless the user opts into a remote brain.
-
-## Saved routines
-
-A client that owns local routines advertises `routines` in `session.create`.
-Wait for `session.created.routines == true` before sending `routines.set`.
-That message replaces the named plans in this session only. An empty list
-clears them. Registration never starts a task or reads another client's files.
-
-In Private mode, the last `task.updated` for a successful, user-started
-planner task can include a `routine` candidate. Offer it for review before
-saving. A done status alone is insufficient. Each step names a role and
-label, or explicitly returns control to the planner. A search step references
-a one-based word in the original request. No element numbers, coordinates,
-field values or raw typing commands belong in a routine. A single left click
-can become a press on the named element under it. For other gestures the
-element, when known, is only a hint for the planner.
-
-The user can type or say `run <name>` in the same target app. An explicit Run
-button sets `input.text.append.routine_only` to reject a missing routine
-instead of treating the stale name as a new request. A unique,
-enabled target in the current table goes through normal safety checks,
-confirmation and client acknowledgment. An unresolved step passes the
-original request and progress to the configured planner. A denial, a stop
-or an uncertain acknowledgment ends the run. Guide never acts. Clients
-without this capability keep the ordinary task flow.
-
-### Monsee 2 request correlation and hybrid planning
-
-A new Monsee request may include a lowercase UUID in input.text.append.request_id.
-The server echoes it on task.updated through the terminal event, including instant
-commands. The app binds the UUID to one session and server task. Older clients can
-omit both fields. The optional hybrid flag is per request and requires an ID.
-Only an authenticated owner of the Monsee local process in Drive can opt a new
-user-planned task into abstract strategy consultation. History replay, routines
-and instant commands never start a cloud planner. computer.label.updated.detail
-reports monsee.gpt, monsee.applied or monsee.fallback. No private task data is
-included in these status values.
+Добавь описание и пример в `$defs`, проверь направление, допустимые поля и nullable-значения. Обнови [Swift](../app/Sources/FreefallCore/Protocol.swift) и Python вместе. Неизвестные поля отклоняются. Для удаления, переименования или смены смысла поля нужна новая версия пути. При изменении контракта запусти `make test-protocol`.

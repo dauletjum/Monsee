@@ -1,23 +1,11 @@
-## What and why
+## Что изменилось для пользователя
 
-<!-- One or two sentences. Link the issue it closes (Fixes #NNN). -->
+Какую команду он дал, что происходило раньше и что происходит теперь?
 
-## Related work
+## Чем подтверждён результат
 
-<!-- Link any related issues or PRs, especially overlapping ones.
-     If another PR does part of this, say so here so it is not duplicated. -->
+Укажите одну релевантную проверку, среду и наблюдаемый итог. Для ускорения приведите сопоставимое время до и после.
 
-## How it was tested
+## Что осталось
 
-<!-- What you ran and on which platform (macOS / Windows / Linux).
-     Note anything you could not test. CI runs the same checks. -->
-
-## Checklist
-
-- [ ] `make ci` passes on my machine (CI runs the same checks; see CONTRIBUTING.md).
-- [ ] Tests cover the change, offline: fake provider, synthetic frames, no network, no real input.
-- [ ] No new dependency, or it is pinned to an exact version and the reason is in the PR.
-- [ ] No new network endpoint, telemetry or hosted service; anything local listens on loopback only.
-- [ ] Safety rules hold: dry run by default, Esc twice stops everything, secure text fields are never read,
-      sends, deletes, purchases, payments and credentials still ask first.
-- [ ] Docs updated for anything a user or contributor will notice.
+Укажите непроверенную часть и следующий шаг. Если изменились доступ к данным, подтверждения или остановка, опишите последствия и способ отката. Не прикладывайте личные данные.

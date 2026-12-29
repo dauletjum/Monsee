@@ -1,11 +1,10 @@
-# Contributing to Monsee
+# Изменение Monsee
 
-Use macOS on Apple silicon for changes to the desktop app. See [DEVELOPMENT.md](DEVELOPMENT.md) for the signed build, local model setup and Mac checks.
+Начните с [очереди](TASKS.md). Для выбранной строки опишите одно затруднение пользователя и наблюдаемый признак исправления. Сверьте его с [ТЗ](docs/monsee/SPEC.md). Для работы агента есть [правила проекта](AGENTS.md).
 
-- Run `make test-protocol` when changing events shared by the Swift app and Python service. Update the [schema](protocol/README.md) and its examples first.
-- Run `make ci` for the Swift and Python tests, lint, dependency audit and repository checks. CI also builds the signed development app on macOS.
-- Use synthetic frames and fake providers for automated tests. Keep real screenshots, recordings, prompts, credentials and build products outside Git.
-- Preserve Stop, permission checks, secure-field masking and confirmation for sensitive actions.
-- Confirm the license of new dependencies. Preserve the [MIT license and attribution](LICENSE) when modifying inherited components.
+1. Найдите первый неверный переход. Например, если текст попал в Monsee, проверьте активное поле непосредственно перед вводом.
+2. Измените только затронутый участок. Сохраните доступ с клавиатуры, остановку, подтверждения и оба языка. Изменения формата событий согласуйте со [схемой](protocol/README.md).
+3. Выберите [ближайшую проверку](DEVELOPMENT.md). Сопоставьте результат с состоянием приложения. Укажите, использовались ли реальный Mac, макет или подмена транспорта.
+4. Просмотрите diff. Включите в коммит только свою задачу. Оставьте ограничения и следующий шаг в существующей очереди.
 
-Changes to how the window receives keyboard input or speaks need a separate test on a Mac. Record what was actually tested in [HANDOFF.md](HANDOFF.md).
+Сообщения об уязвимостях передавайте [приватно](SECURITY.md). Сохраняйте MIT LICENSE, авторство и историю исходных компонентов.
