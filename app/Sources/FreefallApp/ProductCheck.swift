@@ -1083,6 +1083,14 @@ enum ProductCheck {
             return result()
         }
 
+        // Start capture with a known nonsecure field focused in the test tab.
+        let firstButton = window()?.first(maxNodes: 350) { $0.role == "AXButton" && $0.title == "Select first" }
+        guard firstButton?.perform(kAXPressAction) == true,
+              await until(5, { app.focused?.label == "Test message" }) else {
+            checks["fixture_message_focused"] = false
+            return result()
+        }
+
         HistoryStore.enabled = false
         let state = AppState(store: defaults, memory: MemoryStore(directory: root.appendingPathComponent("memory")))
         state.voiceLanguage = "en"
