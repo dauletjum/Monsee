@@ -1,6 +1,6 @@
 # С чего продолжить Monsee 2.0
 
-Работай на «Этом Mac» в `/Users/daulet/Documents/Codex/2026-12-22/new-chat-2/outputs/Monsee2`. Репозиторий `dauletjum/Monsee`, ветка `handoff/grok-monsee`. Установленная программа — `~/Applications/Monsee.app`. Соседнюю папку Monsee не трогай. Не сбрасывай незакоммиченные правки.
+База Grok 082f619, изменения main 8b20bae учтены в handoff/functional. Работай в текущем checkout. Установленная программа — ~/Applications/Monsee.app. Исходный dist/Monsee.dmg на диске не найден.
 
 Цель сейчас — функционально завершённое приложение. [ТЗ](docs/monsee/SPEC.md) используй как список требований. Не закрывай промежуточные критерии приёмки и не гоняй полный набор тестов. Сохраняй архитектуру и [границы доступа](SECURITY.md).
 
