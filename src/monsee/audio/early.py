@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from .stt import STT, voice_stays_local
@@ -115,7 +115,10 @@ class EarlyTranscriber:
             self.noise_db = 0.95 * self.noise_db + 0.05 * db
         return "sound" if sound else "quiet"
 
-    def feed(self, chunk: bytes, audio: bytes | bytearray | Callable[[], bytes]) -> None:
+    def feed(
+        self, chunk: bytes, audio: bytes | bytearray | Callable[[], bytes],
+        *, preview: Callable[[str], Awaitable[None]] | None = None,
+    ) -> None:
         """`audio` is the recording so far, or a function returning it: it is
         copied only when an early run starts."""
         data = self._rest + chunk
@@ -137,23 +140,33 @@ class EarlyTranscriber:
                 self.stats.discarded += 1
                 if self._task is not None and getattr(self.stt, "name", "").startswith("tinyasr"):
                     self._task.cancel()
-        if (
-            self._heard
-            and self._silent * 1000 >= self.pause_ms * self.rate
-            and not self._valid
-            and (self._task is None or self._task.done())
-        ):
-            self._start(audio() if callable(audio) else bytes(audio))
+        if not self._heard or self._valid or (self._task is not None and not self._task.done()):
+            return
+        paused = self._silent * 1000 >= self.pause_ms * self.rate
+        # At most one preview per second of new audio. A preview taken during
+        # speech is never reused as the final transcript.
+        due = preview is not None and not callable(audio) and len(audio) - (self._snap_len or 0) >= self.rate * 2
+        if paused or due:
+            self._start(audio() if callable(audio) else bytes(audio), paused=paused, preview=preview)
 
-    def _start(self, pcm: bytes) -> None:
+    def _start(self, pcm: bytes, *, paused: bool, preview: Callable[[str], Awaitable[None]] | None) -> None:
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return  # no event loop: the caller transcribes at the end as before
         self._snap_len = len(pcm)
-        self._valid = True
+        self._valid = paused
         self.stats.started += 1
-        self._task = loop.create_task(self.stt.transcribe(pcm, self.rate))
+
+        async def transcribe():
+            text = await self.stt.transcribe(pcm, self.rate)
+            if preview is not None and text:
+                await preview(text)
+            return text
+
+        if self._task is not None and not self._task.cancelled():
+            self._task.exception()
+        self._task = loop.create_task(transcribe())
 
     async def take(self) -> str | None:
         """The early transcript when it covers everything that was said, else None.

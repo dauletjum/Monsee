@@ -108,6 +108,7 @@ public struct SessionEvents {
     public var liveState: (LiveState) -> Void = { _ in }
     public var liveTranscript: (LiveTranscript) -> Void = { _ in }
     public var transcribed: ((String, Bool) -> Void)?
+    public var speechPreview: ((String) -> Void)?
     public var emergencyStop: () -> Void = {}
     public var speechInterrupted: () -> Void = {}
     public var confirmation: (String) -> Void = { _ in }
@@ -297,6 +298,7 @@ public final class ClientSession {
     var capabilities: [String] {
         var c = Freefall.capabilities
         if events.transcribed != nil { c.append("route_transcript") }
+        if events.speechPreview != nil { c.append("speech.preview") }
         if overlay != nil {
             c.append("draw")
             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
@@ -589,6 +591,7 @@ public final class ClientSession {
     var talkPCM: Data { talk.copy }
     var saidOnDeviceNotice = false
     private var pendingUtteranceID: String?
+    private var lastPreviewSequence: UInt32?
 
     /// The brain could not transcribe this recording (`speech_fallback`):
     /// Apple's on-device speech tries the copy kept on this Mac. The text goes
@@ -638,8 +641,9 @@ public final class ClientSession {
     }
 
     /// Push to talk pressed (not Live, which streams continuously).
-    public func beginTalk() {
+    public func beginTalk(afterAudioSequence sequence: UInt32? = nil) {
         pendingUtteranceID = nil
+        lastPreviewSequence = sequence
         fallbackTranscription?.cancel()
         talk.begin(keeping: config.onDeviceSpeech != nil)
     }
@@ -649,6 +653,7 @@ public final class ClientSession {
     /// carries none: the pointer is then on the popover, not on the app.
     public func endAudio() {
         talk.end()
+        lastPreviewSequence = nil
         let p = Displays.pointer
         let routed = events.transcribed != nil
         pendingUtteranceID = routed ? UUID().uuidString.lowercased() : nil
@@ -1053,8 +1058,15 @@ public final class ClientSession {
         case EventType.speechTranscribed:
             if !stopped, let t = try? env.payload(SpeechTranscribed.self),
                acceptsUtterance(t.utterance_id) {
-                if t.utterance_id != nil { pendingUtteranceID = nil }
-                events.transcribed?(t.text, t.stop == true)
+                if let seq = t.preview_seq {
+                    if let previous = lastPreviewSequence, seq != previous, seq &- previous < UInt32.max / 2 {
+                        lastPreviewSequence = seq
+                        events.speechPreview?(t.text)
+                    }
+                } else {
+                    if t.utterance_id != nil { pendingUtteranceID = nil }
+                    events.transcribed?(t.text, t.stop == true)
+                }
             }
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
@@ -1527,6 +1539,7 @@ public final class ClientSession {
         }
         if scope == .escape || scope == nil {
             pendingUtteranceID = nil
+            lastPreviewSequence = nil
             fallbackTranscription?.cancel()
             fallbackTranscription = nil
             talk.end()

@@ -351,6 +351,32 @@ def test_a_dropped_recording_never_uses_its_early_transcript(monkeypatch):
     asyncio.run(run())
 
 
+def test_preview_during_continuous_speech_is_display_only(monkeypatch):
+    stt = CountingSTT(text="stop")
+    monkeypatch.setattr("monsee.server.session.make_stt", lambda *a, **kw: stt)
+
+    async def run():
+        async with client() as (ws, s):
+            s.cfg.stt = "whisper-local"
+            s.capabilities.update({"route_transcript", "speech.preview"})
+            for seq in range(1, 61):
+                await ws.send(HEADER.pack(2, 0, seq) + voiced(20))
+            preview = await until(ws, "speech.transcribed")
+            assert preview["preview_seq"] == 50 and preview["text"] == "stop"
+            assert "stop" not in preview
+            assert s.job is None and s.transcription is None
+
+            stt.text = "open the calendar"
+            for seq in range(61, 71):
+                await ws.send(HEADER.pack(2, 0, seq) + voiced(20))
+            await send(ws, "input.audio.end", route_transcript=True)
+            final = await until(ws, "speech.transcribed")
+            assert final["text"] == "open the calendar" and "preview_seq" not in final
+            assert stt.calls == [len(voiced(1000)), len(voiced(1400))]
+
+    asyncio.run(run())
+
+
 def test_routed_utterances_ignore_superseded_transcripts_and_stop(monkeypatch):
     import uuid
 

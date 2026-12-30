@@ -465,6 +465,8 @@ enum SpokenTask {
             if note.localizedCaseInsensitiveContains("exceed_context_size")
                 || note.localizedCaseInsensitiveContains("available context size") {
                 why = "локальной модели не хватило места для данных этой задачи"
+            } else if note == "Interrupted by mouse or keyboard input" {
+                why = "выполнение прервалось из-за ввода с мыши или клавиатуры"
             } else if note.localizedCaseInsensitiveContains("Model call failed") {
                 why = "локальная модель не смогла ответить"
             } else if note.localizedCaseInsensitiveContains("denied") || note.localizedCaseInsensitiveContains("failed") {

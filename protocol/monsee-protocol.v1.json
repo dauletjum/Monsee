@@ -504,9 +504,9 @@
     },
     "SpeechTranscribed": {
       "x-events": ["speech.transcribed"], "x-direction": "brain-to-client", "x-swift": "SpeechTranscribed",
-      "description": "User speech only, never model or page content. Stop true asks the client to stop. Without an utterance ID the brain also stops immediately.",
+      "description": "User speech only. With speech.preview capability, preview_seq is an audio frame sequence for display only. Stop true asks the client to stop. Without an utterance ID the brain also stops immediately.",
       "type": "object", "required": ["text"], "additionalProperties": false,
-      "properties": {"text": {"type": "string"}, "stop": {"type": "boolean"}, "utterance_id": {"type": "string", "format": "uuid"}},
+      "properties": {"text": {"type": "string"}, "stop": {"type": "boolean"}, "preview_seq": {"type": "integer", "minimum": 0, "maximum": 4294967295}, "utterance_id": {"type": "string", "format": "uuid"}},
       "examples": [{"text": "Describe this screen"}, {"text": "stop", "stop": true}]
     },
     "TaskUpdated": {

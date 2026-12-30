@@ -654,6 +654,7 @@ public struct SpeechTranscribed: Codable, Equatable, Sendable {
     public var text: String
     public var stop: Bool?
     public var utterance_id: String?
+    public var preview_seq: UInt32?
 }
 
 public struct RoutineStep: Codable, Equatable, Sendable {

@@ -548,7 +548,7 @@ class Session:
                 self.audio_overflow = True
                 return
             self.audio.extend(payload)
-            self.feed_early(payload)
+            self.feed_early(payload, seq)
             return
         if kind != 1 or (self.ring.newest() and seq <= self.ring.seq):
             raise ValueError("invalid frame kind or sequence")
@@ -613,7 +613,7 @@ class Session:
             self.early.cancel()
             self.early = None
 
-    def feed_early(self, payload):
+    def feed_early(self, payload, seq):
         if self.early is None:
             try:
                 if not early_enabled(self.cfg):
@@ -621,7 +621,17 @@ class Session:
                 self.early = EarlyTranscriber(make_stt(self.cfg.stt, self.cfg), 24000)
             except Exception:
                 return  # a bad setting or STT: transcribe at release as before
-        self.early.feed(payload, self.audio)
+        early = self.early
+
+        async def preview(text):
+            if self.early is early and not self.guard_tripped() and (text := clean_transcript(text)):
+                with suppress(Exception):
+                    await self.emit("speech.transcribed", text=text, preview_seq=seq)
+
+        self.early.feed(
+            payload, self.audio,
+            preview=preview if "speech.preview" in self.capabilities and voice_stays_local(self.cfg) else None,
+        )
 
     async def transcribe(self, pcm: bytes) -> str:
         """The configured speech-to-text. When it cannot transcribe (no key,
@@ -923,6 +933,8 @@ class Session:
                 if d["confirm_id"] != getattr(self, "cmd_id", None):
                     self.resolve(d["confirm_id"], d["approved"] is True)
             case "computer.input.nack":
+                if d.get("scope") == "user-input" and self.current is not None:
+                    self.tasks.note("Interrupted by mouse or keyboard input", self.current)
                 await self.stop()
                 if d.get("scope") == "escape":
                     await self.live_stop()  # Esc twice ends the live session too

@@ -460,6 +460,7 @@ final class AppState: ObservableObject {
     @Published var tasks: [TaskRecord] = []
     @Published var draft = ""
     @Published private(set) var recognizedSpeech: String?
+    @Published private(set) var speechPreview: String?
     @Published var listening = false
     @Published var live = false
     @Published var liveDetail: String?
@@ -1310,9 +1311,14 @@ final class AppState: ObservableObject {
             self?.showAnswer(text)
         }
         if localOnly {
+            s.events.speechPreview = { [weak self, weak s] text in
+                guard let self, let s, self.session === s, self.listening else { return }
+                self.speechPreview = text
+            }
             s.events.transcribed = { [weak self, weak s] text, stop in
                 guard let self, let s, self.session === s else { return }
                 guard !self.listening || stop || SpokenTask.isStop(text) else { return }
+                self.speechPreview = nil
                 self.recognizedSpeech = text
                 if stop || SpokenTask.isStop(text) { self.stop() }
                 else { self.ask(SpokenTask.finalUtterance(text), fromSpeech: true) }
@@ -1373,6 +1379,7 @@ final class AppState: ObservableObject {
             guard let s, self?.session === s else { return }
             if let self, self.localOnly, ["audio", "audio_empty", "audio_busy"].contains(e.code) {
                 guard !self.listening else { return }
+                self.speechPreview = nil
                 if e.code == "audio_empty" || e.message == "No speech heard" {
                     self.showProblem(self.spoken("Я не расслышал команду. Удерживайте кнопку до конца фразы.",
                                                  "I did not hear a command. Hold the button until you finish speaking."))
@@ -3898,6 +3905,7 @@ final class AppState: ObservableObject {
     func stop() { stop(clientAlreadyStopped: false) }
 
     private func stop(clientAlreadyStopped: Bool) {
+        speechPreview = nil
         invalidateObservation()
         overlay.model.answerConfirm(false)
         replyDraft = nil
@@ -4119,11 +4127,12 @@ final class AppState: ObservableObject {
         }
         resumeFromStop()
         mic.deviceID = chosenMicrophone
-        session?.beginTalk()
+        session?.beginTalk(afterAudioSequence: audioSeq)
         beginAudioCapture(requiresLive: false)
         do {
             try mic.start()
             recognizedSpeech = nil
+            speechPreview = nil
             listening = true
             cue("Tink")
             if overlay.model.confirm == nil { overlay.model.set(state: .listening) }

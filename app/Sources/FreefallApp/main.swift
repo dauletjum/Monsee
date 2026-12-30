@@ -183,6 +183,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// (under the menu bar, behind the notch, past an edge), the floating
     /// window opens on that screen instead (public #1007, #854).
     func showCommandBox() {
+        // Monsee updates its command and answer in one panel throughout the
+        // request. A growing popover could otherwise switch windows mid-task.
+        if state.localOnly {
+            showCommandPanel()
+            return
+        }
         guard !popover.isShown else { return }
         if let p = commandPanel, p.isVisible {  // already open, maybe because the popover did not fit
             p.makeKeyAndOrderFront(nil)
