@@ -604,6 +604,14 @@ enum ScreenDescribe {
         return anchor.url
     }
 
+    static func publicWikipediaSectionWithParagraph(_ current: URL, title: String) async -> (URL, String)? {
+        guard let page = publicWikipediaArticle(current), let html = await publicPageHTML(page),
+              let paragraph = wikipediaFirstParagraph(in: html, title: title),
+              var anchor = URLComponents(url: page, resolvingAgainstBaseURL: true) else { return nil }
+        anchor.fragment = title.replacingOccurrences(of: " ", with: "_")
+        return anchor.url.map { ($0, paragraph) }
+    }
+
     static func publicWikipediaParagraph(_ current: URL, title: String) async -> String? {
         guard current.fragment?.removingPercentEncoding == title.replacingOccurrences(of: " ", with: "_"),
               let page = publicWikipediaArticle(current), let html = await publicPageHTML(page) else { return nil }

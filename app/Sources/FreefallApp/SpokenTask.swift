@@ -192,6 +192,13 @@ enum SpokenTask {
         parts(text, lead + #"(?:перейди к разделу|go to section|jump to section)\s+"# + quoted + #"[.!]?$"#)?.first
     }
 
+    static func sectionWithParagraph(_ text: String) -> String? {
+        let prefix = lead + #"(?i:(?:перейди к разделу|go to section|jump to section))\s+"#
+        let suffix = #"\s+(?i:(?:и прочитай (?:его )?первый абзац|and read (?:its |the )?first paragraph))[.!?]?$"#
+        if let title = parts(text, prefix + quoted + suffix)?.first { return title }
+        return parts(text, prefix + #"([\p{L}\p{M}\d][\p{L}\p{M}\d '’–-]{0,79}?)"# + suffix)?.first
+    }
+
     static func needsContactName(_ text: String) -> Bool {
         ["выбери контакт", "select contact", "select a contact"].contains(bare(text))
     }

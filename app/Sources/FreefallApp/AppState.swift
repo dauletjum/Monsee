@@ -2037,6 +2037,10 @@ final class AppState: ObservableObject {
             await readRecentWikipediaEdits()
             return
         }
+        if let section = SpokenTask.sectionWithParagraph(request) {
+            await openSectionOnPage(section, readFirstParagraph: true)
+            return
+        }
         if let section = SpokenTask.sectionOnPage(request) {
             await openSectionOnPage(section)
             return
@@ -2386,7 +2390,7 @@ final class AppState: ObservableObject {
         return button.perform(kAXPressAction)
     }
 
-    private func openSectionOnPage(_ section: String) async {
+    private func openSectionOnPage(_ section: String, readFirstParagraph: Bool = false) async {
         guard await sharpFrame() != nil, let app = Self.activeScreenApplication(),
               session?.permitsScreenTarget(pid: app.pid) == true,
               let mapping = session?.screenMapping, let target = ProcessIdentity.of(app.pid) else {
@@ -2394,12 +2398,25 @@ final class AppState: ObservableObject {
                                    problem: true, describe: false)
             return
         }
+        let initialPage = await Task.detached(priority: .userInitiated) {
+            Self.focusedActionWindow(pid: app.pid).flatMap { ScreenDescribe.pageURL(window: $0) }
+        }.value
+        guard let initialPage, !Task.isCancelled else {
+            if !Task.isCancelled {
+                await speakTaskOutcome(lead: spoken("Не вижу активную страницу.", "The current page is unavailable."),
+                                       problem: true, describe: false)
+            }
+            return
+        }
+        let prepared = readFirstParagraph ? await ScreenDescribe.publicWikipediaSectionWithParagraph(initialPage, title: section) : nil
+        guard !Task.isCancelled else { return }
         func locateSection() async -> URL? {
             await Task.detached(priority: .userInitiated) {
                 Self.focusedActionWindow(pid: app.pid).flatMap { ScreenDescribe.sectionURL(window: $0, title: section) }
             }.value
         }
-        var url = await locateSection()
+        var url = prepared?.0
+        if url == nil { url = await locateSection() }
         if url == nil, !Task.isCancelled, Self.activeScreenApplication()?.pid == app.pid {
             let toggle = await Task.detached(priority: .userInitiated) {
                 Self.focusedActionWindow(pid: app.pid).flatMap { ScreenDescribe.contentsToggle(in: $0) }
@@ -2419,13 +2436,26 @@ final class AppState: ObservableObject {
             url = await ScreenDescribe.publicWikipediaSection(page, title: section)
         }
         guard !Task.isCancelled else { return }
-        guard let url, Self.activeScreenApplication()?.pid == app.pid else {
+        guard let url, await verifiedPage(initialPage, pid: app.pid) else {
+            guard !Task.isCancelled else { return }
             await speakTaskOutcome(lead: spoken("Не нашёл ссылку на этот раздел страницы.",
                                                 "I could not find a link to this section of the page."), problem: true)
             return
         }
         _ = await runInstant("open \"\(url.absoluteString)\"")
         let reached = await verifiedPage(url, pid: app.pid)
+        if reached, readFirstParagraph {
+            let opening = spoken("Открыт раздел «\(section)». ", "The “\(section)” section is open. ")
+            if let paragraph = prepared?.1 {
+                await speakTaskOutcome(lead: opening + paragraph, problem: false, describe: false)
+            } else {
+                await speakTaskOutcome(
+                    lead: opening + spoken("Не могу подтвердить текст первого абзаца.",
+                                           "I could not verify the text of the first paragraph."),
+                    problem: true, describe: false)
+            }
+            return
+        }
         await speakTaskOutcome(lead: reached
                                ? spoken("Открыт раздел «\(section)».", "The “\(section)” section is open.")
                                : spoken("Не удалось подтвердить переход к разделу.", "I could not verify the section opened."),

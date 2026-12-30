@@ -50,7 +50,7 @@ enum PublicWebCheck {
         var sectionProbe: [String: Int]?
         let selected = Set((ProcessInfo.processInfo.environment["MONSEE_PUBLIC_WEB_CASES"] ?? "")
             .split(separator: ",").map(String.init))
-        guard selected.isSubset(of: ["01", "02", "03", "04", "25", "26", "wiki-overview", "voice-correction", "landscape", "bbc-date", "bbc-open-headlines"]) else {
+        guard selected.isSubset(of: ["01", "02", "03", "04", "25", "26", "wiki-overview", "voice-correction", "landscape", "bbc-date", "bbc-open-headlines", "wiki-section-paragraph"]) else {
             return ["passed": false, "blocked": "unknown_case_id"]
         }
         func shouldRun(_ id: String) -> Bool { selected.isEmpty || selected.contains(id) }
@@ -328,6 +328,24 @@ enum PublicWebCheck {
         }
 
         let wiki = URL(string: "https://ru.wikipedia.org/wiki/Алма-Ата")!
+        if selected.contains("wiki-section-paragraph") {
+            if await select(wiki) {
+                state.voiceLanguage = "ru"
+                let (complete, elapsed) = await ask("Перейди к разделу Транспорт и прочитай первый абзац") {
+                    !state.describing && state.answer != nil
+                }
+                let answer = normalized(state.answer ?? "")
+                let fragment = currentURL()?.fragment?.removingPercentEncoding
+                let anchored = currentURL()?.host == wiki.host && currentURL()?.path == wiki.path && fragment == "Транспорт"
+                let facts = ["автобус", "троллейбус", "такси"].filter { answer.contains($0) }.count
+                let passed = complete && anchored && facts == 3 && !state.answerIsProblem
+                record("wiki-section-paragraph", site: "ru.wikipedia.org", status: passed ? "passed" : "failed",
+                       detail: "section_confirmed_\(anchored); paragraph_facts_\(facts)_of_3", time: elapsed)
+                if !passed { rows[rows.count - 1]["answer"] = state.answer ?? "" }
+            } else {
+                record("wiki-section-paragraph", site: "ru.wikipedia.org", status: "blocked", detail: "article_or_capture_unavailable")
+            }
+        }
         if shouldRun("wiki-overview") {
             if await select(wiki) {
                 state.voiceLanguage = "ru"
