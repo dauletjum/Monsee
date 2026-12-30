@@ -8,7 +8,9 @@ A line with any Cyrillic letter uses Irina (ru_RU). Other lines use Amy (en_US).
 from __future__ import annotations
 
 import argparse
+import io
 import json
+import re
 import sys
 import wave
 from pathlib import Path
@@ -50,15 +52,31 @@ class PiperSpeaker:
             self._voices[name] = loaded
         return loaded
 
-    def write(self, text: str, out: Path, rate: float = 0.5) -> None:
+    def render(self, text: str, rate: float) -> bytes:
         from piper_tts import SynthesisConfig
 
-        # 0.5 is normal speed. Higher rate is faster, so length_scale shrinks.
-        length = max(0.6, min(1.6, 1.5 - float(rate)))
-        config = SynthesisConfig(length_scale=length)
+        config = SynthesisConfig(length_scale=max(0.6, min(1.6, 1.5 - float(rate))))
+        output = io.BytesIO()
+        with wave.open(output, "wb") as wav_file:
+            self.voice(text).synthesize_wav(pronunciation(text), wav_file, syn_config=config)
+        return output.getvalue()
+
+    def write(self, text: str, out: Path, rate: float = 0.5) -> None:
         out.parent.mkdir(parents=True, exist_ok=True)
-        with wave.open(str(out), "wb") as wav_file:
-            self.voice(text).synthesize_wav(text, wav_file, syn_config=config)
+        out.write_bytes(self.render(text, rate))
+
+
+def pronunciation(text: str) -> str:
+    """Speech only. Never modify a command, a displayed label or a URL."""
+    if not has_cyrillic(text):
+        return text
+    words = {"discord": "Дискорд", "finder": "Файндер", "safari": "Сафари", "telegram": "Телеграм",
+             "chatgpt": "Чат Джи Пи Ти", "pdf": "Пи Ди Эф", "usb": "Ю Эс Би", "ocr": "Оу Си Ар",
+             "monsee": "Монси"}
+    text = re.sub(r"(?<![\w@./-])(?:discord|finder|safari|telegram|chatgpt|pdf|usb|ocr|monsee)(?![\w@/-]|\.\w)",
+                  lambda m: words[m[0].lower()], text, flags=re.I)
+    # Keep identifiers, decimals and dates intact. Grouped amounts use nonbreaking spaces.
+    return re.sub(r"(?<=\d)[\u00a0\u202f](?=\d{3}(?!\d))", "", text)
 
 
 def serve() -> int:
@@ -77,8 +95,14 @@ def serve() -> int:
             req = json.loads(line)
             text = str(req.get("text") or "").strip()
             out = Path(str(req.get("out") or ""))
-            rate = float(req.get("rate") or 0.5)
-            if not text or not out:
+            rate = float(req.get("rate", 0.5))
+            if text and req.get("audio") is True:
+                audio = speaker.render(text, rate)
+                sys.stdout.buffer.write(f"WAV {len(audio)}\n".encode("ascii"))
+                sys.stdout.buffer.write(audio)
+                sys.stdout.buffer.flush()
+                continue
+            if not text or not req.get("out"):
                 print("ERR empty", flush=True)
                 continue
             speaker.write(text, out, rate=rate)

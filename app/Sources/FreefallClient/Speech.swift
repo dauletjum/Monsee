@@ -137,13 +137,14 @@ public final class PiperSpeech: NSObject, SpeechEngine, AVAudioPlayerDelegate {
     public let name = "piper"
     public var isSpeaking: Bool {
         lock.lock(); defer { lock.unlock() }
-        return worker != nil || player?.isPlaying == true || fallback.isSpeaking
+        return worker != nil || playback != nil || player?.isPlaying == true || fallback.isSpeaking
     }
     let rate: Double
     let volume: Float
     let fallback: SpeechEngine
     private let lock = NSLock()
     private let workerIO = NSLock()
+    private var playback: Task<Void, Never>?
     private var queue: [String] = []
     private var worker: Task<Void, Never>?
     private var generation = 0
@@ -190,7 +191,7 @@ public final class PiperSpeech: NSObject, SpeechEngine, AVAudioPlayerDelegate {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         lock.lock()
-        queue.append(String(t.prefix(4_000)))
+        queue.append(contentsOf: Self.phrases(t))
         let start = worker == nil
         let gen = generation
         if start { worker = Task { [weak self] in await self?.drain(gen) } }
@@ -203,6 +204,8 @@ public final class PiperSpeech: NSObject, SpeechEngine, AVAudioPlayerDelegate {
         queue.removeAll()
         worker?.cancel()
         worker = nil
+        playback?.cancel()
+        playback = nil
         let playing = player
         player = nil
         let done = playDone
@@ -237,23 +240,77 @@ public final class PiperSpeech: NSObject, SpeechEngine, AVAudioPlayerDelegate {
         }
     }
 
+    static func phrases(_ text: String) -> [String] {
+        var result = [String]()
+        var phrase = ""
+        for word in text.split(whereSeparator: \.isWhitespace) {
+            if !phrase.isEmpty && (phrase.count + word.count > 220 ||
+                (phrase.count >= 40 && phrase.last.map { ".!?…".contains($0) } == true)) {
+                result.append(phrase)
+                phrase = ""
+            }
+            phrase += (phrase.isEmpty ? "" : " ") + word
+        }
+        if !phrase.isEmpty { result.append(phrase) }
+        return result
+    }
+
+    private func render(_ text: String, generation gen: Int) throws -> Data {
+        workerIO.lock()
+        defer { workerIO.unlock() }
+        guard current(gen) else { throw CancellationError() }
+        do {
+            try ensureWorker()
+            guard let input = stdin, let output = stdout else { throw PiperError.missing }
+            let request: [String: Any] = ["text": text, "rate": rate, "audio": true]
+            var line = try JSONSerialization.data(withJSONObject: request)
+            line.append(0x0A)
+            try input.write(contentsOf: line)
+            guard let header = Self.readLine(output, timeout: 8), header.hasPrefix("WAV "),
+                  let size = Int(header.dropFirst(4)), (44...16_777_216).contains(size) else {
+                throw PiperError.worker("invalid audio header")
+            }
+            var data = Data(capacity: size)
+            while data.count < size {
+                var fd = pollfd(fd: output.fileDescriptor, events: Int16(POLLIN), revents: 0)
+                guard poll(&fd, 1, 2000) > 0,
+                      let chunk = try output.read(upToCount: min(65536, size - data.count)), !chunk.isEmpty
+                else { throw PiperError.worker("incomplete audio") }
+                data.append(chunk)
+            }
+            return data
+        } catch {
+            stopWorker()
+            throw error
+        }
+    }
+
+    /// A single producer may synthesize one sentence ahead. Even when the
+    /// queue runs dry between streamed sentences, playback stays ordered.
     private func drain(_ gen: Int) async {
         while let text = next(gen) {
-            let wav = FileManager.default.temporaryDirectory
-                .appendingPathComponent("monsee-tts-\(UUID().uuidString).wav")
-            do {
-                try synthesize(text, to: wav)
-                guard current(gen) else {
-                    try? FileManager.default.removeItem(at: wav)
-                    return
-                }
-                await play(wav, gen: gen)
-            } catch {
-                await MainActor.run {
-                    if self.current(gen) { self.fallback.speak(text) }
+            let data = try? render(text, generation: gen)
+            guard current(gen) else { return }
+            let previous = lock.withLock { playback }
+            await previous?.value
+            guard current(gen) else { return }
+            lock.withLock {
+                guard generation == gen else { return }
+                playback = Task { @MainActor [weak self] in
+                    guard let self, self.current(gen) else { return }
+                    if let data {
+                        await self.play(data, gen: gen)
+                    } else {
+                        self.fallback.speak(text)
+                        while self.current(gen) && self.fallback.isSpeaking {
+                            try? await Task.sleep(for: .milliseconds(30))
+                        }
+                    }
+                    self.lock.withLock {
+                        if self.generation == gen { self.playback = nil }
+                    }
                 }
             }
-            try? FileManager.default.removeItem(at: wav)
         }
     }
 
@@ -273,10 +330,10 @@ public final class PiperSpeech: NSObject, SpeechEngine, AVAudioPlayerDelegate {
         return gen == generation && !Task.isCancelled
     }
 
-    @MainActor private func play(_ url: URL, gen: Int) async {
+    @MainActor private func play(_ data: Data, gen: Int) async {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             do {
-                let audio = try AVAudioPlayer(contentsOf: url)
+                let audio = try AVAudioPlayer(data: data)
                 audio.delegate = self
                 lock.lock()
                 guard gen == generation else {

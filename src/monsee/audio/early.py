@@ -135,6 +135,8 @@ class EarlyTranscriber:
                 # incomplete.
                 self._valid = False
                 self.stats.discarded += 1
+                if self._task is not None and getattr(self.stt, "name", "").startswith("tinyasr"):
+                    self._task.cancel()
         if (
             self._heard
             and self._silent * 1000 >= self.pause_ms * self.rate
@@ -168,8 +170,7 @@ class EarlyTranscriber:
         if task is None:
             return None
         if not valid:
-            # Superseded. A local model cannot be interrupted mid-run (it holds
-            # one lock), so the full transcription simply queues behind it.
+            # TinyASR releases its engine between chunks when cancelled.
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
             return None

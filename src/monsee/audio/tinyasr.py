@@ -239,7 +239,7 @@ class Engine:
         detected = lang.value.decode() if ok == 1 else ""
         return detected if detected in LANGUAGES else "ru"
 
-    def transcribe(self, pcm: bytes, rate: int, language_hint: str = "") -> str:
+    def transcribe(self, pcm: bytes, rate: int, language_hint: str = "", cancelled: threading.Event | None = None) -> str:
         wave = _pcm_to_float(pcm, rate)
         if len(wave) < RATE // 10:
             return ""
@@ -249,10 +249,11 @@ class Engine:
         if not handle:
             raise TinyASRError(err.value.decode() or "TinyASR could not start recognition.")
         try:
-            audio = wave.ctypes.data_as(ctypes.POINTER(ctypes.c_float))
             step = RATE // 2
             words: list[str] = []
             for offset in range(0, len(wave), step):
+                if cancelled is not None and cancelled.is_set():
+                    return ""
                 chunk = wave[offset: offset + step]
                 ptr = chunk.ctypes.data_as(ctypes.POINTER(ctypes.c_float))
                 self.lib.tinyasr_file_push(handle, ptr, len(chunk))
@@ -270,12 +271,14 @@ _engine: Engine | None = None
 _lock = threading.Lock()
 
 
-def _run(pcm: bytes | None, rate: int = RATE, language_hint: str = "") -> str:
+def _run(pcm: bytes | None, rate: int = RATE, language_hint: str = "", cancelled: threading.Event | None = None) -> str:
     global _engine
     with _lock:
+        if cancelled is not None and cancelled.is_set():
+            return ""
         if _engine is None:
             _engine = Engine()
-        return _engine.transcribe(pcm, rate, language_hint) if pcm is not None else ""
+        return _engine.transcribe(pcm, rate, language_hint, cancelled) if pcm is not None else ""
 
 
 class TinyASRTranscription:
@@ -289,6 +292,11 @@ class TinyASRTranscription:
 
     async def transcribe(self, pcm: bytes, rate: int) -> str:
         t0 = time.perf_counter()
-        text = await asyncio.to_thread(_run, pcm, rate, self.language_hint)
+        cancelled = threading.Event()
+        try:
+            text = await asyncio.to_thread(_run, pcm, rate, self.language_hint, cancelled)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
         self.last_ms = (time.perf_counter() - t0) * 1000
         return text
