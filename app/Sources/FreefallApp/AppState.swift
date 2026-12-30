@@ -790,21 +790,53 @@ final class AppState: ObservableObject {
     private var activeAppObserver: NSObjectProtocol?
     private var followActiveAppWhenIdle = false
 
-    /// Frontmost regular app that is not Monsee, else the topmost other app window.
+    /// Frontmost regular app that is not Monsee, else the last such app, else the topmost other app window.
     static func activeScreenApp() -> String? {
         guard let target = activeScreenApplication() else { return nil }
         return target.app.localizedName ?? target.app.bundleIdentifier ?? String(target.pid)
     }
 
-    private static func activeScreenApplication() -> (app: NSRunningApplication, pid: pid_t)? {
+    /// Last regular app the user actually brought forward. Monsee itself becoming
+    /// front must not retarget the next command to whichever window happens to sit
+    /// highest in the window list.
+    private static var lastExternalPID: pid_t?
+
+    private static func usableScreenApp(_ app: NSRunningApplication, pid: pid_t) -> Bool {
         let own = ProcessInfo.processInfo.processIdentifier
         let ownBundle = Bundle.main.bundleIdentifier
-        func usable(_ app: NSRunningApplication, pid: pid_t) -> Bool {
-            pid > 0 && pid != own && app.bundleIdentifier != ownBundle && !app.isTerminated
-                && app.activationPolicy == .regular
+        return pid > 0 && pid != own && app.bundleIdentifier != ownBundle && !app.isTerminated
+            && app.activationPolicy == .regular
+    }
+
+    private static func rememberExternalApp(_ app: NSRunningApplication, pid: pid_t) {
+        guard usableScreenApp(app, pid: pid) else { return }
+        lastExternalPID = pid
+    }
+
+    private static func appHasOnScreenWindow(_ pid: pid_t) -> Bool {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return false
         }
-        if let front = Apps.frontmost, let pid = Apps.frontmostPID, usable(front, pid: pid) {
+        return windows.contains {
+            ($0[kCGWindowLayer as String] as? Int) == 0 && ($0[kCGWindowOwnerPID as String] as? pid_t) == pid
+        }
+    }
+
+    private static func activeScreenApplication() -> (app: NSRunningApplication, pid: pid_t)? {
+        if let front = Apps.frontmost, let pid = Apps.frontmostPID, usableScreenApp(front, pid: pid) {
+            rememberExternalApp(front, pid: pid)
             return (front, pid)
+        }
+        if let pid = lastExternalPID, let app = NSRunningApplication(processIdentifier: pid),
+           usableScreenApp(app, pid: pid), appHasOnScreenWindow(pid) {
+            return (app, pid)
+        }
+        if let menu = NSWorkspace.shared.menuBarOwningApplication {
+            let pid = menu.processIdentifier
+            if usableScreenApp(menu, pid: pid), appHasOnScreenWindow(pid) {
+                rememberExternalApp(menu, pid: pid)
+                return (menu, pid)
+            }
         }
         guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return nil
@@ -812,7 +844,8 @@ final class AppState: ObservableObject {
         for window in windows {
             guard let layer = window[kCGWindowLayer as String] as? Int, layer == 0,
                   let pid = window[kCGWindowOwnerPID as String] as? pid_t,
-                  let app = NSRunningApplication(processIdentifier: pid), usable(app, pid: pid) else { continue }
+                  let app = NSRunningApplication(processIdentifier: pid), usableScreenApp(app, pid: pid) else { continue }
+            rememberExternalApp(app, pid: pid)
             return (app, pid)
         }
         return nil
@@ -820,6 +853,11 @@ final class AppState: ObservableObject {
 
     private func watchActiveScreenApp() {
         guard localOnly, activeAppObserver == nil else { return }
+        if let front = Apps.frontmost, let pid = Apps.frontmostPID {
+            Self.rememberExternalApp(front, pid: pid)
+        } else if let menu = NSWorkspace.shared.menuBarOwningApplication {
+            Self.rememberExternalApp(menu, pid: menu.processIdentifier)
+        }
         activeAppObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -828,6 +866,9 @@ final class AppState: ObservableObject {
     }
 
     private func activeScreenAppChanged() {
+        if let front = Apps.frontmost, let pid = Apps.frontmostPID {
+            Self.rememberExternalApp(front, pid: pid)
+        }
         // Whole-screen capture already sees the app the user switched to.
         guard localOnly, captureMode == .app, session != nil else { return }
         let next = Self.activeScreenApp()

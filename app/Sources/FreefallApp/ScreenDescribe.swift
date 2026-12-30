@@ -1061,19 +1061,25 @@ enum ScreenDescribe {
         guard !viewport.isEmpty, !viewport.isNull else { return nil }
         var pending = [page]
         var visited = Set<AXUIElement>()
-        var picture: CGRect?
+        var pictures: [CGRect] = []
         while let node = pending.popLast() {
             guard visited.insert(node.element).inserted else { continue }
             guard visited.count <= 350 else { return nil }
             guard !node.isSecure else { continue }
-            if node.role == "AXImage", let frame = node.frame,
-               frame.width >= 120, frame.height >= 90, viewport.intersects(frame) {
-                guard picture == nil, viewport.contains(frame) else { return nil }
-                picture = frame
+            if node.role == "AXImage", let frame = node.frame {
+                let visible = frame.intersection(viewport)
+                if visible.width >= 120, visible.height >= 90 {
+                    pictures.append(visible)
+                }
             }
             pending.append(contentsOf: node.children.reversed())
         }
-        return picture
+        let ranked = pictures.sorted { $0.width * $0.height > $1.width * $1.height }
+        guard let best = ranked.first else { return nil }
+        if ranked.count > 1, ranked[1].width * ranked[1].height * 2 > best.width * best.height {
+            return nil
+        }
+        return best
     }
 
     /// Map the visible image bounds to the already protected capture.
