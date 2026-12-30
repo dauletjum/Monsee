@@ -960,30 +960,34 @@ enum ScreenDescribe {
         """
     }
 
-    /// Accurate OCR of the captured frame. Titles and channel names are copied
-    /// from this text, because the small vision model misreads the sidebar.
-    static func readLines(_ jpeg: Data, minimumConfidence: Float = 0.35, minimumTextHeight: Float = 0) -> [ScreenText] {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = false
-        request.recognitionLanguages = ["ru-RU", "en-US"]
-        // Vision's default skips the small type in a sidebar. List clicks pass a lower floor.
-        if minimumTextHeight > 0 { request.minimumTextHeight = minimumTextHeight }
-        guard (try? VNImageRequestHandler(data: jpeg).perform([request])) != nil else { return [] }
-        let size = imageSize(jpeg)
-        let width = CGFloat(size.width), height = CGFloat(size.height)
-        let rows = (request.results ?? []).compactMap { observation -> ScreenText? in
-            guard let candidate = observation.topCandidates(1).first, candidate.confidence >= minimumConfidence else { return nil }
-            let text = candidate.string.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            guard !text.isEmpty else { return nil }
-            let vision = observation.boundingBox
-            let box = CGRect(x: vision.minX * width, y: (1 - vision.maxY) * height,
-                             width: vision.width * width, height: vision.height * height)
-            return ScreenText(text: String(text.prefix(180)),
-                              rect: [Int(box.minX), Int(box.minY), Int(box.width), Int(box.height)],
-                              confidence: Double(candidate.confidence))
+    // Compare the guarded pixels around the label, including its neighbours.
+    // Animations elsewhere must not invalidate the whole screen.
+    static func sameRow(in current: Data, as previous: Data, target: ScreenLayout.Target) -> Bool {
+        let size = imageSize(previous)
+        guard imageSize(current) == size else { return false }
+        let width = max(120, min(480, target.text.count * 20))
+        let strip = CGRect(x: target.x - width / 2, y: target.y - 36, width: width, height: 72)
+            .intersection(CGRect(x: 0, y: 0, width: size.width, height: size.height))
+        guard !strip.isEmpty else { return false }
+        func pixels(_ data: Data) -> Data? {
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil)?.cropping(to: strip),
+                  let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                          bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            context.draw(image, in: CGRect(origin: .zero, size: strip.size))
+            guard let bytes = context.data else { return nil }
+            return Data(bytes: bytes, count: context.bytesPerRow * image.height)
         }
-        return rows.sorted { ($0.rect[1], $0.rect[0]) < ($1.rect[1], $1.rect[0]) }
+        guard let before = pixels(previous) else { return false }
+        return before == pixels(current)
+    }
+
+    static func readLines(_ jpeg: Data, minimumConfidence: Float = 0.35, minimumTextHeight: Float = 0) -> [ScreenText] {
+        let size = imageSize(jpeg)
+        return (try? ScreenTextRecognizer.lines(jpeg, width: size.width, height: size.height,
+                                                minimumTextHeight: minimumTextHeight))?
+            .filter { $0.confidence >= Double(minimumConfidence) } ?? []
     }
 
     static func imageSize(_ jpeg: Data) -> (width: Int, height: Int) {

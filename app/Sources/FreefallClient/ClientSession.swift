@@ -440,6 +440,7 @@ public final class ClientSession {
             DispatchQueue.main.async {
                 self?.noteScreenFrame()
                 self?.lastScreenJPEG = f.jpeg
+                self?.guardedImage.update(f)
                 self?.sendFrame(f)
             }
         }
@@ -895,7 +896,19 @@ public final class ClientSession {
     /// `CGPreflightScreenCaptureAccess()` says it does not.
     public private(set) var lastScreenFrameAt: Date?
     /// Latest real screen JPEG, kept in memory for a one-shot description.
-    public private(set) var lastScreenJPEG: Data?
+    private let guardedImage = GuardedImage()
+    public private(set) var lastScreenJPEG: Data? {
+        didSet { if lastScreenJPEG == nil { guardedImage.update(nil) } }
+    }
+
+    /// Executed on the input queue, never block it waiting for the main actor.
+    public func validateFrame(_ mapping: Mapping, check: @escaping @Sendable (Data) -> Bool) -> @Sendable () -> Bool {
+        let image = guardedImage
+        return {
+            guard let jpeg = image.recent(mapping), check(jpeg) else { return false }
+            return image.recent(mapping) == jpeg
+        }
+    }
     public var screenMapping: Mapping? { lastScreenJPEG == nil ? nil : latest }
 
     /// AX and visual clicks must refer to the same application in Private mode.
@@ -1398,7 +1411,7 @@ public final class ClientSession {
             backend.commandCurrent = { [weak self] in self?.generation == ticket }
             defer { backend.commandCurrent = { true } }
             let insertion = journalAllowed ? self.textEditUndo.capture(for: command, mode: backend.mode, allowedPID: journalPID) : nil
-            let out = validateClick?() == false
+            let out = validateClick?() == false || self.generation != ticket
                 ? ExecOutcome(ok: false, error: "stale_target", via: "none")
                 : backend.execute(command, mapping: mapping, clickTarget: clickTarget)
             if out.ok {
@@ -1535,6 +1548,22 @@ public final class ClientSession {
             if scope == .userInput { takeoverPending = true }
             send(EventType.inputNack, InputNack(scope: scope, cmdIDs: ids, released: []))
             events.log("nack \(scope.rawValue) cmds=\(ids)")
+        }
+    }
+}
+
+private final class GuardedImage: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: (Data, Mapping, ContinuousClock.Instant)?
+    func update(_ frame: CapturedFrame?) {
+        lock.withLock { current = frame.map { ($0.jpeg, $0.mapping, .now) } }
+    }
+
+    func recent(_ mapping: Mapping) -> Data? {
+        lock.withLock {
+            guard let (data, geometry, time) = current, geometry == mapping,
+                  time.duration(to: .now) < .milliseconds(1500) else { return nil }
+            return data
         }
     }
 }

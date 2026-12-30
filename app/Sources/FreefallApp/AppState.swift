@@ -2004,7 +2004,7 @@ final class AppState: ObservableObject {
             return
         }
         let size = ScreenDescribe.imageSize(jpeg)
-        let resolved = await Task.detached(priority: .userInitiated) { () -> (ScreenLayout.Target, CGRect)? in
+        let resolved = await Task.detached(priority: .userInitiated) { () -> (ScreenLayout.Target, CGRect, FocusedWindow)? in
             guard let window = Self.focusedActionWindow(pid: app.pid), let bounds = window.frame else { return nil }
             let web = window.first(maxNodes: 350) { $0.role == "AXWebArea" && $0.frame?.isEmpty == false }
             let content = web?.frame.map { $0.intersection(bounds) } ?? bounds
@@ -2037,30 +2037,33 @@ final class AppState: ObservableObject {
                 guard let first = rows.first, groundedLabel(first) != nil,
                       let line = groundedLabel(rows[offset]) else { return nil }
                 return (ScreenLayout.Target(text: line.text, x: line.rect[0] + line.rect[2] / 2,
-                                            y: line.rect[1] + line.rect[3] / 2), bounds)
+                                            y: line.rect[1] + line.rect[3] / 2), bounds, FocusedWindow(element: window.element))
             }
             return ScreenLayout.listTarget(lines: scoped.map(\.line), request: request, width: size.width,
-                                           height: size.height, index: index).map { ($0, bounds) }
+                                           height: size.height, index: index).map { ($0, bounds, FocusedWindow(element: window.element)) }
         }.value
         guard !Task.isCancelled else { return }
-        guard let (found, bounds) = resolved else {
+        guard let (found, bounds, originalWindow) = resolved else {
             await speakTaskOutcome(lead: spoken(
                 "Не удалось однозначно определить строку. Покажите начало списка или назовите нужную строку.",
                 "I could not identify the row. Show the start of the list or name the row."
             ), problem: true)
             return
         }
-        let currentBounds = await Task.detached(priority: .userInitiated) {
-            Self.focusedActionWindow(pid: app.pid)?.frame
-        }.value
-        guard !Task.isCancelled else { return }
-        guard currentBounds == bounds, Self.activeScreenApplication()?.pid == app.pid, session?.screenMapping == mapping else {
+        let pid = app.pid
+        guard Self.activeScreenApplication()?.pid == pid, let session, session.screenMapping == mapping,
+              session.permitsScreenTarget(pid: pid) else {
             await speakTaskOutcome(lead: spoken("Активное окно изменилось. Повторите команду.", "The active window changed. Try again."), problem: true)
             return
         }
+        let validate = session.validateFrame(mapping) { current in
+            guard let window = Self.focusedActionWindow(pid: pid), originalWindow.matches(window.element),
+                  window.frame == bounds else { return false }
+            return current == jpeg || ScreenDescribe.sameRow(in: current, as: jpeg, target: found)
+        }
         let point = ScreenLayout.scale(found, fromWidth: size.width, fromHeight: size.height,
                                        toWidth: mapping.shotW, toHeight: mapping.shotH)
-        let ok = await runInstant("click \(point.x) \(point.y)", clickTarget: clickTarget)
+        let ok = await runInstant("click \(point.x) \(point.y)", clickTarget: clickTarget, clickValidator: validate)
         await speakTaskOutcome(
             lead: ok
                 ? spoken("Нажал: \(found.text).", "Clicked \(found.text).")
