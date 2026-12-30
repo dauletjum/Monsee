@@ -178,9 +178,9 @@ enum SpokenTask {
 
     static func finalUtterance(_ text: String) -> String {
         switch bare(text) {
-        case "подожди прочитай только последнее", "подожди, прочитай только последнее", "прочитай только последнее":
+        case "подожди прочитай только последнее", "прочитай только последнее":
             return "прочитай последнее сообщение"
-        case "wait read only the last one", "wait, read only the last one", "read only the last one":
+        case "wait read only the last one", "read only the last one":
             return "read the last message"
         default: return correctedOpening(text) ?? text
         }

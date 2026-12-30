@@ -899,6 +899,10 @@ public final class ClientSession {
     public var screenMapping: Mapping? { lastScreenJPEG == nil ? nil : latest }
 
     /// AX and visual clicks must refer to the same application in Private mode.
+    public var observationAllowed: Bool {
+        !stopped && framesHeld == nil && capturer != nil
+    }
+
     public func permitsScreenTarget(pid: pid_t) -> Bool {
         guard config.isPrivate else { return true }
         return pid == capturer?.bound?.pid
@@ -1141,6 +1145,7 @@ public final class ClientSession {
 
     /// A `say` line: the bubble, and the voice unless Live is talking itself.
     func say(_ text: String) {
+        guard !stopped else { return }
         overlay?.model.say(text)
         if live == nil, !stopped { speaker?.speak(text) }
         events.say(text)

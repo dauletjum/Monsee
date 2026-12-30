@@ -3,7 +3,7 @@ import FreefallClient
 import FreefallCore
 
 enum ScenarioRequest: Equatable {
-    case record(String), edit(String), run(String), remove(String), list, finish
+    case review(String), record(String), edit(String), run(String), remove(String), list, finish
 
     static func parse(_ input: String) -> Self? {
         switch SpokenTask.bare(input) {
@@ -12,10 +12,11 @@ enum ScenarioRequest: Equatable {
         default: break
         }
         let request = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let match = request.wholeMatch(of: #/(?i)(запомни команду|remember command|измени сценарий|edit routine|запусти сценарий|run routine|удали сценарий|delete routine)\s+(?:«([^»\r\n]+)»|"([^"\r\n]+)"|([^«»"\r\n]+?))[.!]?/#),
+        guard let match = request.wholeMatch(of: #/(?i)(прочитай сценарий|read routine|запомни команду|remember command|измени сценарий|edit routine|запусти сценарий|run routine|удали сценарий|delete routine)\s+(?:«([^»\r\n]+)»|"([^"\r\n]+)"|([^«»"\r\n]+?))[.!]?/#),
               let name = (match.2 ?? match.3 ?? match.4)?.trimmingCharacters(in: .whitespaces),
               !name.isEmpty else { return nil }
         switch match.1.lowercased() {
+        case "прочитай сценарий", "read routine": return .review(name)
         case "запомни команду", "remember command": return .record(name)
         case "измени сценарий", "edit routine": return .edit(name)
         case "удали сценарий", "delete routine": return .remove(name)

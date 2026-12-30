@@ -381,6 +381,14 @@ def stage(app: Path, cache: Path, root: Path = ROOT) -> Path:
             tar.extractall(brain, members=members, filter="data")
         else:
             tar.extractall(brain, members=members)  # noqa: S202 (members checked above)
+    # Ship the native recognizer, never the user's downloaded weights.
+    tiny = Path(os.environ.get("MONSEE_TINYASR_DIR", Path.home() / "Library/Application Support/Monsee/tinyasr"))
+    library = tiny / "lib/libtinyasr.dylib"
+    license_file = tiny / "src/LICENSE"
+    if not library.is_file() or not license_file.is_file():
+        raise SystemExit("Build TinyASR first with scripts/install-tinyasr.sh")
+    shutil.copy2(library, brain / "python/lib/libtinyasr.dylib")
+    shutil.copy2(license_file, brain / "TinyASR-LICENSE")
     py = brain / PY_REL
     log(f"runtime unpacked: {subprocess.run([py, '--version'], capture_output=True, text=True).stdout.strip()}")
 

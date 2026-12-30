@@ -1662,6 +1662,11 @@ final class AppState: ObservableObject {
     private func handleScenarioInput(_ text: String) -> Bool {
         let request = ScenarioRequest.parse(text)
         if let recording = scenarioDraft {
+            if ["очисти шаги", "clear steps"].contains(SpokenTask.bare(text)) {
+                scenarioDraft?.steps.removeAll()
+                publishControlReply(spoken("Шаги черновика очищены.", "Draft steps cleared."))
+                return true
+            }
             if MonseeControl.resolve(text) == .forgetConversation { return false }
             if SpokenTask.refuses(text) {
                 scenarioDraft = nil
@@ -1734,7 +1739,14 @@ final class AppState: ObservableObject {
             }
             stop()
             resumeFromStop()
-            scenarioDraft = ScenarioDraft(name: previous?.name ?? name, previous: previous)
+            scenarioDraft = ScenarioDraft(name: previous?.name ?? name, previous: previous, steps: previous?.steps ?? [])
+            if let previous {
+                let steps = previous.steps.map(scenarioStepName).enumerated().map { "\($0.offset + 1). \($0.element)" }
+                publishControlReply(steps.joined(separator: "\n") + spoken(
+                    "\nДобавьте шаг, скажите «Убери последний шаг», «Очисти шаги» или «Сохрани сценарий».",
+                    "\nAdd a step, say Remove last step, Clear steps, or Save routine."))
+                return true
+            }
             publishControlReply(spoken("Записываю «\(name)». Диктуйте шаги по одному. В конце скажите «Сохрани сценарий».",
                                        "Recording “\(name)”. Dictate steps one at a time. Say Save routine when finished."))
         case .remove(let name):
@@ -1745,12 +1757,17 @@ final class AppState: ObservableObject {
             confirmMemoryChange(spoken("Удалить сценарий «\(item.name)»?", "Delete the routine “\(item.name)”?")) { state in
                 try state.memory.changeScenario(nil, replacing: item)
             }
-        case .run(let name):
+        case .run(let name), .review(let name):
             guard let item = saved.first(where: { $0.key == MemoryStore.Scenario.key(name) }) else {
                 showProblem(spoken("Такой сценарий не найден.", "That routine was not found."))
                 return true
             }
-            beginLocalRequest { await $0.runScenario(item) }
+            if case .review = request {
+                let steps = item.steps.map(scenarioStepName).enumerated().map { "\($0.offset + 1). \($0.element)" }
+                publishControlReply(([item.name] + steps).joined(separator: "\n"))
+            } else {
+                beginLocalRequest { await $0.runScenario(item) }
+            }
         case .finish:
             showProblem(spoken("Запись сценария не начата.", "No routine recording is active."))
         }
@@ -2207,11 +2224,10 @@ final class AppState: ObservableObject {
         }
         toolbarSearch = (target.searched, target.reused, resolved.2)
         let window = resolved.1
-        var ok = await runInstant("click \(point.x) \(point.y)", clickTarget: process, clickValidator: {
+        let ok = await runInstant("click \(point.x) \(point.y)", clickTarget: process, clickValidator: {
             guard let current = Self.focusedActionWindow(pid: pid), window.matches(current.element) else { return false }
             return target.evidence.isCurrent(in: current)
         })
-        if !ok, target.evidence.press() { ok = true }
         guard !Task.isCancelled else { return }
         if ok, rememberInterfaceRoutes, !target.reused, !application.isEmpty, !version.isEmpty, let route = target.route {
             try? memory.rememberInterfaceRoute(route)
@@ -2348,8 +2364,8 @@ final class AppState: ObservableObject {
                                    problem: false, describe: false)
             return
         }
-        var ok = await runInstant("click \(found.x) \(found.y)", clickTarget: clickTarget, clickValidator: validateClick)
-        if !ok, accessibility?.press() == true { ok = true }
+        let ok = await runInstant("click \(found.x) \(found.y)", clickTarget: clickTarget, clickValidator: validateClick)
+        guard !Task.isCancelled else { return }
         if ok, contact, !Task.isCancelled {
             recentContact = ContactClarification(names: [found.text], target: clickTarget, window: resolution.1,
                                                   safariPosition: resolution.2, requiresSafariPosition: safari,
@@ -2359,7 +2375,7 @@ final class AppState: ObservableObject {
             lead: ok
                 ? spoken("Нажал: \(found.text).", "Clicked \(found.text).")
                 : spoken("Не получилось нажать: \(found.text).", "Could not click \(found.text)."),
-            problem: !ok, describe: !contact || !ok
+            problem: !ok, describe: !ok
         )
     }
 
@@ -3266,7 +3282,18 @@ final class AppState: ObservableObject {
     }
 
     private var offeredMessages = Set<String>()
-    private var replyDraft: (message: SelectedMessage.Receipt, source: SelectedMessage.Source, expires: ContinuousClock.Instant, body: String?)?
+    private var draftExpiry: Task<Void, Never>?
+    private var replyDraft: (message: SelectedMessage.Receipt, source: SelectedMessage.Source, expires: ContinuousClock.Instant, body: String?)? {
+        didSet {
+            draftExpiry?.cancel()
+            guard let deadline = replyDraft?.expires else { return }
+            draftExpiry = Task { [weak self] in
+                try? await Task.sleep(until: deadline, clock: .continuous)
+                guard !Task.isCancelled, self?.replyDraft?.expires == deadline else { return }
+                self?.replyDraft = nil
+            }
+        }
+    }
 
     private func readMessage(_ source: SelectedMessage.Source) async {
         let latest = source == .latestVisible
@@ -3343,6 +3370,11 @@ final class AppState: ObservableObject {
                   recording.message.matches(current.receipt) else {
                 await state.speakTaskOutcome(lead: state.spoken("Сообщение изменилось. Черновик отменён.",
                                                                "The message changed. Draft cancelled."),
+                                             problem: true, describe: false)
+                return
+            }
+            guard ContinuousClock.now < recording.expires, state.session?.permitsScreenTarget(pid: pid) == true else {
+                await state.speakTaskOutcome(lead: state.spoken("Время черновика истекло.", "Draft expired."),
                                              problem: true, describe: false)
                 return
             }
@@ -3728,6 +3760,7 @@ final class AppState: ObservableObject {
     func stop() { stop(clientAlreadyStopped: false) }
 
     private func stop(clientAlreadyStopped: Bool) {
+        invalidateObservation()
         overlay.model.answerConfirm(false)
         replyDraft = nil
         listedPreferences = nil
@@ -4157,6 +4190,23 @@ final class AppState: ObservableObject {
     private var knownMessages: [pid_t: String] = [:]
     private var knownDialogs = Set<String>()
     private var observationPrimed = false
+    private var observationJob: Task<Void, Never>?
+    private var observationGeneration = UUID()
+
+    private var canObserve: Bool {
+        observationEnabled && localOnly && disclosureAccepted && session?.observationAllowed == true
+            && !listening && !describing && !requestingAdvice && overlay.model.confirm == nil
+            && (label == .listening || label == .idle || label == .done) && activeRequest?.finished != false
+    }
+
+    private func invalidateObservation() {
+        observationGeneration = UUID()
+        observationJob?.cancel()
+        observationJob = nil
+        knownMessages.removeAll()
+        seenObservation.removeAll()
+        observationPrimed = false
+    }
 
     private func startObservation() {
         guard localOnly, observationEnabled, observationTimer == nil else { return }
@@ -4168,6 +4218,7 @@ final class AppState: ObservableObject {
     }
 
     private func stopObservation() {
+        invalidateObservation()
         observationTimer?.invalidate()
         observationTimer = nil
         observationPrimed = false
@@ -4178,21 +4229,38 @@ final class AppState: ObservableObject {
     }
 
     private func pollObservation() {
-        guard observationEnabled, localOnly, label != .paused else { return }
+        guard observationJob == nil, canObserve, let session else { return }
+        let generation = observationGeneration
+        let pid = Self.activeScreenApplication()?.pid
+        let pids = Self.onScreenAppPIDs().filter { session.permitsScreenTarget(pid: $0) }
         let downloadsDirectory = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
-        let names = (try? FileManager.default.contentsOfDirectory(
-            at: downloadsDirectory, includingPropertiesForKeys: nil
-        ))?.map(\.lastPathComponent) ?? []
+        observationJob = Task { [weak self, weak session] in
+            let snapshot = await Task.detached(priority: .utility) {
+                let names = try? FileManager.default.contentsOfDirectory(atPath: downloadsDirectory.path)
+                let dialogs = pids.flatMap { Self.visibleDialogs(pid: $0) }
+                let message = pid.flatMap { pids.contains($0) ? SelectedMessage.read(pid: $0, source: .latestVisible) : nil }
+                return (names, dialogs, message)
+            }.value
+            guard let self, self.observationGeneration == generation else { return }
+            self.observationJob = nil
+            guard !Task.isCancelled, self.canObserve, self.session === session,
+                  Self.activeScreenApplication()?.pid == pid,
+                  pids.allSatisfy({ session?.permitsScreenTarget(pid: $0) == true }) else { return }
+            self.consumeObservation(snapshot.0, dialogs: snapshot.1, message: snapshot.2,
+                                    pid: pid, downloadsDirectory: downloadsDirectory)
+        }
+    }
+
+    private func consumeObservation(_ listing: [String]?, dialogs: [ScreenWatch.DialogSighting],
+                                    message: SelectedMessage?, pid: pid_t?, downloadsDirectory: URL) {
+        let names = listing ?? Array(knownDownloads.union(knownIncomplete))
         let downloads = ScreenWatch.completedDownloads(in: names)
         let incomplete = ScreenWatch.incompleteDownloads(in: names)
-        let pid = Self.activeScreenApplication()?.pid
-        let dialogs = Self.onScreenAppPIDs().flatMap { Self.visibleDialogs(pid: $0) }
-        let message = pid.flatMap { SelectedMessage.read(pid: $0, source: .latestVisible)?.text }
         if !observationPrimed {
             knownDownloads = Set(downloads)
             knownIncomplete = Set(incomplete)
             knownDialogs = Set(dialogs.map { ScreenWatch.dialogKey(pid: $0.pid, title: $0.spokenText) })
-            if let pid, let message { knownMessages[pid] = message }
+            if let pid, let message { knownMessages[pid] = message.receipt.fingerprint }
             observationPrimed = true
             return
         }
@@ -4216,11 +4284,11 @@ final class AppState: ObservableObject {
         }
         knownDialogs = Set(dialogs.map { ScreenWatch.dialogKey(pid: $0.pid, title: $0.spokenText) })
         if let pid, let message {
-            if let previous = knownMessages[pid], message != previous {
-                announceObservation(ScreenWatch.messageKey(pid: pid, text: message),
-                                    spoken("Новое сообщение. ", "New message. ") + message)
+            if let previous = knownMessages[pid], message.receipt.fingerprint != previous {
+                announceObservation(ScreenWatch.messageKey(pid: pid, text: message.receipt.fingerprint),
+                                    spoken("Новое сообщение. ", "New message. ") + message.text)
             }
-            knownMessages[pid] = message
+            knownMessages[pid] = message.receipt.fingerprint
         }
     }
 
@@ -4239,6 +4307,7 @@ final class AppState: ObservableObject {
     }
 
     private func announceObservation(_ key: String, _ text: String) {
+        if seenObservation.count >= 256 { seenObservation.removeAll() }
         guard seenObservation.insert(key).inserted else { return }
         publishControlReply(text)
     }
@@ -4253,7 +4322,7 @@ final class AppState: ObservableObject {
         return windows.compactMap { window in
             let dialog = window.role == "AXDialog" || window.subrole == "AXDialog" || window.role == "AXSheet"
                 || window.subrole == "AXSystemDialog" || window.role == "AXSystemDialog"
-            guard dialog else { return nil }
+            guard dialog, !window.isSecure else { return nil }
             var buttons: [String] = []
             var hasTextField = false
             var hasFileBrowser = false
@@ -4262,6 +4331,7 @@ final class AppState: ObservableObject {
             var seen = 0
             while let node = stack.popLast(), seen < 80 {
                 seen += 1
+                if node.isSecure { continue }
                 if node.role == "AXButton" {
                     let name = [node.title, node.label, node.value].compactMap { $0 }.first { !$0.isEmpty } ?? ""
                     if !name.isEmpty { buttons.append(name) }

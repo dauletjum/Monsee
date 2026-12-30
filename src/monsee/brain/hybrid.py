@@ -338,7 +338,12 @@ class HybridPlanner:
             plan = await cloud_plan(messages, frame)
         except Exception:
             plan = None
-        if brain._stopping() or brain._frames_held_now() or brain.frontmost_app() != app:
+        if brain._stopping():
+            self.cloud_active = False
+            return None
+        if (brain._frames_held_now() or brain.frontmost_app() != app
+                or (brain.frame_ready and not brain.frame_ready(frame))):
+            self.cloud_active = False
             brain.killswitch.trigger("screen target changed while GPT was planning")
             return None
         if plan is None:

@@ -58,7 +58,7 @@ struct SelectedMessage: Sendable {
             guard children.count == 1, let text = children.first, text.role == "AXStaticText" else { return nil }
             body = text
         }
-        return receipt(pid: pid, process: process, window: window, body: body, viewport: viewport, rowID: rowID)
+        return receipt(pid: pid, process: process, window: window, body: body, viewport: viewport, rowID: rowID, author: author(in: row))
     }
 
     /// Last visible message in a chat that has a composer and a message list,
@@ -79,9 +79,28 @@ struct SelectedMessage: Sendable {
             guard let bodyFrame = body.frame, !bodyFrame.isEmpty,
                   viewport.contains(CGPoint(x: bodyFrame.midX, y: bodyFrame.midY)) else { continue }
             if let found = receipt(pid: pid, process: process, window: window, body: body, viewport: viewport,
-                                   rowID: body.identifier.isEmpty ? body.role : body.identifier) {
+                                   rowID: body.identifier.isEmpty ? body.role : body.identifier, author: author(in: row)) {
                 return found
             }
+        }
+        return nil
+    }
+
+    // Only explicitly attributed names count. A link or the first line
+    // of the message may be unrelated to the sender.
+    private static func author(in row: AXNode) -> String? {
+        var pending = [row]
+        for _ in 0..<48 {
+            guard let node = pending.popLast() else { break }
+            guard !node.isSecure, !node.isText else { continue }
+            let key = (node.string("AXDOMIdentifier") ?? node.identifier).lowercased()
+            if ["message-username", "message-author", "sender-name", "author-name"].contains(where: {
+                key == $0 || key.hasPrefix($0 + "-")
+            }) {
+                if let name = [node.value, node.title, node.label].compactMap({ $0 })
+                    .first(where: { !$0.isEmpty && $0.count <= 100 && !$0.contains("\n") }) { return name }
+            }
+            pending.append(contentsOf: node.children.reversed())
         }
         return nil
     }
@@ -102,7 +121,7 @@ struct SelectedMessage: Sendable {
     }
 
     private static func receipt(
-        pid: pid_t, process: ProcessIdentity, window: AXNode, body: AXNode, viewport: CGRect, rowID: String
+        pid: pid_t, process: ProcessIdentity, window: AXNode, body: AXNode, viewport: CGRect, rowID: String, author: String?
     ) -> Self? {
         guard !body.isSecure, let bodyFrame = body.frame, !bodyFrame.isEmpty,
               viewport.contains(CGPoint(x: bodyFrame.midX, y: bodyFrame.midY)) else { return nil }
@@ -121,8 +140,9 @@ struct SelectedMessage: Sendable {
                 pending.append(contentsOf: node.children.reversed())
             }
         }
-        let text = parts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, text.utf8.count <= 8_000 else { return nil }
+        let bodyText = parts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !bodyText.isEmpty, bodyText.utf8.count <= 8_000 else { return nil }
+        let text = author.flatMap { bodyText.hasPrefix($0) ? nil : $0 + ". " + bodyText } ?? bodyText
         let key = "latest|\(pid)|\(CFHash(window.element))|\(rowID)|\(text)"
         let fingerprint = SHA256.hash(data: Data(key.utf8)).description
         return Self(text: text, receipt: Receipt(process: process, window: window.element, fingerprint: fingerprint))

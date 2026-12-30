@@ -60,6 +60,10 @@ def model_dir() -> Path:
 
 
 def library_path() -> Path:
+    runtime = Path(sys.prefix)
+    bundled = runtime / "lib/libtinyasr.dylib"
+    if runtime.parent.name == "brain" and bundled.is_file():
+        return bundled
     return root() / "lib" / "libtinyasr.dylib"
 
 
@@ -118,7 +122,18 @@ def install(progress: Callable[[float], None] = lambda _: None) -> Path:
         data = gzip.decompress(gz_path.read_bytes())
         if sha and hashlib.sha256(data).hexdigest() != sha:
             raise TinyASRError(f"The downloaded file {name} is not the expected one. Try again.")
-        target.write_bytes(data)
+        if len(data) != size:
+            raise TinyASRError(f"Unexpected size for {name}. Try again.")
+        # Interrupted updates must not leave a partial model marked ready.
+        with tempfile.NamedTemporaryFile(dir=folder, delete=False) as output:
+            staged = Path(output.name)
+            try:
+                output.write(data)
+                output.flush()
+                staged.replace(target)
+            finally:
+                staged.unlink(missing_ok=True)
+        gz_path.unlink(missing_ok=True)
         progress(end)
     if not library_path().is_file():
         raise TinyASRError("TinyASR is not built. Run: scripts/install-tinyasr.sh")
