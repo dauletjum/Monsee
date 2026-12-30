@@ -50,7 +50,7 @@ enum PublicWebCheck {
         var sectionProbe: [String: Int]?
         let selected = Set((ProcessInfo.processInfo.environment["MONSEE_PUBLIC_WEB_CASES"] ?? "")
             .split(separator: ",").map(String.init))
-        guard selected.isSubset(of: ["01", "02", "03", "04", "25", "26", "wiki-overview", "voice-correction"]) else {
+        guard selected.isSubset(of: ["01", "02", "03", "04", "25", "26", "wiki-overview", "voice-correction", "landscape"]) else {
             return ["passed": false, "blocked": "unknown_case_id"]
         }
         func shouldRun(_ id: String) -> Bool { selected.isEmpty || selected.contains(id) }
@@ -395,20 +395,23 @@ enum PublicWebCheck {
             record("26", site: "upload.wikimedia.org", status: "blocked", detail: "photo_or_capture_unavailable")
         }
 
-        if shouldRun("26") {
+        if shouldRun("26") || selected.contains("landscape") {
             let subjects: [(name: String, path: String, terms: [[String]])] = [
                 ("cat", "3/3a/Cat03.jpg", [["кош", "кот", "cat"], ["глаз", "eye"]]),
                 ("alpine_landscape", "thumb/3/3f/Fronalpstock_big.jpg/500px-Fronalpstock_big.jpg",
-                 [["гор", "mountain"], ["озер", "озёр", "вод", "lake"]]),
+                 [["гор", "mountain"], ["склон", "slope"], ["облак", "cloud"]]),
             ]
-            for subject in subjects {
+            for subject in subjects where !selected.contains("landscape") || subject.name == "alpine_landscape" {
                 let url = URL(string: "https://upload.wikimedia.org/wikipedia/commons/" + subject.path)!
                 guard await selectPhoto(url) else {
                     record("26", site: "upload.wikimedia.org", status: "blocked",
                            detail: "\(subject.name); photo_or_capture_unavailable")
                     continue
                 }
-                let (complete, elapsed) = await ask("Что изображено на этой фотографии?") {
+                let question = subject.name == "alpine_landscape"
+                    ? "Что изображено на этой фотографии? Опиши передний план и то, что находится за ним."
+                    : "Что изображено на этой фотографии?"
+                let (complete, elapsed) = await ask(question) {
                     !state.describing && state.answer != nil
                 }
                 let caption = normalized(state.answer ?? "")
@@ -416,9 +419,11 @@ enum PublicWebCheck {
                     alternatives.contains { caption.contains($0) }
                 }.count
                 let correct = complete && !state.answerIsProblem && facts == subject.terms.count
+                let relation = caption.contains("передн") && (caption.contains("за ним") || caption.contains("за передн") || caption.contains("задн") || caption.contains("вдали"))
                 record("26", site: "upload.wikimedia.org", status: correct ? "partial" : "failed",
-                       detail: "\(subject.name); selected_facts_\(facts)_of_\(subject.terms.count); relative_position_unchecked",
+                       detail: "\(subject.name); selected_facts_\(facts)_of_\(subject.terms.count); positions_mentioned_\(relation)",
                        time: elapsed)
+                if subject.name == "alpine_landscape" { rows[rows.count - 1]["public_photo_answer"] = state.answer ?? "" }
             }
         }
 

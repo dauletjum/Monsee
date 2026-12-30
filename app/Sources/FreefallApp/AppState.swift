@@ -3250,8 +3250,21 @@ final class AppState: ObservableObject {
                 }.value
                 if Self.activeScreenApplication()?.pid == app.pid { activePage = context }
             }
+            var picture = jpeg
+            if ScreenDescribe.isPictureQuestion(request), let app = Self.activeScreenApplication(),
+               let currentSession = session, currentSession.permitsScreenTarget(pid: app.pid),
+               let mapping = currentSession.screenMapping,
+               let region = await Task.detached(priority: .userInitiated, operation: {
+                   Self.focusedActionWindow(pid: app.pid).flatMap(ScreenDescribe.singlePictureRegion(window:))
+               }).value,
+               !Task.isCancelled, session === currentSession, currentSession.screenMapping == mapping,
+               Self.activeScreenApplication()?.pid == app.pid,
+               let fresh = currentSession.lastScreenJPEG,
+               let cropped = ScreenDescribe.cropPicture(fresh, region: region, mapping: mapping) {
+                picture = cropped
+            }
             try Task.checkCancellation()
-            let full = try await ScreenDescribe.stream(jpeg: jpeg, request: request, activePage: activePage) { [weak self] sentence in
+            let full = try await ScreenDescribe.stream(jpeg: picture, request: request, activePage: activePage) { [weak self] sentence in
                 guard !Task.isCancelled, let self else { return }
                 self.showSpokenAnswer(sentence)
                 self.answerIsProblem = problem
