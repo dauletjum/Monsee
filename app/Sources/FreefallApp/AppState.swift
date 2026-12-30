@@ -1313,7 +1313,7 @@ final class AppState: ObservableObject {
                 guard let self, let s, self.session === s else { return }
                 guard !self.listening || stop || SpokenTask.isStop(text) else { return }
                 if stop || SpokenTask.isStop(text) { self.stop() }
-                else { self.ask(SpokenTask.correctedOpening(text) ?? text, fromSpeech: true) }
+                else { self.ask(SpokenTask.finalUtterance(text), fromSpeech: true) }
             }
         }
         s.events.speechInterrupted = { [weak self, weak s] in
@@ -1666,6 +1666,15 @@ final class AppState: ObservableObject {
             if SpokenTask.refuses(text) {
                 scenarioDraft = nil
                 publishControlReply(spoken("Запись отменена.", "Recording cancelled."))
+            } else if ["прочитай шаги", "read steps", "повтори шаги"].contains(SpokenTask.bare(text)) {
+                let lines = recording.steps.map(scenarioStepName).enumerated().map { "\($0.offset + 1). \($0.element)" }
+                publishControlReply(lines.isEmpty ? spoken("Шагов пока нет.", "No steps yet.") : lines.joined(separator: "\n"))
+            } else if ["убери последний шаг", "удали последний шаг", "remove last step", "undo last step"].contains(SpokenTask.bare(text)) {
+                if let step = scenarioDraft?.steps.popLast() {
+                    publishControlReply(spoken("Убран шаг ", "Removed step ") + scenarioStepName(step))
+                } else {
+                    publishControlReply(spoken("Шагов пока нет.", "No steps yet."))
+                }
             } else if request == .finish {
                 guard !recording.steps.isEmpty else {
                     publishControlReply(spoken("Запись продолжается. Добавьте хотя бы один шаг.", "Recording continues. Add at least one step."))
@@ -3257,7 +3266,7 @@ final class AppState: ObservableObject {
     }
 
     private var offeredMessages = Set<String>()
-    private var replyDraft: (message: SelectedMessage.Receipt, source: SelectedMessage.Source, expires: ContinuousClock.Instant)?
+    private var replyDraft: (message: SelectedMessage.Receipt, source: SelectedMessage.Source, expires: ContinuousClock.Instant, body: String?)?
 
     private func readMessage(_ source: SelectedMessage.Source) async {
         let latest = source == .latestVisible
@@ -3284,7 +3293,7 @@ final class AppState: ObservableObject {
         if mayOfferInitiative, offeredMessages.insert(receipt.fingerprint).inserted {
             offerInitiative(spoken("Хотите продиктовать черновик ответа?", "Would you like to dictate a reply draft?"),
                             after: outcome) { state in
-                state.replyDraft = (receipt, source, ContinuousClock.now + .seconds(60))
+                state.replyDraft = (receipt, source, ContinuousClock.now + .seconds(60), nil)
                 state.publishControlReply(state.spoken("Продиктуйте черновик или скажите «отмена».",
                                                         "Dictate your draft or say Cancel."))
             }
@@ -3301,9 +3310,28 @@ final class AppState: ObservableObject {
             return true
         }
         if MonseeControl.resolve(text) == .forgetConversation { return false }
+        var body = text
+        if let saved = recording.body {
+            let command = SpokenTask.bare(text)
+            if ["отправь", "отправь черновик", "отправь сообщение", "send", "send draft", "send message"].contains(command) {
+                publishControlReply(spoken("Автоотправка черновика отключена до проверки. Ничего не отправлено.",
+                                           "Draft sending is disabled pending review. Nothing was sent."))
+                if ContinuousClock.now < recording.expires { replyDraft = recording }
+                return true
+            }
+            if ["прочитай черновик", "повтори черновик", "read draft", "repeat draft"].contains(command) {
+                body = saved
+            } else if let edit = text.wholeMatch(of: #/(?i)(замени черновик на|исправь черновик на|добавь к черновику|replace draft with|append to draft)\s+(.+)/#) {
+                let append = ["добавь к черновику", "append to draft"].contains(edit.1.lowercased())
+                body = (append ? saved + " " : "") + String(edit.2)
+            } else {
+                return false
+            }
+        }
+        let content = body
         let pid = recording.message.process.pid
         guard ContinuousClock.now < recording.expires, Self.activeScreenApplication()?.pid == pid,
-              session?.permitsScreenTarget(pid: pid) == true, text.count <= 2_000 else {
+              session?.permitsScreenTarget(pid: pid) == true, content.count <= 2_000 else {
             showProblem(spoken("Черновик отменён. Снова прочитайте сообщение.",
                                "Draft cancelled. Read the message again."))
             return true
@@ -3318,7 +3346,9 @@ final class AppState: ObservableObject {
                                              problem: true, describe: false)
                 return
             }
-            await state.speakTaskOutcome(lead: state.spoken("Черновик: \(text)", "Draft: \(text)"),
+            state.replyDraft = (recording.message, recording.source, recording.expires, content)
+            await state.speakTaskOutcome(lead: state.spoken("Черновик: \(content). Скажите «Замени черновик на», «Добавь к черновику» или «Отмена».",
+                                                            "Draft: \(content). Say Replace draft with, Append to draft, or Cancel."),
                                          problem: false, describe: false)
         }
         return true
@@ -3873,7 +3903,7 @@ final class AppState: ObservableObject {
         beginAudioCapture(requiresLive: true)
         do { try mic.start() } catch {
             endAudioCapture()
-            overlay.model.showError("Microphone unavailable")
+            overlay.model.showError(spoken("Микрофон недоступен", "Microphone unavailable"))
             return
         }
         live = true
@@ -3927,7 +3957,7 @@ final class AppState: ObservableObject {
             if overlay.model.confirm == nil { overlay.model.set(state: .listening) }
         } catch {
             endAudioCapture()
-            overlay.model.showError("Microphone unavailable")
+            overlay.model.showError(spoken("Микрофон недоступен", "Microphone unavailable"))
             speakNow(spoken("Микрофон недоступен", "Microphone unavailable"))
         }
     }

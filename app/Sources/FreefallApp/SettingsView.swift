@@ -51,7 +51,10 @@ struct SettingsView: View {
     @ViewState private var askHybridConsent = false
     @ViewState private var helperPermissions: InputReadiness.Permissions?
 
-    init(state: AppState, pane: Pane = .general) {
+    let finishSetup: (() -> Void)?
+
+    init(state: AppState, pane: Pane = .general, finishSetup: (() -> Void)? = nil) {
+        self.finishSetup = finishSetup
         self.state = state
         _pane = ViewState(initialValue: pane)
     }
@@ -64,6 +67,65 @@ struct SettingsView: View {
     @ViewState var removeNotesApp: String?
 
     var body: some View {
+        if let finishSetup {
+            setup(finishSetup)
+        } else {
+            preferences
+        }
+    }
+
+    private func setup(_ finish: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading) {
+            Text(state.spoken("Настройка Monsee", "Set up Monsee")).font(.title.bold())
+                .accessibilityAddTraits(.isHeader)
+            Picker("Язык / Language", selection: Binding(get: { state.spoken("ru", "en") }, set: {
+                state.voiceLanguage = $0
+                state.brainSettingsChanged()
+            })) {
+                Text("Русский").tag("ru")
+                Text("English").tag("en")
+            }.pickerStyle(.segmented)
+            Form {
+                permissionsSection
+                Section {
+                    MonseeModelStatus(russian: state.spoken("ru", "en") == "ru")
+                    Text(state.spoken("Экран и голос обрабатываются на Mac. Для автоматического планирования GPT нужно отдельное согласие.",
+                                      "Screen and voice processing runs on this Mac. Automatic GPT planning requires separate consent."))
+                }
+                SpeechRecognitionSection(state: state)
+                Section {
+                    Button(state.spoken("Проверить голос", "Test voice")) {
+                        state.playTestReply(state.spoken("Monsee готов говорить.", "Monsee is ready to speak."))
+                    }
+                    LabeledContent(state.spoken("Удерживайте для записи", "Hold to talk")) {
+                        ShortcutRecorder(current: state.companion.talk, others: [state.companion.stop, state.companion.open],
+                                         clearable: false) { if let key = $0 { state.companion.talk = key } }
+                    }
+                    if let note = state.talkMovedNote { Text(note) }
+                    Text(state.spoken("Чтобы остановить всё, дважды нажмите Escape.", "Press Escape twice to stop everything."))
+                }
+            }.formStyle(.grouped)
+            HStack {
+                Button(state.spoken("Стоп", "Stop")) { state.stop() }
+                Spacer()
+                Button(state.spoken("Готово", "Finish")) { completeSetup(finish) }
+                Button(state.spoken("Готово и описать экран", "Finish and describe screen")) {
+                    completeSetup(finish)
+                    state.ask(state.spoken("Опиши экран", "Describe this screen"))
+                }.disabled(helperPermissions?.screenRecordingWorks != true)
+            }
+        }.padding(24).frame(width: 610, height: 610)
+    }
+
+    private func completeSetup(_ finish: () -> Void) {
+        state.testVoice?.stop()
+        state.acceptDisclosure()
+        state.onboarded = true
+        state.onboardingResumeStep = nil
+        finish()
+    }
+
+    private var preferences: some View {
         NavigationSplitView {
             List(Pane.visible, selection: $pane) { p in
                 if MonseeApp.active {
@@ -458,8 +520,7 @@ struct SettingsView: View {
 
     var safety: some View { Form { safetySection } }
 
-    var privacy: some View {
-        Form {
+    private var permissionsSection: some View {
             Section(header: FormHeader(state.spoken("Настройка с помощником", "Setup with a helper"))) {
                 let granted = helperPermissions ?? state.currentPermissions()
                 Text(state.spoken(
@@ -494,14 +555,19 @@ struct SettingsView: View {
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 refreshHelperPermissions()
             }
+    }
+
+    var privacy: some View {
+        Form {
+            permissionsSection
             Section(header: FormHeader(state.spoken("Область анализа", "Capture area"))) {
                 Picker(state.spoken("Анализировать", "Capture"), selection: $state.captureMode) {
                     Text(state.spoken("Весь экран", "Whole screen")).tag(CaptureMode.screen)
                     Text(state.spoken("Одно приложение", "One application")).tag(CaptureMode.app)
                 }
                 if state.captureMode == .app {
-                    Picker("App to share", selection: $state.privateApp) {
-                        Text("Pick an app").tag("")
+                    Picker(state.spoken("Приложение для анализа", "App to share"), selection: $state.privateApp) {
+                        Text(state.spoken("Выберите приложение", "Pick an app")).tag("")
                         ForEach(Self.appChoices(state.privateApp), id: \.self) { Text($0).tag($0) }
                     }
                 }
@@ -562,22 +628,22 @@ struct SettingsView: View {
 
     var shortcuts: some View {
         Form {
-            Section(header: FormHeader("Keys")) {
-                LabeledContent("Push to talk (hold)") {
+            Section(header: FormHeader(state.spoken("Клавиши", "Keys"))) {
+                LabeledContent(state.spoken("Удерживать для записи", "Push to talk (hold)")) {
                     ShortcutRecorder(current: state.companion.talk, others: [state.companion.stop, state.companion.open],
                                      clearable: false) { s in
                         if let s { state.companion.talk = s }
                     }
                 }
-                LabeledContent("Open the command box") {
+                LabeledContent(state.spoken("Открыть окно команд", "Open the command box")) {
                     ShortcutRecorder(current: state.companion.open, others: [state.companion.talk, state.companion.stop],
                                      clearable: true) { s in
                         state.companion.open = s
                     }
                 }
                 if let note = state.openShortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
-                LabeledContent("Stop everything") { Keycap(text: "Esc Esc") }
-                LabeledContent("Also stop with") {
+                LabeledContent(state.spoken("Остановить всё", "Stop everything")) { Keycap(text: "Esc Esc") }
+                LabeledContent(state.spoken("Дополнительная остановка", "Also stop with")) {
                     ShortcutRecorder(current: state.companion.stop, others: [state.companion.talk, state.companion.open],
                                      clearable: true) { s in
                         state.companion.stop = s

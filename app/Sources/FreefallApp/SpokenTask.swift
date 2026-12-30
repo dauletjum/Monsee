@@ -176,8 +176,18 @@ enum SpokenTask {
         ["нет", "no", "отмена", "не надо", "cancel"].contains(bare(text))
     }
 
+    static func finalUtterance(_ text: String) -> String {
+        switch bare(text) {
+        case "подожди прочитай только последнее", "подожди, прочитай только последнее", "прочитай только последнее":
+            return "прочитай последнее сообщение"
+        case "wait read only the last one", "wait, read only the last one", "read only the last one":
+            return "read the last message"
+        default: return correctedOpening(text) ?? text
+        }
+    }
+
     static func isStop(_ text: String) -> Bool {
-        ["stop", "стоп", "остановись", "отмени задачу", "cancel task"].contains(bare(text))
+        ["stop", "стоп", "подожди", "wait", "остановись", "отмени задачу", "cancel task"].contains(bare(text))
     }
 
     /// Only dispatch a single literal action. A URL or an app name quoted in

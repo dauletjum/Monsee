@@ -471,6 +471,10 @@ enum AppWindows {
         var title = MonseeApp.name
         switch name {
         case "onboarding":
+            if state.localOnly {
+                view = AnyView(SettingsView(state: state, finishSetup: onboardingDone))
+                break
+            }
             // A first run picks up where it left off (a relaunch for Screen
             // Recording); Run onboarding again starts from the agent page.
             let flow = state.onboarded ? OnboardingFlow()
@@ -481,7 +485,7 @@ enum AppWindows {
             style.insert(.fullSizeContentView)
         case "settings":
             view = AnyView(SettingsView(state: state))
-            title = "Settings"
+            title = state.spoken("Настройки", "Settings")
             style.insert(.fullSizeContentView)
         case "history":
             view = AnyView(HistoryView(state: state))

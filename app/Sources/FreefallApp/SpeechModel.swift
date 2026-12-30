@@ -119,17 +119,19 @@ struct SpeechRecognitionSection: View {
     @StateObject private var models = SpeechModels()
 
     var body: some View {
-        Section(header: FormHeader("Speech recognition")) {
-            Picker("Understand speech with", selection: $state.speechModel) {
-                Text("Cloud").tag("")
-                ForEach(LocalSpeechModel.all.filter { models.state($0.id) == .ready || $0.id == state.speechModel }) {
-                    Text($0.name + " (on this Mac)").tag($0.id)
+        Section(header: FormHeader(state.spoken("Распознавание речи", "Speech recognition"))) {
+            Picker(state.spoken("Распознавать с помощью", "Understand speech with"), selection: Binding(
+                get: { state.localOnly && state.speechModel.isEmpty ? LocalSpeechModel.defaultID : state.speechModel },
+                set: { state.speechModel = $0 })) {
+                if !state.localOnly { Text("Cloud").tag("") }
+                ForEach(LocalSpeechModel.all.filter { ($0.isDefault && state.localOnly) || models.state($0.id) == .ready || $0.id == state.speechModel }) {
+                    Text($0.name + state.spoken(" (на Mac)", " (on this Mac)")).tag($0.id)
                 }
             }
             Text(note).font(T.callout).foregroundStyle(P.ink2)
         }
         .onAppear { models.refresh() }
-        Section(header: FormHeader("Models on this Mac")) {
+        Section(header: FormHeader(state.spoken("Модели на Mac", "Models on this Mac"))) {
             if models.available {
                 if models.needsRuntime {
                     Text("On-device speech is not part of this brain. For a source install with Python 3.12 or 3.13, run make app in the project folder.")
@@ -152,29 +154,33 @@ struct SpeechRecognitionSection: View {
                 switch models.state(m.id) {
                 case .checking, .unavailable: ProgressView().controlSize(.small)
                 case .missing, .failed:
-                    Button("Download") { models.install(m.id) { state.speechModel = m.id } }
+                    Button(state.spoken("Загрузить", "Download")) { models.install(m.id) { state.speechModel = m.id } }
                         .disabled(models.working != nil || models.needsRuntime)
                 case .downloading(let p):
                     ProgressView(value: p).frame(width: 110)
                     Text("\(Int(p * 100)) %").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2)
-                    Button("Cancel") { models.cancel() }
+                    Button(state.spoken("Отмена", "Cancel")) { models.cancel() }
                 case .ready:
-                    if state.speechModel == m.id { Text("In use").font(T.caption).foregroundStyle(P.landed) }
-                    Button("Remove") {
+                    if state.speechModel == m.id { Text(state.spoken("Используется", "In use")).font(T.caption).foregroundStyle(P.landed) }
+                    Button(state.spoken("Удалить", "Remove")) {
                         if state.speechModel == m.id { state.speechModel = "" }
                         models.remove(m.id)
                     }
                     .disabled(models.working != nil)
                 }
             }
-            Text(m.note).font(T.callout).foregroundStyle(P.ink2)
+            if !state.localOnly { Text(m.note).font(T.callout).foregroundStyle(P.ink2) }
             if case .failed(let why) = models.state(m.id) { Text(why).font(T.callout).foregroundStyle(.red) }
             if let why = models.removalErrors[m.id] { Text(why).font(T.callout).foregroundStyle(.red) }
         }
     }
 
     var note: String {
-        state.speechModel.isEmpty
+        if state.localOnly {
+            return state.spoken("Запись распознаётся на Mac. Загрузите нужную модель перед работой без сети.",
+                                "Speech stays on this Mac. Download your model before working offline.")
+        }
+        return state.speechModel.isEmpty
             ? "Your voice goes to a cloud service. Download a model below (from Hugging Face) to transcribe on this Mac instead, with no key."
             : "Used for the talk keys. Your voice stays on this Mac; the text of what you say still goes to your model. Live mode stays off while a model here is in use, because it streams your voice to its model."
     }
