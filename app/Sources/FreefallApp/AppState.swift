@@ -2149,8 +2149,7 @@ final class AppState: ObservableObject {
         }
         var expectedApp: pid_t?
         if let section = SpokenTask.namedSection(request) {
-            let opened = await openSpokenApp(section.app)
-            guard opened else {
+            guard await openSpokenApp(section.app) == .opened else {
                 await speakTaskOutcome(lead: spoken("Не получилось открыть \(section.app).", "Could not open \(section.app)."),
                                        problem: true)
                 return
@@ -2162,19 +2161,21 @@ final class AppState: ObservableObject {
             return
         }
         if let app = SpokenTask.appToOpen(request) {
-            if await openSpokenApp(app) {
+            let result = await openSpokenApp(app)
+            guard !Task.isCancelled else { return }
+            if result == .opened {
                 if SpokenTask.namedClick(request) == nil {
                     await speakTaskOutcome(lead: spoken("Открыл \(app).", "Opened \(app)."), problem: false, describe: false)
                     return
                 }
                 expectedApp = Self.activeScreenApplication()?.pid
                 freshFrameAfter = Date()
-            } else if SpokenTask.namedClick(request) == nil {
+            } else if result == .notInstalled, SpokenTask.namedClick(request) == nil {
                 await runNamedAction([app], pageLabels: [], openingSection: true, similar: true,
                                      contact: false, expectedApp: nil)
                 return
             } else {
-                await speakTaskOutcome(lead: spoken("Не получилось открыть \(app).", "Could not open \(app)."),
+                await speakTaskOutcome(lead: spoken("Не удалось подтвердить открытие \(app).", "Could not verify opening \(app)."),
                                        problem: true)
                 return
             }
@@ -2185,14 +2186,25 @@ final class AppState: ObservableObject {
                              contact: SpokenTask.namedContact(request) != nil, expectedApp: expectedApp)
     }
 
-    private func openSpokenApp(_ name: String) async -> Bool {
-        let safe = name.replacingOccurrences(of: "\"", with: "")
-        guard !safe.isEmpty, await runInstant("open \"\(safe)\"") else { return false }
-        _ = await waitUntil(timeout: 2) {
-            guard let app = Self.activeScreenApplication() else { return false }
-            return app.app.bundleIdentifier != Bundle.main.bundleIdentifier
+    private enum LaunchResult { case opened, notInstalled, unverified }
+
+    private func openSpokenApp(_ name: String) async -> LaunchResult {
+        guard !name.isEmpty, !name.contains("\""), !name.contains("/") else { return .unverified }
+        let target = await Task.detached(priority: .userInitiated) {
+            Apps.find(name)?.bundleURL ?? {
+                guard case .app(let path)? = ApplicationNames.spoken(name) else { return nil }
+                return URL(fileURLWithPath: path)
+            }()
+        }.value
+        guard !Task.isCancelled else { return .unverified }
+        guard let target else { return .notInstalled }
+        guard let id = Bundle(url: target)?.bundleIdentifier, id != Bundle.main.bundleIdentifier,
+              await runInstant("open \"\(name)\"") else { return .unverified }
+        let verified = await waitUntil(timeout: 2) {
+            guard let front = Self.activeScreenApplication() else { return false }
+            return front.app.bundleIdentifier == id && self.session?.permitsScreenTarget(pid: front.pid) == true
         }
-        return true
+        return verified ? .opened : .unverified
     }
 
     private(set) var toolbarSearch: (visited: Int, reused: Bool, milliseconds: Double)?
@@ -2815,13 +2827,7 @@ final class AppState: ObservableObject {
             return
         }
         let ok = await runInstant(command, clickTarget: target)
-        let folderOpen: Bool = {
-            if case .downloads = job { return true }
-            if case .folder = job { return true }
-            return false
-        }()
-        let needsDescription = !ok || !folderOpen
-        await speakTaskOutcome(lead: ok ? done : failed, problem: !ok, describe: needsDescription)
+        await speakTaskOutcome(lead: ok ? done : failed, problem: !ok, describe: !ok)
     }
 
     private func currentWikipediaPage() async -> (pid_t, URL)? {
@@ -3583,7 +3589,7 @@ final class AppState: ObservableObject {
         }
         guard !Task.isCancelled else { return }
         do {
-            let lead = afterOutcome ? answer : nil
+            var lead = afterOutcome ? answer : nil
             let problem = answerIsProblem
             if let count = ScreenDescribe.searchResultCount(request),
                let app = Self.activeScreenApplication(), session?.permitsScreenTarget(pid: app.pid) == true {
@@ -3596,10 +3602,10 @@ final class AppState: ObservableObject {
                 }
             }
             if ScreenDescribe.isPageRead(request) {
-                if let app = Self.activeScreenApplication(),
+                if let app = Self.activeScreenApplication(), session?.permitsScreenTarget(pid: app.pid) == true,
                    let spokenPage = await Task.detached(priority: .userInitiated, operation: {
                        Self.focusedActionWindow(pid: app.pid).flatMap { ScreenDescribe.visiblePageText(window: $0) }
-                   }).value {
+                   }).value, Self.activeScreenApplication()?.pid == app.pid, session?.permitsScreenTarget(pid: app.pid) == true {
                     await speakTaskOutcome(lead: spokenPage, problem: false, describe: false)
                     return
                 }
@@ -3617,15 +3623,31 @@ final class AppState: ObservableObject {
                 }
             }
             var activePage: String?
+            let overview = ScreenDescribe.isOverview(request)
+            async let preview: String? = overview ? ScreenDescribe.prepare(jpeg, request: request) : nil
             if ScreenDescribe.isOverview(request), let app = Self.activeScreenApplication(),
                session?.permitsScreenTarget(pid: app.pid) == true {
-                let context = await Task.detached(priority: .userInitiated) {
-                    Self.focusedActionWindow(pid: app.pid).map { window in
+                let pid = app.pid
+                let name = app.app.localizedName ?? ""
+                let russian = ScreenDescribe.wantsRussian(request)
+                async let reading = Task.detached(priority: .userInitiated) {
+                    Self.focusedActionWindow(pid: pid).map { window in
                         [window.title, ScreenDescribe.visiblePageText(window: window, limit: 1000)]
                             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
                     }
                 }.value
-                if Self.activeScreenApplication()?.pid == app.pid { activePage = context }
+                if !afterOutcome, let first = await Task.detached(priority: .userInitiated, operation: {
+                    NativeScreenSummary.lead(pid: pid, name: name, russian: russian)
+                }).value, !Task.isCancelled, Self.activeScreenApplication()?.pid == pid,
+                   session?.observationAllowed == true, session?.permitsScreenTarget(pid: pid) == true {
+                    lead = first
+                    showSpokenAnswer(first)
+                }
+                let context = await reading
+                try Task.checkCancellation()
+                guard Self.activeScreenApplication()?.pid == pid, session?.permitsScreenTarget(pid: pid) == true,
+                      session?.observationAllowed == true else { throw URLError(.cannotLoadFromNetwork) }
+                activePage = context
             }
             var picture = jpeg
             if ScreenDescribe.isPictureQuestion(request), let app = Self.activeScreenApplication(),
@@ -3641,7 +3663,7 @@ final class AppState: ObservableObject {
                 picture = cropped
             }
             try Task.checkCancellation()
-            let full = try await ScreenDescribe.stream(jpeg: picture, request: request, activePage: activePage) { [weak self] sentence in
+            let full = try await ScreenDescribe.stream(jpeg: picture, request: request, activePage: activePage, preview: await preview, introduced: lead != nil && !afterOutcome) { [weak self] sentence in
                 guard !Task.isCancelled, let self else { return }
                 self.showSpokenAnswer(sentence)
                 self.answerIsProblem = problem

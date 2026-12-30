@@ -46,6 +46,11 @@ public enum ApplicationNames {
         if let exact = installed(name, directories: directories) { return exact }
         let query = name.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty, !query.contains("/"), !query.hasPrefix("~") else { return nil }
+        // Transcription aliases apply only to a complete application name.
+        // An exact installed name still wins over every alias.
+        let aliases = ["дискорд": "Discord", "телеграм": "Telegram", "телеграмм": "Telegram",
+                       "сафари": "Safari", "файндер": "Finder", "чат джипити": "ChatGPT", "чат gpt": "ChatGPT"]
+        if let alias = aliases[query.lowercased()] { return installed(alias, directories: directories) }
         let forms = spokenForms(query)
         let fm = FileManager.default
         var hits: [URL] = []

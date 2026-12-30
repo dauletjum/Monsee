@@ -195,6 +195,7 @@ async def classify(task: str):
             json={
                 "model": MODEL.split(":", 1)[1],
                 "stream": False,
+                "keep_alive": "30m",
                 "think": False,
                 "format": SCHEMA,
                 "options": {"temperature": 0, "num_predict": 180, "num_ctx": MONSEE_VISION_CONTEXT},
@@ -281,6 +282,8 @@ class HybridPlanner:
                     self.abstract = await classify(brain.task)
                 brief = Brief.parse(self.abstract, retry)
             route = self.abstract.get("route") if isinstance(self.abstract, dict) else "invalid"
+            if route not in FIELDS["route"]["enum"]:
+                route = "invalid"
             print(
                 f"hybrid stage=classify ms={int((time.monotonic() - started) * 1000)} route={route}",
                 file=sys.stderr,

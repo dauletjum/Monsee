@@ -169,26 +169,37 @@ enum ScreenDescribe {
     /// If the model rewrote an on-screen line into similar but wrong words,
     /// put the OCR line back.
     static func groundAnswer(_ answer: String, lines: [ScreenText]) -> String {
-        var out = answer
-        for line in lines where line.text.count >= 14 {
-            if out.range(of: line.text, options: .caseInsensitive) != nil { continue }
-            let sentences = out.components(separatedBy: CharacterSet(charactersIn: ".!?\n"))
-            for sentence in sentences {
-                let piece = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard piece.count >= 10, similar(piece, line.text) else { continue }
-                out = out.replacingOccurrences(of: piece, with: line.text)
-                break
-            }
+        guard !lines.isEmpty else { return answer }
+        let candidates = lines.filter { $0.confidence >= 0.7 && $0.text.count >= 14 }
+        var output = ""
+        var start = answer.startIndex
+        for end in answer.indices where ".!?\n".contains(answer[end]) || answer.index(after: end) == answer.endIndex {
+            let separator = ".!?\n".contains(answer[end])
+            let fragment = String(answer[start..<(separator ? end : answer.index(after: end))])
+            let piece = fragment.trimmingCharacters(in: .whitespaces)
+            let hits = candidates.lazy.filter { similar(piece, $0.text) }.prefix(2)
+            if piece.count >= 10, hits.count == 1, let hit = hits.first,
+               !candidates.contains(where: { $0.text.caseInsensitiveCompare(piece) == .orderedSame }) {
+                output += fragment.replacingOccurrences(of: piece, with: hit.text)
+            } else { output += fragment }
+            if separator { output.append(answer[end]) }
+            start = answer.index(after: end)
         }
-        return out
+        return output
     }
 
     static func similar(_ heard: String, _ seen: String) -> Bool {
-        let left = Set(heard.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0.count > 2 })
-        let right = Set(seen.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0.count > 2 })
-        guard left.count >= 2, right.count >= 2 else { return false }
-        let shared = left.intersection(right).count
-        return Double(shared) / Double(max(left.count, right.count)) >= 0.5 && heard.lowercased() != seen.lowercased()
+        // Never infer corrections to amounts, identifiers, dates or polarity.
+        guard !heard.contains(where: \.isNumber), !seen.contains(where: \.isNumber),
+              heard.rangeOfCharacter(from: CharacterSet(charactersIn: "$€₽£¥%+−@/")) == nil,
+              seen.rangeOfCharacter(from: CharacterSet(charactersIn: "$€₽£¥%+−@/")) == nil else { return false }
+        let a = heard.lowercased().split { !$0.isLetter }
+        let b = seen.lowercased().split { !$0.isLetter }
+        let markers: Set<Substring> = ["не", "нет", "ни", "без", "нельзя", "no", "not", "never", "without", "t"]
+        guard a != b, a.count >= 3, b.count >= 3, a.first == b.first, a.last == b.last,
+              a.filter(markers.contains) == b.filter(markers.contains) else { return false }
+        let shared = Set(a).intersection(b)
+        return shared.count >= 3 && shared.count * 5 >= max(a.count, b.count) * 3
     }
 
     static func wantsRussian(_ text: String) -> Bool {
@@ -596,7 +607,7 @@ enum ScreenDescribe {
         var parts: [String] = []
         let deadline = ProcessInfo.processInfo.systemUptime + 0.8
         while visited.count < 800, ProcessInfo.processInfo.systemUptime < deadline, let node = pending.popLast() {
-            guard visited.insert(node.element).inserted else { continue }
+            guard visited.insert(node.element).inserted, !node.isSecure else { continue }
             pending.append(contentsOf: node.children.reversed())
             guard node.role == "AXStaticText", let value = node.value?.trimmingCharacters(in: .whitespacesAndNewlines),
                   value.count >= 40 else { continue }
@@ -1156,12 +1167,18 @@ enum ScreenDescribe {
         return out as Data
     }
 
+    static func prepare(_ jpeg: Data, request: String) -> String {
+        let edge = wantsDetailed(request) || wantsExactRead(request) || isPictureQuestion(request) ? 1600 : 1280
+        let size = imageSize(jpeg)
+        return (max(size.width, size.height) <= edge ? jpeg : shrink(jpeg, maxEdge: edge)).base64EncodedString()
+    }
+
     /// Stream a full description from the local Ollama model. `onSentence`
     /// is called on the main actor as each sentence finishes.
-    static func stream(jpeg: Data, request: String, activePage: String? = nil, onSentence: @escaping @MainActor (String) async -> Void) async throws -> String {
+    static func stream(jpeg: Data, request: String, activePage: String? = nil, preview: String? = nil, introduced: Bool = false, onSentence: @escaping @MainActor (String) async -> Void) async throws -> String {
         let overview = isOverview(request)
         // A visual question always needs pixels. Avoid waiting for OCR before resizing.
-        async let prepared: String? = wantsExactRead(request) ? nil : shrink(jpeg, maxEdge: 1280).base64EncodedString()
+        async let prepared: String? = preview != nil || wantsExactRead(request) ? nil : prepare(jpeg, request: request)
         let lines = overview || isPictureQuestion(request) ? [] : await Task.detached(priority: .userInitiated) { readLines(jpeg) }.value
         try Task.checkCancellation()
         let size = imageSize(jpeg)
@@ -1169,10 +1186,14 @@ enum ScreenDescribe {
             await onSentence(spoken)
             return spoken
         }
-        let image = await prepared ?? shrink(jpeg, maxEdge: 1280).base64EncodedString()
+        let resized = await prepared
+        let image = preview ?? resized ?? prepare(jpeg, request: request)
         try Task.checkCancellation()
         let context = activePage.map { "\n<active_page_context>\($0)</active_page_context>" } ?? ""
-        let content = prompt(for: request) + context
+        let instruction = introduced ? (wantsRussian(request)
+            ? " Приложение и фокус уже объявлены. Начни с содержания окна, без повтора названия."
+            : " App and focus already announced. Start with the content without repeating the app name.") : ""
+        let content = prompt(for: request) + instruction + context
             + transcriptNote(lines: lines, russian: wantsRussian(request), imageWidth: size.width, imageHeight: size.height)
         // The generic OCR correction can replace an entire sentence with the
         // name of a row, dropping the values that were just compared.
@@ -1204,6 +1225,7 @@ enum ScreenDescribe {
         }
         var full = ""
         var spoken = ""
+        var overviewParts: [String] = []
         for try await line in bytes.lines {
             try Task.checkCancellation()
             guard let payload = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
@@ -1213,7 +1235,18 @@ enum ScreenDescribe {
             if repeatsPhrase(full) { break }
             // Speak phrases as they finish, never the first half of a word.
             let ready = finishedSentences(in: full, alreadySpoken: spoken)
-            if !overview, !ready.isEmpty, !alreadySaid(ready, spoken: spoken) {
+            if overview {
+                // Wait for whitespace after punctuation so that decimals stay intact.
+                if let boundary = full.range(of: #"[.!?…]\s+"#, options: [.regularExpression, .backwards]) {
+                    let prefix = String(full[..<boundary.upperBound])
+                    let sentences = newSentences(in: cleaned(prefix), already: []).sentences.prefix(3)
+                    for sentence in sentences.dropFirst(overviewParts.count) {
+                        overviewParts.append(sentence)
+                        await onSentence(sentence)
+                    }
+                    if overviewParts.count == 3 { break }
+                }
+            } else if !ready.isEmpty, !alreadySaid(ready, spoken: spoken) {
                 spoken += (spoken.isEmpty ? "" : " ") + ready
                 await onSentence(groundAnswer(ready, lines: groundingLines))
             }
@@ -1223,7 +1256,8 @@ enum ScreenDescribe {
         if overview {
             let summary = newSentences(in: unique, already: []).sentences.prefix(3).joined(separator: " ")
             guard !summary.isEmpty else { throw URLError(.cannotParseResponse) }
-            await onSentence(summary)
+            let parts = newSentences(in: unique, already: []).sentences.prefix(3)
+            for sentence in parts.dropFirst(overviewParts.count) { await onSentence(sentence) }
             return summary
         }
         let text = groundAnswer(unique, lines: groundingLines)
@@ -1282,7 +1316,8 @@ enum ScreenDescribe {
         if startsOver(text) || repeatsLines(text) { return true }
         let parts = text
             .replacingOccurrences(of: "\n", with: " ")
-            .split(whereSeparator: { ".!?…".contains($0) })
+            .replacingOccurrences(of: #"[.!?…](?=\s|$)"#, with: "\n", options: .regularExpression)
+            .split(separator: "\n")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
             .filter { $0.count >= 16 }
         var seen = Set<String>()
@@ -1307,7 +1342,8 @@ enum ScreenDescribe {
     static func uniqueSentences(_ text: String) -> String {
         let parts = text
             .replacingOccurrences(of: "\n", with: " ")
-            .split(whereSeparator: { ".!?…".contains($0) })
+            .replacingOccurrences(of: #"[.!?…](?=\s|$)"#, with: "\n", options: .regularExpression)
+            .split(separator: "\n")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         var seen = Set<String>()
@@ -1344,7 +1380,8 @@ enum ScreenDescribe {
     static func newSentences(in text: String, already: [String]) -> (sentences: [String], repeated: Bool) {
         let parts = text
             .replacingOccurrences(of: "\n", with: " ")
-            .split(whereSeparator: { ".!?…".contains($0) })
+            .replacingOccurrences(of: #"[.!?…](?=\s|$)"#, with: "\n", options: .regularExpression)
+            .split(separator: "\n")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { $0.count > 12 }
         func key(_ s: String) -> String {

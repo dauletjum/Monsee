@@ -85,7 +85,29 @@ enum SpokenTask {
     /// A longer sentence that only contains one of these words is left alone.
     static func direct(_ text: String) -> Direct? {
         let t = bare(text)
-        let exact: [(String, Direct)] = [
+        if let job = commands[t] { return job }
+        if single(text), !text.contains(where: { "«»\"".contains($0) }) {
+            let leads = ["покажи ", "зайди в ", "перейди в ", "открой ", "мне нужна ", "show me ", "go to ", "open "]
+            if let prefix = leads.first(where: t.hasPrefix) {
+                let target = String(t.dropFirst(prefix.count))
+                switch target {
+                case "загрузки", "папка загрузок", "папку загрузок", "папку загрузки", "скачанные файлы",
+                     "папка со скачанными документами", "папку со скачанными файлами", "папку со скачанными документами",
+                     "downloads", "downloads folder", "my downloads", "my downloads folder", "downloaded files":
+                    return .downloads
+                default:
+                    if let folder = commands["открой " + target] ?? commands["open " + target],
+                       case .folder = folder { return folder }
+                }
+            }
+            if ["зайди туда куда сохраняются загрузки", "покажи куда скачиваются файлы"].contains(t) { return .downloads }
+        }
+        if let name = renameName(text) { return .renameSelected(name) }
+        if let name = folderName(text) { return .makeFolder(name) }
+        return nil
+    }
+
+    private static let commands = Dictionary(uniqueKeysWithValues: [
             ("повтори", .repeatAnswer), ("повтори ответ", .repeatAnswer), ("repeat", .repeatAnswer),
             ("repeat that", .repeatAnswer), ("еще раз", .repeatAnswer), ("ещё раз", .repeatAnswer),
             ("прокрути вниз", .scrollDown), ("прокрутить вниз", .scrollDown), ("scroll down", .scrollDown),
@@ -135,12 +157,7 @@ enum SpokenTask {
             ("read the first two paragraphs", .readParagraphs(2)),
             ("прочитай текст с этого скриншота", .readScreenshot), ("прочитай текст на скриншоте", .readScreenshot),
             ("read the text on this screenshot", .readScreenshot), ("read the screenshot", .readScreenshot),
-        ]
-        if let job = exact.first(where: { $0.0 == t })?.1 { return job }
-        if let name = renameName(text) { return .renameSelected(name) }
-        if let name = folderName(text) { return .makeFolder(name) }
-        return nil
-    }
+    ] as [(String, Direct)])
 
     static func renameName(_ text: String) -> String? {
         let patterns = [
@@ -333,11 +350,11 @@ enum SpokenTask {
 
     static func openSpokenName(_ text: String) -> String? {
         guard single(text) else { return nil }
-        if let quoted = parts(text, lead + #"(?:open(?: app)?|открой(?: приложение)?)\s+"# + quoted + #"[.!]?$"#)?.first,
+        if let quoted = parts(text, lead + #"(?:open(?: app)?|launch(?: app)?|запусти(?: приложение)?|открой(?: приложение)?)\s+"# + quoted + #"[.!]?$"#)?.first,
            !quoted.contains("/") {
             return quoted
         }
-        guard let name = parts(text, lead + #"(?:open(?: app)?|открой(?: приложение)?)\s+([\p{L}\p{M}\d][\p{L}\p{M}\d .'+-]{0,59})[.!]?$"#)?.first
+        guard let name = parts(text, lead + #"(?:open(?: app)?|launch(?: app)?|запусти(?: приложение)?|открой(?: приложение)?)\s+([\p{L}\p{M}\d][\p{L}\p{M}\d .'+-]{0,59})[.!]?$"#)?.first
         else { return nil }
         let trimmed = spokenName(name)
         let blocked = ["браузер", "browser", "the browser", "ссылку", "link", "url"]

@@ -5,6 +5,23 @@ import FreefallClient
 
 /// A short Accessibility summary that can be spoken before the vision model answers.
 enum NativeScreenSummary {
+    // The production lead contains only the verified application and focus
+    // role. Never read a field value or reuse a summary from another window.
+    static func lead(pid: pid_t, name: String, russian: Bool) -> String? {
+        let app = AXNode.application(pid: pid)
+        AXUIElementSetMessagingTimeout(app.element, 0.08)
+        guard !name.isEmpty, let focus = app.focused, focus.pid == pid, !focus.isSecure else { return nil }
+        let role: String
+        switch focus.role {
+        case "AXButton": role = russian ? "В фокусе кнопка." : "A button has focus."
+        case "AXTextField", "AXTextArea": role = russian ? "В фокусе поле ввода." : "A text field has focus."
+        case "AXLink": role = russian ? "В фокусе ссылка." : "A link has focus."
+        default: role = ""
+        }
+        return [(russian ? "Открыто приложение " : "Active app: ") + name + ".", role]
+            .filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
     private static var cache: (pid: pid_t, text: String, at: TimeInterval)?
 
     static func isDescribeRequest(_ text: String) -> Bool {
