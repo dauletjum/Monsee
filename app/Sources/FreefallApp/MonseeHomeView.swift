@@ -21,6 +21,9 @@ struct MonseeHomeView: View {
                 if let confirmation { confirmationBlock(confirmation) }
                 VStack(alignment: .leading, spacing: 12) {
                     askField
+                    if let speech = state.recognizedSpeech {
+                        recognizedSpeech(speech)
+                    }
                     actionRow
                     Text(shortcutHint)
                         .font(.callout)
@@ -260,6 +263,20 @@ struct MonseeHomeView: View {
         .padding([.vertical, .trailing], 5)
         .background(canvas, in: RoundedRectangle(cornerRadius: 6))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(focus == .command ? accent : muted.opacity(0.32)))
+    }
+
+    private func recognizedSpeech(_ speech: String) -> some View {
+        let title = state.spoken("Распознано", "Recognized speech")
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(muted)
+            Text(verbatim: speech)
+                .foregroundStyle(.white)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private var footer: some View {

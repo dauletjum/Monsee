@@ -459,6 +459,7 @@ final class AppState: ObservableObject {
     @Published var label: BuddyState = .idle
     @Published var tasks: [TaskRecord] = []
     @Published var draft = ""
+    @Published private(set) var recognizedSpeech: String?
     @Published var listening = false
     @Published var live = false
     @Published var liveDetail: String?
@@ -1312,6 +1313,7 @@ final class AppState: ObservableObject {
             s.events.transcribed = { [weak self, weak s] text, stop in
                 guard let self, let s, self.session === s else { return }
                 guard !self.listening || stop || SpokenTask.isStop(text) else { return }
+                self.recognizedSpeech = text
                 if stop || SpokenTask.isStop(text) { self.stop() }
                 else { self.ask(SpokenTask.finalUtterance(text), fromSpeech: true) }
             }
@@ -4121,6 +4123,7 @@ final class AppState: ObservableObject {
         beginAudioCapture(requiresLive: false)
         do {
             try mic.start()
+            recognizedSpeech = nil
             listening = true
             cue("Tink")
             if overlay.model.confirm == nil { overlay.model.set(state: .listening) }
