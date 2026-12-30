@@ -2029,6 +2029,10 @@ final class AppState: ObservableObject {
             await runDirect(direct)
             return
         }
+        if ScreenDescribe.wantsRecentEdits(request) {
+            await readRecentWikipediaEdits()
+            return
+        }
         if let section = SpokenTask.sectionOnPage(request) {
             await openSectionOnPage(section)
             return
@@ -2570,6 +2574,24 @@ final class AppState: ObservableObject {
                 "Не удалось подтвердить открытие папки «Загрузки».",
                 "I couldn't confirm that Downloads opened."
             )
+        case .folder(let name):
+            command = "open \"\(name)\""
+            let titles = [
+                "Documents": ("Документы", "Documents"),
+                "Desktop": ("Рабочий стол", "Desktop"),
+                "home": ("домашнюю папку", "the home folder"),
+                "Pictures": ("Изображения", "Pictures"),
+                "Music": ("Музыку", "Music"),
+                "Movies": ("Фильмы", "Movies"),
+                "Applications": ("Программы", "Applications"),
+            ]
+            let title = titles[name] ?? (name, name)
+            done = spoken("Открыл \(title.0).", "Opened \(title.1).")
+            failed = spoken("Не удалось подтвердить открытие папки «\(title.0)».",
+                            "I couldn't confirm that \(title.1) opened.")
+        case .wikipediaHistory:
+            await openWikipediaHistory()
+            return
         case .closeWindow:
             command = "press cmd+w"
             done = spoken("Закрыл окно.", "Closed the window.")
@@ -2633,8 +2655,54 @@ final class AppState: ObservableObject {
             return
         }
         let ok = await runInstant(command, clickTarget: target)
-        let needsDescription = !ok || job != .downloads
+        let folderOpen: Bool = {
+            if case .downloads = job { return true }
+            if case .folder = job { return true }
+            return false
+        }()
+        let needsDescription = !ok || !folderOpen
         await speakTaskOutcome(lead: ok ? done : failed, problem: !ok, describe: needsDescription)
+    }
+
+    private func currentWikipediaPage() async -> (pid_t, URL)? {
+        guard let app = Self.activeScreenApplication(), session?.permitsScreenTarget(pid: app.pid) == true else { return nil }
+        let page = await Task.detached(priority: .userInitiated) {
+            Self.focusedActionWindow(pid: app.pid).flatMap { ScreenDescribe.pageURL(window: $0) }
+        }.value
+        guard let page else { return nil }
+        return (app.pid, page)
+    }
+
+    private func openWikipediaHistory() async {
+        guard let (pid, page) = await currentWikipediaPage(),
+              let history = ScreenDescribe.wikipediaHistoryURL(page) ?? {
+                  var parts = URLComponents(url: page, resolvingAgainstBaseURL: true)
+                  return parts?.queryItems?.contains(where: { $0.name == "action" && $0.value == "history" }) == true ? page : nil
+              }() else {
+            await speakTaskOutcome(lead: spoken("Откройте статью Википедии, затем попросите историю.",
+                                                "Open a Wikipedia article, then ask for its history."), problem: true, describe: false)
+            return
+        }
+        _ = await runInstant("open \"\(history.absoluteString)\"")
+        let reached = await verifiedPage(history, pid: pid)
+        await speakTaskOutcome(lead: reached
+                               ? spoken("Открыл историю статьи.", "The article history is open.")
+                               : spoken("Не удалось подтвердить открытие истории статьи.", "I could not verify that the article history opened."),
+                               problem: !reached, describe: !reached)
+    }
+
+    private func readRecentWikipediaEdits() async {
+        guard let (_, page) = await currentWikipediaPage(),
+              let result = await ScreenDescribe.publicWikipediaRecentEdits(page) else {
+            await speakTaskOutcome(lead: spoken("Не удалось прочитать два последних изменения статьи.",
+                                                "I could not read the two latest article edits."), problem: true, describe: false)
+            return
+        }
+        if ScreenDescribe.wikipediaHistoryURL(page) != nil {
+            _ = await runInstant("open \"\(result.0.absoluteString)\"")
+        }
+        let lead = spoken("Два последних изменения. ", "The two latest edits. ") + result.1.joined(separator: " ")
+        await speakTaskOutcome(lead: lead, problem: false, describe: false)
     }
 
     private func translateSelection() async {
@@ -3107,6 +3175,25 @@ final class AppState: ObservableObject {
         do {
             let lead = afterOutcome ? answer : nil
             let problem = answerIsProblem
+            if ScreenDescribe.wantsRecentEdits(request) {
+                await readRecentWikipediaEdits()
+                return
+            }
+            if ScreenDescribe.isPageRead(request) || ScreenDescribe.wantsList(request) {
+                if ScreenDescribe.isPageRead(request),
+                   let (_, page) = await currentWikipediaPage(),
+                   let article = await ScreenDescribe.publicWikipediaLead(page) {
+                    await speakTaskOutcome(lead: article, problem: false, describe: false)
+                    return
+                }
+                if let app = Self.activeScreenApplication(),
+                   let spokenPage = await Task.detached(priority: .userInitiated, operation: {
+                       Self.focusedActionWindow(pid: app.pid).flatMap { ScreenDescribe.visiblePageText(window: $0) }
+                   }).value {
+                    await speakTaskOutcome(lead: spokenPage, problem: false, describe: false)
+                    return
+                }
+            }
             if let section = ScreenDescribe.paragraphSection(request),
                let app = Self.activeScreenApplication(), session?.permitsScreenTarget(pid: app.pid) == true,
                let page = await Task.detached(priority: .userInitiated, operation: {

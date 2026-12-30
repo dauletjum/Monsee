@@ -3,7 +3,9 @@
 import asyncio
 import json
 import re
+import sys
 import tempfile
+import time
 from dataclasses import dataclass
 
 import httpx
@@ -247,24 +249,49 @@ class HybridPlanner:
         if not retry and turn != 1:
             return
         self.attempted = True
+        started = time.monotonic()
+        stage = "classify"
         try:
             async with asyncio.timeout(5):
                 if self.abstract is None:
                     self.abstract = await classify(brain.task)
                 brief = Brief.parse(self.abstract, retry)
+            route = self.abstract.get("route") if isinstance(self.abstract, dict) else "invalid"
+            print(
+                f"hybrid stage=classify ms={int((time.monotonic() - started) * 1000)} route={route}",
+                file=sys.stderr,
+                flush=True,
+            )
             if not brief:
                 self.attempted = self.abstract["route"] != "local" or retry
                 return
             if brain._stopping():
                 return
+            stage = "gpt"
+            gpt_started = time.monotonic()
             await self.status("monsee.gpt")
             async with asyncio.timeout(10):
                 hint = await consult(brief)
+            print(
+                f"hybrid stage=gpt ms={int((time.monotonic() - gpt_started) * 1000)}",
+                file=sys.stderr,
+                flush=True,
+            )
             if brain._stopping():
                 return
             brain.hints.append(hint)
             brain.private_hints.append(hint)
             await self.status("monsee.applied")
+            print(
+                f"hybrid stage=applied ms={int((time.monotonic() - started) * 1000)}",
+                file=sys.stderr,
+                flush=True,
+            )
         except Exception:
             # Cancellation propagates. Provider errors must not disclose paths, account or input.
+            print(
+                f"hybrid stage=fallback last={stage} ms={int((time.monotonic() - started) * 1000)}",
+                file=sys.stderr,
+                flush=True,
+            )
             await self.status("monsee.fallback")

@@ -26,7 +26,8 @@ enum ScreenDescribe {
 
     static func isReadRequest(_ text: String) -> Bool {
         let t = SpokenTask.bare(text)
-        if wantsComparison(text) || searchResultCount(text) != nil || headlineCount(text) != nil || paragraphSection(text) != nil { return true }
+        if wantsComparison(text) || searchResultCount(text) != nil || headlineCount(text) != nil
+            || paragraphSection(text) != nil || isPageRead(text) || wantsRecentEdits(text) { return true }
         // A factual question or mere mention of screen content is not a
         // request to inspect the computer. Classify the intent and its object.
         let asks = #"^(?:(?:лесен|listen) )?(?:(?:can you|можешь|ты можешь) )?(?:describe|read|name|list|what|which|who|опиши|прочитай|назови|перечисли|что|какие|какой|кто)\b"#
@@ -266,6 +267,23 @@ enum ScreenDescribe {
         return 3
     }
 
+    static func isPageRead(_ text: String) -> Bool {
+        let t = SpokenTask.bare(text)
+        return [
+            "прочитай эту страницу", "прочитай страницу", "прочти эту страницу", "прочти страницу",
+            "начитай страницу", "начитай эту страницу", "прочитай текущую страницу",
+            "read this page", "read the page", "read the current page",
+        ].contains(t)
+    }
+
+    static func wantsRecentEdits(_ text: String) -> Bool {
+        let t = SpokenTask.bare(text)
+        let history = t.contains("истори") || t.contains("history") || t.contains("правк") || t.contains("edit")
+        let recent = t.contains("последн") || t.contains("latest") || t.contains("recent")
+        let compare = t.contains("сравни") || t.contains("измен") || t.contains("compare") || t.contains("changed")
+        return history && recent && compare
+    }
+
     static func paragraphSection(_ text: String) -> String? {
         guard SpokenTask.single(text),
               let regex = try? NSRegularExpression(
@@ -468,6 +486,106 @@ enum ScreenDescribe {
         return url(from: page?.attr(kAXURLAttribute)) ?? url(from: window.attr(kAXDocumentAttribute))
     }
 
+    static func wikipediaHistoryURL(_ current: URL) -> URL? {
+        guard let page = publicWikipediaArticle(current),
+              var parts = URLComponents(url: page, resolvingAgainstBaseURL: true),
+              let title = parts.path.split(separator: "/").last.map(String.init),
+              let decoded = title.removingPercentEncoding, !decoded.isEmpty else { return nil }
+        parts.path = "/w/index.php"
+        parts.queryItems = [URLQueryItem(name: "title", value: decoded), URLQueryItem(name: "action", value: "history")]
+        parts.fragment = nil
+        return parts.url
+    }
+
+    static func wikipediaLead(in html: String) -> String? {
+        guard let start = html.range(of: "mw-parser-output") else { return nil }
+        var remainder = String(html[start.upperBound...].prefix(160_000))
+        if let heading = remainder.range(of: "<h2\\b", options: .regularExpression) {
+            remainder = String(remainder[..<heading.lowerBound])
+        }
+        let regex = try? NSRegularExpression(pattern: #"<p(?:\s[^>]*)?>[\s\S]*?</p>"#)
+        let range = NSRange(remainder.startIndex..., in: remainder)
+        for match in regex?.matches(in: remainder, range: range) ?? [] {
+            guard let slice = Range(match.range, in: remainder),
+                  let plain = plainWikiText(String(remainder[slice])), plain.count >= 40 else { continue }
+            return plain
+        }
+        return nil
+    }
+
+    nonisolated static func visiblePageText(window: AXNode, limit: Int = 700) -> String? {
+        guard let page = window.first(maxNodes: 350, where: { $0.role == "AXWebArea" && $0.frame?.isEmpty == false })
+        else { return nil }
+        var pending = [page]
+        var visited = Set<AXUIElement>()
+        var parts: [String] = []
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.8
+        while visited.count < 800, ProcessInfo.processInfo.systemUptime < deadline, let node = pending.popLast() {
+            guard visited.insert(node.element).inserted else { continue }
+            pending.append(contentsOf: node.children.reversed())
+            guard node.role == "AXStaticText", let value = node.value?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  value.count >= 40 else { continue }
+            parts.append(value)
+            if parts.joined(separator: " ").count >= limit { break }
+        }
+        let text = parts.joined(separator: " ")
+        return text.count >= 40 ? String(text.prefix(limit)) : nil
+    }
+
+    static func wikipediaRecentEdits(in html: String, limit: Int = 2) -> [String] {
+        let dates = matches(in: html, pattern: #"mw-changeslist-date[^>]*>([^<]+)"#)
+        let comments = matches(in: html, pattern: #"class="comment[^"]*"[^>]*>([\s\S]*?)</span>"#)
+            .map { plainWikiText($0) ?? "без описания" }
+        return zip(dates, comments).prefix(limit).map { date, comment in
+            "\(date): \(comment)"
+        }
+    }
+
+    static func publicWikipediaLead(_ current: URL) async -> String? {
+        guard let page = publicWikipediaArticle(current), let html = await publicWikipediaHTML(page) else { return nil }
+        return wikipediaLead(in: html)
+    }
+
+    static func publicWikipediaRecentEdits(_ current: URL) async -> (URL, [String])? {
+        guard let history = wikipediaHistoryURL(current) ?? historyPage(current),
+              let html = await publicWikipediaHTML(history) else { return nil }
+        let edits = wikipediaRecentEdits(in: html)
+        return edits.count == 2 ? (history, edits) : nil
+    }
+
+    private static func historyPage(_ current: URL) -> URL? {
+        guard var parts = URLComponents(url: current, resolvingAgainstBaseURL: true),
+              parts.scheme == "https", parts.host?.hasSuffix(".wikipedia.org") == true,
+              parts.path == "/w/index.php",
+              parts.queryItems?.contains(where: { $0.name == "action" && $0.value == "history" }) == true
+        else { return nil }
+        parts.fragment = nil
+        return parts.url
+    }
+
+    private static func matches(in html: String, pattern: String) -> [String] {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let range = NSRange(html.startIndex..., in: html)
+        return regex.matches(in: html, range: range).compactMap { match in
+            guard match.numberOfRanges > 1, let slice = Range(match.range(at: 1), in: html) else { return nil }
+            return String(html[slice]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    private static func plainWikiText(_ html: String) -> String? {
+        let plain = html
+            .replacingOccurrences(of: #"<sup\b[^>]*>[\s\S]*?</sup>"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "&nbsp;", with: " ")
+            .replacingOccurrences(of: "&#160;", with: " ")
+            .replacingOccurrences(of: "&ndash;", with: "–")
+            .replacingOccurrences(of: "&mdash;", with: "—")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return plain.count >= 8 ? plain : nil
+    }
+
     static func publicWikipediaArticle(_ current: URL) -> URL? {
         guard var parts = URLComponents(url: current, resolvingAgainstBaseURL: true),
               parts.scheme == "https", parts.host?.hasSuffix(".wikipedia.org") == true,
@@ -538,7 +656,7 @@ enum ScreenDescribe {
         do {
             for try await byte in bytes {
                 data.append(byte)
-                if data.count > 1_500_000 { return nil }
+                if data.count > 2_500_000 { return nil }
             }
         } catch {
             return nil

@@ -52,6 +52,8 @@ enum SpokenTask {
         case scrollUp
         case back
         case downloads
+        case folder(String)
+        case wikipediaHistory
         case closeWindow
         case repeatAnswer
         case translate
@@ -87,6 +89,24 @@ enum SpokenTask {
             ("назад", .back), ("вернись назад", .back), ("go back", .back),
             ("открой загрузки", .downloads), ("открой папку загрузок", .downloads),
             ("открой папку загрузки", .downloads), ("open downloads", .downloads),
+            ("открой документы", .folder("Documents")), ("открой папку документы", .folder("Documents")),
+            ("открой папку документов", .folder("Documents")), ("open documents", .folder("Documents")),
+            ("открой рабочий стол", .folder("Desktop")), ("открой стол", .folder("Desktop")),
+            ("open desktop", .folder("Desktop")),
+            ("открой домашнюю папку", .folder("home")), ("открой дом", .folder("home")),
+            ("open home", .folder("home")), ("open home folder", .folder("home")),
+            ("открой изображения", .folder("Pictures")), ("открой картинки", .folder("Pictures")),
+            ("open pictures", .folder("Pictures")),
+            ("открой музыку", .folder("Music")), ("open music", .folder("Music")),
+            ("открой фильмы", .folder("Movies")), ("открой видео", .folder("Movies")),
+            ("open movies", .folder("Movies")),
+            ("открой программы", .folder("Applications")), ("открой приложения", .folder("Applications")),
+            ("open applications", .folder("Applications")),
+            ("открой историю", .wikipediaHistory), ("открой историю статьи", .wikipediaHistory),
+            ("открой историю этой статьи", .wikipediaHistory), ("открой историю страницы", .wikipediaHistory),
+            ("открой историю этой страницы", .wikipediaHistory),
+            ("open history", .wikipediaHistory), ("open page history", .wikipediaHistory),
+            ("open article history", .wikipediaHistory),
             ("закрой окно", .closeWindow), ("close window", .closeWindow), ("close the window", .closeWindow),
             ("переведи", .translate), ("переведи выделенный текст", .translate),
             ("переведи текст", .translate), ("translate", .translate), ("translate the selected text", .translate),
