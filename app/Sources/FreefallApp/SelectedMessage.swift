@@ -8,6 +8,79 @@ struct SelectedMessage: Sendable {
     let text: String
     let receipt: Receipt
 
+    enum Source: Sendable { case selection, latestVisible }
+
+    static func read(pid: pid_t, source: Source) -> Self? {
+        switch source {
+        case .selection: return read(pid: pid)
+        case .latestVisible: return latestVisible(pid: pid)
+        }
+    }
+
+    /// Read only an identified message body in the conversation timeline.
+    /// The last loaded row can be offscreen. Leave it alone in that case.
+    private static func latestVisible(pid: pid_t) -> Self? {
+        let app = AXNode.application(pid: pid)
+        AXUIElementSetMessagingTimeout(app.element, 0.15)
+        guard let process = ProcessIdentity.of(pid),
+              let raw = app.attr(kAXFocusedWindowAttribute) ?? app.attr(kAXMainWindowAttribute),
+              CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+        let window = AXNode(raw as! AXUIElement)
+        func domID(_ node: AXNode) -> String {
+            node.string("AXDOMIdentifier") ?? node.identifier
+        }
+        guard let frame = window.frame, !frame.isEmpty,
+              let timeline = window.first(maxNodes: 550, where: { domID($0) == "chat-messages" }),
+              !timeline.isSecure else { return nil }
+        var viewport = frame
+        var parent = timeline.parent
+        for _ in 0..<24 {
+            guard let node = parent else { break }
+            guard !node.isSecure else { return nil }
+            if ["AXWebArea", "AXScrollArea"].contains(node.role), let clip = node.frame {
+                viewport = viewport.intersection(clip)
+            }
+            parent = node.parent
+        }
+        guard parent == nil, !viewport.isEmpty, !viewport.isNull else { return nil }
+        let rows = timeline.children
+        guard rows.count <= 350,
+              let row = rows.reversed().first(where: { domID($0).hasPrefix("chat-messages-") }),
+              !row.isSecure else { return nil }
+        let rowID = domID(row)
+        let body: AXNode
+        if let content = row.first(maxNodes: 80, where: { domID($0).hasPrefix("message-content-") }) {
+            body = content
+        } else {
+            // WebKit may expose a plain message as one text leaf without its span.
+            let children = row.children
+            guard children.count == 1, let text = children.first, text.role == "AXStaticText" else { return nil }
+            body = text
+        }
+        guard !body.isSecure, let bodyFrame = body.frame, !bodyFrame.isEmpty,
+              viewport.contains(CGPoint(x: bodyFrame.midX, y: bodyFrame.midY)) else { return nil }
+        var pending = [body]
+        var visits = 0
+        var parts: [String] = []
+        while let node = pending.popLast() {
+            visits += 1
+            guard visits <= 80 else { return nil }
+            if node.isSecure || node.isText { continue }
+            if node.role == "AXStaticText" {
+                if let text = [node.value, node.title, node.label].compactMap({ $0 }).first(where: { !$0.isEmpty }) {
+                    parts.append(text)
+                }
+            } else {
+                pending.append(contentsOf: node.children.reversed())
+            }
+        }
+        let text = parts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.utf8.count <= 8_000 else { return nil }
+        let key = "latest|\(pid)|\(CFHash(window.element))|\(rowID)|\(text)"
+        let fingerprint = SHA256.hash(data: Data(key.utf8)).description
+        return Self(text: text, receipt: Receipt(process: process, window: window.element, fingerprint: fingerprint))
+    }
+
     struct Receipt: @unchecked Sendable {
         let process: ProcessIdentity
         let window: AXUIElement

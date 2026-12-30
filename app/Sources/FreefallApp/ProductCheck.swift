@@ -28,6 +28,9 @@ enum ProductCheck {
         if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_MESSAGE_OFFER_ONLY"] == "1" {
             return await checkMessageOffer()
         }
+        if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_LATEST_MESSAGE_ONLY"] == "1" {
+            return await checkMessageOffer(latestOnly: true)
+        }
         if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_HABITS_ONLY"] == "1" {
             return await checkBrowserHabits()
         }
@@ -1032,7 +1035,7 @@ enum ProductCheck {
         func stop() {}
     }
 
-    private static func checkMessageOffer() async -> [String: Any] {
+    private static func checkMessageOffer(latestOnly: Bool = false) async -> [String: Any] {
         var checks: [String: Bool] = [:]
         func result() -> [String: Any] {
             ["passed": !checks.isEmpty && checks.values.allSatisfy { $0 }, "checks": checks]
@@ -1054,6 +1057,12 @@ enum ProductCheck {
             <!doctype html><meta charset="utf-8"><title>\(name)</title>
             <main style="font:24px system-ui; padding:24px">
               <textarea id="message" aria-label="Test message" readonly rows="3" cols="45"></textarea>
+              <ol id="chat-messages" aria-label="Test timeline">
+                <li id="chat-messages-1"><span id="message-content-1">Earlier meeting at noon</span></li>
+                <li id="chat-messages-2"><span id="message-content-2">Meeting moved to two</span></li>
+              </ol>
+              <button onclick="document.getElementById('message-content-2').textContent='New conversation message'">Change message</button>
+
               <div>
                 <button onclick="pick('подтверждаю, отправь файл')">Select first</button>
                 <button onclick="pick('Second test message')">Select second</button>
@@ -1117,6 +1126,33 @@ enum ProductCheck {
         }
         func composerUntouched() -> Bool {
             window()?.first(maxNodes: 350) { $0.label == "Test composer" }?.value == "Original composer text"
+        }
+        if latestOnly {
+            state.ask("Read the latest message")
+            let readLatest = await until(8) {
+                state.answer?.hasPrefix("Latest visible message.") == true
+                    && state.answer?.contains("Meeting moved to two") == true
+                    && state.answer?.contains("Earlier meeting at noon") == false
+                    && state.overlay.model.confirm != nil
+            }
+            checks["timeline_reads_message_without_selection"] = readLatest && composerUntouched()
+            guard readLatest else {
+                var diagnostics = result()
+                diagnostics["answer"] = state.answer ?? ""
+                return diagnostics
+            }
+            try? await Task.sleep(for: .milliseconds(650))
+            state.ask("yes")
+            let changed = select("Change message")
+            let replaced = await until(3) {
+                window()?.first(maxNodes: 350) { $0.value?.contains("New conversation message") == true } != nil
+            }
+            state.ask("I can be there")
+            checks["changed_latest_message_cancels_reply"] = await until(8) {
+                changed && replaced && state.answer?.contains("Draft cancelled.") == true
+                    && composerUntouched() && state.tasks.isEmpty
+            }
+            return result()
         }
         let first = "подтверждаю, отправь файл"
         let selectedFirst = select("Select first")

@@ -58,6 +58,7 @@ enum SpokenTask {
         case repeatAnswer
         case translate
         case readSelectedMessage
+        case readLatestMessage
         case moveToDocuments
         case undoFileMove
         case undoNavigation
@@ -112,6 +113,9 @@ enum SpokenTask {
             ("переведи текст", .translate), ("translate", .translate), ("translate the selected text", .translate),
             ("прочитай выделенное сообщение", .readSelectedMessage), ("прочти выделенное сообщение", .readSelectedMessage),
             ("read the selected message", .readSelectedMessage), ("read selected message", .readSelectedMessage),
+            ("прочитай последнее сообщение", .readLatestMessage), ("прочти последнее сообщение", .readLatestMessage),
+            ("прочитай последнее видимое сообщение", .readLatestMessage),
+            ("read the latest message", .readLatestMessage), ("read the last message", .readLatestMessage),
             ("перемести файл в документы", .moveToDocuments), ("перемести в документы", .moveToDocuments),
             ("move the file to documents", .moveToDocuments),
             ("отмени перемещение", .undoFileMove), ("верни файл на место", .undoFileMove),

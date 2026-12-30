@@ -2614,8 +2614,8 @@ final class AppState: ObservableObject {
         case .translate:
             await translateSelection()
             return
-        case .readSelectedMessage:
-            await readSelectedMessage()
+        case .readSelectedMessage, .readLatestMessage:
+            await readMessage(job == .readLatestMessage ? .latestVisible : .selection)
             return
         case .moveToDocuments:
             guard effectiveMode == .drive, captureMode == .screen,
@@ -2992,33 +2992,39 @@ final class AppState: ObservableObject {
     }
 
     private var offeredMessages = Set<String>()
-    private var replyDraft: (message: SelectedMessage.Receipt, expires: ContinuousClock.Instant)?
+    private var replyDraft: (message: SelectedMessage.Receipt, source: SelectedMessage.Source, expires: ContinuousClock.Instant)?
 
-    private func readSelectedMessage() async {
+    private func readMessage(_ source: SelectedMessage.Source) async {
+        let latest = source == .latestVisible
         guard await sharpFrame() != nil, let app = Self.activeScreenApplication(),
               session?.permitsScreenTarget(pid: app.pid) == true else {
-            await speakTaskOutcome(lead: spoken("Не вижу выделенное сообщение.", "The selected message is unavailable."),
+            await speakTaskOutcome(lead: spoken("Сообщение сейчас недоступно.", "The message is unavailable."),
                                    problem: true, describe: false)
             return
         }
-        let message = await Task.detached(priority: .userInitiated) { SelectedMessage.read(pid: app.pid) }.value
+        let message = await Task.detached(priority: .userInitiated) { SelectedMessage.read(pid: app.pid, source: source) }.value
         guard !Task.isCancelled else { return }
         guard let message, Self.activeScreenApplication()?.pid == app.pid,
               ProcessIdentity.of(app.pid) == message.receipt.process else {
-            await speakTaskOutcome(lead: spoken("Выделите текст сообщения и повторите команду.",
-                                                "Select the message text and repeat the command."), problem: true, describe: false)
+            let hint = latest
+                ? spoken("Не могу определить последнее сообщение. Прокрутите переписку до конца или выделите нужный текст.",
+                         "I can't identify the latest message. Scroll to the end or select the message text.")
+                : spoken("Выделите текст сообщения и повторите команду.",
+                         "Select the message text and repeat the command.")
+            await speakTaskOutcome(lead: hint, problem: true, describe: false)
             return
         }
         let receipt = message.receipt
+        let outcome = latest ? spoken("Последнее видимое сообщение. ", "Latest visible message. ") + message.text : message.text
         if mayOfferInitiative, offeredMessages.insert(receipt.fingerprint).inserted {
             offerInitiative(spoken("Хотите продиктовать черновик ответа?", "Would you like to dictate a reply draft?"),
-                            after: message.text) { state in
-                state.replyDraft = (receipt, ContinuousClock.now + .seconds(60))
+                            after: outcome) { state in
+                state.replyDraft = (receipt, source, ContinuousClock.now + .seconds(60))
                 state.publishControlReply(state.spoken("Продиктуйте черновик или скажите «отмена».",
                                                         "Dictate your draft or say Cancel."))
             }
         } else {
-            await speakTaskOutcome(lead: message.text, problem: false, describe: false)
+            await speakTaskOutcome(lead: outcome, problem: false, describe: false)
         }
     }
 
@@ -3033,17 +3039,17 @@ final class AppState: ObservableObject {
         let pid = recording.message.process.pid
         guard ContinuousClock.now < recording.expires, Self.activeScreenApplication()?.pid == pid,
               session?.permitsScreenTarget(pid: pid) == true, text.count <= 2_000 else {
-            showProblem(spoken("Черновик отменён. Снова прочитайте выделенное сообщение.",
-                               "Draft cancelled. Read the selected message again."))
+            showProblem(spoken("Черновик отменён. Снова прочитайте сообщение.",
+                               "Draft cancelled. Read the message again."))
             return true
         }
         beginLocalRequest { state in
-            let current = await Task.detached(priority: .userInitiated) { SelectedMessage.read(pid: pid) }.value
+            let current = await Task.detached(priority: .userInitiated) { SelectedMessage.read(pid: pid, source: recording.source) }.value
             guard !Task.isCancelled else { return }
             guard Self.activeScreenApplication()?.pid == pid, let current,
                   recording.message.matches(current.receipt) else {
-                await state.speakTaskOutcome(lead: state.spoken("Выделенное сообщение изменилось. Черновик отменён.",
-                                                               "The selected message changed. Draft cancelled."),
+                await state.speakTaskOutcome(lead: state.spoken("Сообщение изменилось. Черновик отменён.",
+                                                               "The message changed. Draft cancelled."),
                                              problem: true, describe: false)
                 return
             }
