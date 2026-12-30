@@ -64,6 +64,11 @@ enum SpokenTask {
         case undoTextEditInsertion
         case whatChanged
         case runningApps
+        case latestPDF
+        case renameSelected(String)
+        case makeFolder(String)
+        case readParagraphs(Int)
+        case readScreenshot
     }
 
     /// Drop the wake word and politeness. A short command must be the whole request.
@@ -123,8 +128,44 @@ enum SpokenTask {
             ("what changed", .whatChanged),
             ("какие приложения открыты", .runningApps), ("перечисли открытые приложения", .runningApps),
             ("what apps are open", .runningApps), ("list open apps", .runningApps),
+            ("найди последний скачанный pdf", .latestPDF), ("найди самый новый pdf в загрузках", .latestPDF),
+            ("find the latest downloaded pdf", .latestPDF), ("find the newest pdf in downloads", .latestPDF),
+            ("прочитай первые два абзаца документа", .readParagraphs(2)),
+            ("зачитай начало документа два абзаца", .readParagraphs(2)),
+            ("read the first two paragraphs", .readParagraphs(2)),
+            ("прочитай текст с этого скриншота", .readScreenshot), ("прочитай текст на скриншоте", .readScreenshot),
+            ("read the text on this screenshot", .readScreenshot), ("read the screenshot", .readScreenshot),
         ]
-        return exact.first { $0.0 == t }?.1
+        if let job = exact.first(where: { $0.0 == t })?.1 { return job }
+        if let name = renameName(text) { return .renameSelected(name) }
+        if let name = folderName(text) { return .makeFolder(name) }
+        return nil
+    }
+
+    static func renameName(_ text: String) -> String? {
+        let patterns = [
+            #"(?i)^(?:переименуй|назови)\s+(?:этот\s+|выбранный\s+)?файл\s+(?:в|как)\s+(.+)$"#,
+            #"(?i)^rename\s+(?:this\s+|the\s+selected\s+)?file\s+to\s+(.+)$"#,
+        ]
+        for pattern in patterns {
+            if let name = parts(text, pattern)?.first?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+                return name.trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))
+            }
+        }
+        return nil
+    }
+
+    static func folderName(_ text: String) -> String? {
+        let patterns = [
+            #"(?i)^(?:создай|сделай)\s+папку\s+(.+)$"#,
+            #"(?i)^create\s+(?:a\s+)?folder\s+(?:named\s+)?(.+)$"#,
+        ]
+        for pattern in patterns {
+            if let name = parts(text, pattern)?.first?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+                return name.trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))
+            }
+        }
+        return nil
     }
 
     static func confirms(_ text: String) -> Bool {

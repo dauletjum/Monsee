@@ -68,7 +68,7 @@ enum ScreenDescribe {
         if isActionRequest(t) || isPictureQuestion(t) || wantsComparison(text)
             || searchResultCount(text) != nil || headlineCount(text) != nil || paragraphSection(text) != nil { return false }
         if wantsList(t) || wantsFeed(t) { return true }
-        return ["прочитай", "прочти", "read the", "read this", "what does it say", "слева", "справа", "left", "right", "контакт", "comment"].contains { t.contains($0) }
+        return ["прочитай", "прочти", "read the", "read this", "what does it say", "слева", "справа", "left", "right", "контакт", "comment", "скриншот", "screenshot"].contains { t.contains($0) }
     }
 
     static func transcriptNote(lines: [ScreenText], russian: Bool, imageWidth: Int = 0, imageHeight: Int = 0) -> String {

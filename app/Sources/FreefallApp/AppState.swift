@@ -2770,6 +2770,21 @@ final class AppState: ObservableObject {
         case .whatChanged:
             await speakScreenChange()
             return
+        case .latestPDF:
+            await openLatestPDF()
+            return
+        case .renameSelected(let name):
+            await renameSelectedFile(to: name)
+            return
+        case .makeFolder(let name):
+            await makeFolder(named: name)
+            return
+        case .readParagraphs(let count):
+            await readDocumentParagraphs(count)
+            return
+        case .readScreenshot:
+            await runScreenDescribe("Прочитай текст на скриншоте")
+            return
         }
         let ok = await runInstant(command, clickTarget: target)
         let folderOpen: Bool = {
@@ -2837,6 +2852,131 @@ final class AppState: ObservableObject {
             await speakTaskOutcome(lead: translated, problem: false, describe: false)
         } catch {
             await speakTaskOutcome(lead: spoken("Не получилось перевести текст.", "Could not translate the text."), problem: true)
+        }
+    }
+
+    private func readDocumentParagraphs(_ count: Int) async {
+        guard let app = Self.activeScreenApplication(),
+              let window = Self.focusedActionWindow(pid: app.pid) else {
+            await speakTaskOutcome(lead: spoken("Не вижу открытый документ.", "I cannot see an open document."),
+                                   problem: true, describe: false)
+            return
+        }
+        var texts: [String] = []
+        var stack = [window]
+        var seen = 0
+        while let node = stack.popLast(), seen < 400 {
+            seen += 1
+            if node.role == "AXTextArea" || node.role == "AXStaticText",
+               let value = node.value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
+                texts.append(value)
+            }
+            stack.append(contentsOf: node.children)
+        }
+        let body = texts.max(by: { $0.count < $1.count }) ?? ""
+        let paragraphs = body
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let chosen = Array(paragraphs.prefix(max(1, count)))
+        guard !chosen.isEmpty else {
+            await runScreenDescribe("Прочитай первые два абзаца")
+            return
+        }
+        await speakTaskOutcome(lead: chosen.joined(separator: " "), problem: false, describe: false)
+    }
+
+    private func selectedFinderFile() -> URL? {
+        guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first,
+              let source = Self.finderSelection(finder.processIdentifier), source.isFileURL,
+              let values = try? source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
+        return source
+    }
+
+    private func openLatestPDF() async {
+        guard let pdf = FileJobs.latestPDF() else {
+            await speakTaskOutcome(lead: spoken("В Загрузках нет PDF.", "There is no PDF in Downloads."), problem: true, describe: false)
+            return
+        }
+        NSWorkspace.shared.open(pdf)
+        await speakTaskOutcome(lead: spoken("Открыл последний PDF: \(pdf.lastPathComponent).",
+                                            "Opened the latest PDF: \(pdf.lastPathComponent)."),
+                               problem: false, describe: false)
+    }
+
+    private func renameSelectedFile(to name: String) async {
+        guard effectiveMode == .drive, let source = selectedFinderFile() else {
+            await speakTaskOutcome(lead: spoken("Выберите один обычный файл в Finder и проверьте режим управления.",
+                                                "Select one regular file in Finder and check the control mode."),
+                                   problem: true, describe: false)
+            return
+        }
+        let summary = spoken("Переименовать «\(source.lastPathComponent)» в «\(name)»?",
+                             "Rename “\(source.lastPathComponent)” to “\(name)”?")
+        describing = false
+        label = .waiting
+        overlay.model.requestConfirm(id: UUID().uuidString, summary: summary, countdown: 30) { [weak self] approved in
+            guard let self else { return }
+            if approved {
+                self.beginLocalRequest { await $0.finishRename(source, to: name) }
+            } else {
+                self.label = .listening
+                self.speakNow(self.spoken("Файл не переименован.", "The file was not renamed."))
+            }
+        }
+        speakNow(summary + " " + spoken("Скажите «подтверждаю» или «отмена».", "Say confirm or cancel."))
+    }
+
+    private func finishRename(_ source: URL, to name: String) async {
+        do {
+            let destination = try FileJobs.rename(source, to: name)
+            await speakTaskOutcome(lead: spoken("Переименовал файл в \(destination.lastPathComponent).",
+                                                "Renamed the file to \(destination.lastPathComponent)."),
+                                   problem: false, describe: false)
+        } catch {
+            await speakTaskOutcome(lead: spoken("Не получилось переименовать файл.", "Could not rename the file."),
+                                   problem: true, describe: false)
+        }
+    }
+
+    private func makeFolder(named name: String) async {
+        let parent = selectedFinderFile()?.deletingLastPathComponent()
+            ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        guard let parent else {
+            await speakTaskOutcome(lead: spoken("Не вижу папку для новой папки.", "I cannot see where to create the folder."),
+                                   problem: true, describe: false)
+            return
+        }
+        let moving = selectedFinderFile()
+        let summary = moving == nil
+            ? spoken("Создать папку «\(name)»?", "Create the folder “\(name)”?")
+            : spoken("Создать папку «\(name)» и перенести туда «\(moving!.lastPathComponent)»?",
+                     "Create the folder “\(name)” and move “\(moving!.lastPathComponent)” into it?")
+        describing = false
+        label = .waiting
+        overlay.model.requestConfirm(id: UUID().uuidString, summary: summary, countdown: 30) { [weak self] approved in
+            guard let self else { return }
+            if approved {
+                self.beginLocalRequest { await $0.finishMakeFolder(named: name, in: parent, moving: moving) }
+            } else {
+                self.label = .listening
+                self.speakNow(self.spoken("Папка не создана.", "The folder was not created."))
+            }
+        }
+        speakNow(summary + " " + spoken("Скажите «подтверждаю» или «отмена».", "Say confirm or cancel."))
+    }
+
+    private func finishMakeFolder(named name: String, in parent: URL, moving: URL?) async {
+        do {
+            _ = try FileJobs.createFolder(name, in: parent, moving: moving)
+            let lead = moving == nil
+                ? spoken("Создал папку \(name).", "Created the folder \(name).")
+                : spoken("Создал папку \(name) и перенёс туда файл.", "Created the folder \(name) and moved the file into it.")
+            await speakTaskOutcome(lead: lead, problem: false, describe: false)
+        } catch {
+            await speakTaskOutcome(lead: spoken("Не получилось создать папку.", "Could not create the folder."),
+                                   problem: true, describe: false)
         }
     }
 
