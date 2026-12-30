@@ -10,6 +10,9 @@ import SwiftUI
 @MainActor
 enum ProductCheck {
     static func run() async -> [String: Any] {
+        if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_STOP_LATENCY_ONLY"] == "1" {
+            return await checkStopLatency()
+        }
         if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_UNDO_FILE_ONLY"] == "1" {
             return await checkFileUndo()
         }
@@ -1908,6 +1911,107 @@ enum ProductCheck {
         environment["MONSEE_TEST_COVER_RECT"] = rectangle.map { String(Double($0)) }.joined(separator: ",")
         cover.environment = environment
         return cover
+    }
+
+    private static func checkStopLatency() async -> [String: Any] {
+        guard PiperSpeech.available, AXPermission.trusted else {
+            return ["passed": false, "blocked": "piper_or_accessibility"]
+        }
+        let name = "Monsee.StopLatency.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: name) else {
+            return ["passed": false, "blocked": "test_profile"]
+        }
+        let fixture = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 360, height: 160),
+                               styleMask: [.titled], backing: .buffered, defer: false)
+        fixture.title = "Monsee Stop measurement"
+        NSApp.activate(ignoringOtherApps: true)
+        fixture.makeKeyAndOrderFront(nil)
+        HistoryStore.enabled = false
+        let state = AppState(store: defaults)
+        state.voiceLanguage = "ru"
+        state.premiumEnabled = false
+        state.acceptDisclosure()
+        defer {
+            state.session?.close()
+            state.brain.stop()
+            state.testVoice?.stop()
+            fixture.orderOut(nil)
+            defaults.removePersistentDomain(forName: name)
+        }
+        state.pickFirstModel { state.connect() }
+        guard await until(25, { state.status == .connected }), let session = state.session else {
+            return ["passed": false, "blocked": "local_session"]
+        }
+
+        // Send untagged Esc events through the same macOS event tap as a keyboard.
+        // Only send them while our disposable window has the focus.
+        func escape() -> UInt64? {
+            guard NSApp.isActive, fixture.isKeyWindow,
+                  let down = CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true),
+                  let up = CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: false) else { return nil }
+            let began = DispatchTime.now().uptimeNanoseconds
+            down.post(tap: .cgSessionEventTap)
+            up.post(tap: .cgSessionEventTap)
+            return began
+        }
+
+        func measure(until ready: () -> Bool, since time: UInt64) async -> Double? {
+            for _ in 0..<150 {
+                if ready() { return Double(DispatchTime.now().uptimeNanoseconds - time) / 1_000_000 }
+                try? await Task.sleep(for: .milliseconds(4))
+            }
+            return nil
+        }
+
+        var mute: [Double] = []
+        var stop: [Double] = []
+        var failed: String?
+        let sampleCount = 20
+        state.voiceOn = true
+        for _ in 0...sampleCount { // first run warms the voice engine
+            state.resumeFromStop()
+            state.speakNow("Это проверка кнопки остановки. Эта длинная фраза должна оборваться сразу после нажатия клавиши.")
+            state.speakContinue("Следующая фраза не должна прозвучать.")
+            guard let voice = state.testVoice as? PiperSpeech,
+                  await until(6, { voice.playbackProbe.playing }) else {
+                failed = "playback_did_not_start"; break
+            }
+            let starts = voice.playbackProbe.starts
+            guard let first = escape(),
+                  let muted = await measure(until: { !voice.isSpeaking && !voice.playbackProbe.playing }, since: first),
+                  let second = escape(),
+                  let paused = await measure(until: { session.stopped && state.label == .paused }, since: second) else {
+                failed = "escape_not_handled_or_fixture_lost_focus"; break
+            }
+            try? await Task.sleep(for: .milliseconds(120))
+            guard voice.playbackProbe.starts == starts, !voice.isSpeaking else {
+                failed = "late_playback"; break
+            }
+            mute.append(muted)
+            stop.append(paused)
+        }
+        let warmMute = Array(mute.dropFirst())
+        let warmStop = Array(stop.dropFirst())
+        func p95(_ values: [Double]) -> Double? {
+            guard !values.isEmpty else { return nil }
+            return values.sorted()[Int(ceil(Double(values.count) * 0.95)) - 1]
+        }
+        let mute95 = p95(warmMute)
+        let stop95 = p95(warmStop)
+        return [
+            "passed": failed == nil && warmStop.count == sampleCount && (mute95 ?? .infinity) <= 100
+                && (stop95 ?? .infinity) <= 100,
+            "failure": failed as Any? ?? NSNull(),
+            "input": "synthetic_macos_escape_events",
+            "measurement": "piper_player_and_app_state",
+            "warm_samples": warmStop.count,
+            "first_mute_ms": mute.first as Any? ?? NSNull(),
+            "first_pause_ms": stop.first as Any? ?? NSNull(),
+            "warm_mute_p95_ms": mute95 as Any? ?? NSNull(),
+            "warm_pause_p95_ms": stop95 as Any? ?? NSNull(),
+            "warm_mute_ms": warmMute,
+            "warm_pause_ms": warmStop,
+        ]
     }
 
     private static func checkRecovery() async -> [String: Any] {

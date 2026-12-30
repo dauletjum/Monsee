@@ -109,6 +109,7 @@ public struct SessionEvents {
     public var liveTranscript: (LiveTranscript) -> Void = { _ in }
     public var transcribed: ((String, Bool) -> Void)?
     public var emergencyStop: () -> Void = {}
+    public var speechInterrupted: () -> Void = {}
     public var confirmation: (String) -> Void = { _ in }
     public var liveActivity: (LiveActivity) -> Void = { _ in }
     public var axQuery: (AXQuery, Int, Double) -> Void = { _, _, _ in }  // (query, elements, ms)
@@ -287,6 +288,7 @@ public final class ClientSession {
     /// Esc twice still stops everything.
     func escapePressed() {
         stopSpeaking()
+        events.speechInterrupted()
         overlay?.model.clearInk()
         overlay?.drawing.store.clear(byUser: true)
     }
