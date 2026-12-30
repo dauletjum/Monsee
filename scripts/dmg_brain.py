@@ -340,8 +340,10 @@ def prune(py: Path) -> None:
             shutil.rmtree(f) if f.is_dir() else f.unlink()
     site = stdlib / "site-packages"
     for name in PRUNE_SITE:
-        for p in site.glob(name + "*"):
-            shutil.rmtree(p) if p.is_dir() else p.unlink()
+        # Match pip and pip-*.dist-info, never piper_tts.
+        for p in [site / name, *site.glob(name + "-*.dist-info")]:
+            if p.exists():
+                shutil.rmtree(p) if p.is_dir() else p.unlink()
     for cache in py.rglob("__pycache__"):
         shutil.rmtree(cache, ignore_errors=True)
 

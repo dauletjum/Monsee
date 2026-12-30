@@ -27,7 +27,8 @@ import Testing
         let file = dir.appendingPathComponent("example.pdf")
         try Data([1]).write(to: file)
         let id = try #require(FileJobs.Identity(file))
-        #expect(try FileJobs.latestPDF(in: dir) == file)
+        let found = try #require(try FileJobs.latestPDF(in: dir))
+        #expect(FileJobs.sameResource(found, file))
         try Data([2]).write(to: file, options: .atomic)
         #expect(FileJobs.Identity(file) != id)
     }

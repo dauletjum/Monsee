@@ -42,7 +42,16 @@ enum FileJobs {
               let window = raw, CFGetTypeID(window) == AXUIElementGetTypeID(),
               AXUIElementCopyAttributeValue(window as! AXUIElement, kAXDocumentAttribute as CFString, &raw) == .success,
               let path = raw as? String, let document = URL(string: path), document.isFileURL else { return false }
-        return document.standardizedFileURL.path == url.standardizedFileURL.path
+        return sameResource(document, url)
+    }
+
+    static func sameResource(_ first: URL, _ second: URL) -> Bool {
+        for directory in [false, true] {
+            if let expected = Identity(second, directory: directory) {
+                return Identity(first, directory: directory) == expected
+            }
+        }
+        return false
     }
 
     static func rename(_ source: URL, to name: String) throws -> URL {
