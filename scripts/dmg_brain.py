@@ -447,6 +447,14 @@ def stage(app: Path, cache: Path, root: Path = ROOT) -> Path:
     rows = [
         r for r in check_report(json.loads(report_path.read_text(encoding="utf-8")), pins) if r["name"] in runtime_pins
     ]
+    # The local Piper worker uses the bundled interpreter in a DMG build.
+    # Keep voice weights outside the image and ship the wheel's license files.
+    speech_report = work / "speech-report.json"
+    pip(common + ["--require-hashes", "--only-binary", ":all:", "--index-url", INDEX_URL,
+                  "--report", str(speech_report), "-r", str(root / "scripts/piper-lock.txt")],
+        "install the locked Piper runtime")
+    rows.extend(check_report(json.loads(speech_report.read_text(encoding="utf-8")),
+                             {"piper-tts": "1.9.2", "pathvalidate": "3.3.1"}))
     pip(common + ["--no-build-isolation", "--no-index", str(project)], "install the brain")
     pip(["-I", "-m", "pip", "check"], "confirm every dependency is installed")
     log(f"brain installed with {len(rows)} hash-locked dependencies")
@@ -584,6 +592,7 @@ SMOKE_IMPORTS = (
     "sys",
     "monsee.cli",
     "monsee.server",
+    "piper_tts",
     "websockets",
     "PIL",
     "mss",

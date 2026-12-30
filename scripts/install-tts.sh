@@ -34,6 +34,7 @@ if [ -x "$VENV/bin/python" ]; then
     if [ ! -f "$WHEEL" ]; then
       curl -L --fail --retry 3 -o "$WHEEL" "$WHEEL_URL"
     fi
+    echo "447eb299213b9629ca89f453934ae73f7044693332ac7e3a353a4207974d5b55  $WHEEL" | shasum -a 256 -c - || exit 1
     if [ -n "$UV" ]; then
       "$UV" pip install --quiet --python "$VENV/bin/python" "$WHEEL"
     else
