@@ -1808,7 +1808,8 @@ final class AppState: ObservableObject {
             let succeeded: Bool
             switch step {
             case .openDownloads:
-                succeeded = await runInstant("open \"Downloads\"")
+                let requested = await runInstant("open \"Downloads\"")
+                succeeded = requested ? await verifyFolder("Downloads") : false
             case .openApp(let bundleID):
                 succeeded = await openLocalApplication(bundleID)
             case .closeWindow(let bundleID):
@@ -1832,7 +1833,7 @@ final class AppState: ObservableObject {
             if offset + 1 < scenario.steps.count {
                 publishControlReply(spoken("Выполнен шаг \(offset + 1) из \(scenario.steps.count).",
                                            "Completed step \(offset + 1) of \(scenario.steps.count)."))
-                try? await Task.sleep(for: .milliseconds(400))
+                await Task.yield()
             }
         }
         await speakTaskOutcome(lead: spoken("Сценарий «\(scenario.name)» завершён.",
@@ -2693,11 +2694,7 @@ final class AppState: ObservableObject {
     }
 
     nonisolated private static func focusedActionWindow(pid: pid_t) -> AXNode? {
-        let app = AXNode.application(pid: pid)
-        AXUIElementSetMessagingTimeout(app.element, 0.2)
-        guard let raw = app.attr(kAXFocusedWindowAttribute) ?? app.attr(kAXMainWindowAttribute),
-              CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
-        return AXNode(raw as! AXUIElement)
+        ActionEvidence.focused(pid)
     }
 
     private func scrollCommand(delta: Int) async -> (line: String, target: ProcessIdentity)? {
@@ -2831,8 +2828,56 @@ final class AppState: ObservableObject {
             await runScreenDescribe("Прочитай текст на скриншоте")
             return
         }
-        let ok = await runInstant(command, clickTarget: target)
-        await speakTaskOutcome(lead: ok ? done : failed, problem: !ok, describe: !ok)
+        let folder: String?
+        switch job {
+        case .downloads: folder = "Downloads"
+        case .folder(let name): folder = name
+        default: folder = nil
+        }
+        var before: ActionEvidence?
+        if folder == nil {
+            guard let pid = Self.activeScreenApplication()?.pid, session?.permitsScreenTarget(pid: pid) == true,
+                  target == nil || target?.pid == pid else {
+                await speakTaskOutcome(lead: failed, problem: true)
+                return
+            }
+            before = await Task.detached(priority: .userInitiated) { ActionEvidence.capture(pid: pid, job: job) }.value
+            guard before != nil, Self.activeScreenApplication()?.pid == pid, !Task.isCancelled else {
+                await speakTaskOutcome(lead: failed, problem: true)
+                return
+            }
+        }
+        let evidence = before
+        let valid: @Sendable () -> Bool = { evidence?.current() == true }
+        guard await runInstant(command, clickTarget: target ?? evidence?.process,
+                               clickValidator: evidence == nil ? nil : valid) else {
+            await speakTaskOutcome(lead: failed, problem: true)
+            return
+        }
+        let verified: Bool
+        if let folder {
+            verified = await verifyFolder(folder)
+        } else if let evidence {
+            verified = await Task.detached(priority: .userInitiated) { evidence.confirmed(job) }.value
+        } else { verified = false }
+        let unverified = spoken("Команда передана, но изменение на экране не подтверждено.",
+                               "The command was sent, but I could not verify the change.")
+        await speakTaskOutcome(lead: verified ? done : unverified, problem: false, describe: false)
+    }
+
+    private func verifyFolder(_ name: String) async -> Bool {
+        guard let path = OpenTarget.folders[name.lowercased()] else { return false }
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let folder = path.hasPrefix("/") ? URL(fileURLWithPath: path) : home.appendingPathComponent(path)
+        for attempt in 0..<5 {
+            if Task.isCancelled { return false }
+            if let app = Self.activeScreenApplication(), app.app.bundleIdentifier == "com.apple.finder",
+               session?.permitsScreenTarget(pid: app.pid) == true,
+               await Task.detached(operation: { FileJobs.visibleDocument(folder, pid: app.pid) }).value,
+               Self.activeScreenApplication()?.pid == app.pid { return true }
+            if attempt < 4 { try? await Task.sleep(for: .milliseconds(80)) }
+        }
+        return false
     }
 
     private func currentWikipediaPage() async -> (pid_t, URL)? {
@@ -3637,7 +3682,7 @@ final class AppState: ObservableObject {
             var activePage: String?
             let overview = ScreenDescribe.isOverview(request)
             async let preview: String? = overview ? ScreenDescribe.prepare(jpeg, request: request) : nil
-            if ScreenDescribe.isOverview(request), let app = Self.activeScreenApplication(),
+            if overview, let app = Self.activeScreenApplication(),
                session?.permitsScreenTarget(pid: app.pid) == true {
                 let pid = app.pid
                 let name = app.app.localizedName ?? ""

@@ -407,6 +407,8 @@ public final class Executor {
                     // Validate after activation and overlap checks, on the input queue.
                     if let validateClick {
                         guard validateClick(), commandCurrent() else { throw RefusedKeys(message: "stale_target") }
+                        if let target = clickTarget, planned.contains(where: { $0.kind == .keyDown }),
+                           frontmostPID() != target.pid { throw RefusedKeys(message: "stale_target") }
                         if case .click(_, _, .left, 1) = cmd, let point = cursor, let target = clickTarget,
                            preferAX, held.isEmpty, frontmostPID() == target.pid {
                             let app = AXNode.application(pid: target.pid)
