@@ -50,7 +50,7 @@ enum PublicWebCheck {
         var sectionProbe: [String: Int]?
         let selected = Set((ProcessInfo.processInfo.environment["MONSEE_PUBLIC_WEB_CASES"] ?? "")
             .split(separator: ",").map(String.init))
-        guard selected.isSubset(of: ["01", "02", "03", "04", "25", "26", "wiki-overview", "voice-correction", "landscape", "bbc-date", "bbc-open-headlines", "wiki-section-paragraph"]) else {
+        guard selected.isSubset(of: ["01", "02", "03", "04", "25", "26", "wiki-overview", "voice-correction", "landscape", "bbc-date", "bbc-open-headlines", "wiki-section-paragraph", "wiki-screen-change"]) else {
             return ["passed": false, "blocked": "unknown_case_id"]
         }
         func shouldRun(_ id: String) -> Bool { selected.isEmpty || selected.contains(id) }
@@ -328,6 +328,32 @@ enum PublicWebCheck {
         }
 
         let wiki = URL(string: "https://ru.wikipedia.org/wiki/Алма-Ата")!
+        if selected.contains("wiki-screen-change") {
+            if await select(wiki) {
+                state.voiceLanguage = "ru"
+                let (baseline, _) = await ask("Что изменилось на экране?") {
+                    state.answer?.contains("Запомнил текущий экран") == true
+                }
+                let (navigated, _) = await ask("Перейди к разделу Транспорт и прочитай первый абзац") {
+                    currentURL()?.fragment?.removingPercentEncoding == "Транспорт"
+                        && state.answer?.contains("Открыт раздел") == true
+                }
+                let (reported, elapsed) = await ask("Что изменилось на экране?") {
+                    state.answer?.contains("Открыт раздел «Транспорт»") == true
+                }
+                let detail = state.answer ?? ""
+                let (noRepeat, _) = await ask("Что изменилось на экране?") {
+                    state.answer?.contains("изменений не заметил") == true
+                }
+                let passed = baseline && navigated && reported && noRepeat && !state.answerIsProblem
+                record("wiki-screen-change", site: "ru.wikipedia.org", status: passed ? "passed" : "failed",
+                       detail: "baseline_\(baseline); navigation_\(navigated); section_announced_\(reported); not_repeated_\(noRepeat)",
+                       time: elapsed)
+                rows[rows.count - 1]["answer"] = detail
+            } else {
+                record("wiki-screen-change", site: "ru.wikipedia.org", status: "blocked", detail: "article_or_capture_unavailable")
+            }
+        }
         if selected.contains("wiki-section-paragraph") {
             if await select(wiki) {
                 state.voiceLanguage = "ru"

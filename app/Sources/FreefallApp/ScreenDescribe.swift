@@ -486,6 +486,50 @@ enum ScreenDescribe {
         return url(from: page?.attr(kAXURLAttribute)) ?? url(from: window.attr(kAXDocumentAttribute))
     }
 
+    struct WebChangeSnapshot: Sendable {
+        let url: URL
+        let title: String
+        let section: String?
+        let headings: [String]
+    }
+
+    /// Compare visible headings within the page, excluding browser chrome.
+    nonisolated static func webChangeSnapshot(window: AXNode) -> WebChangeSnapshot? {
+        guard let page = window.first(maxNodes: 350, where: { $0.role == "AXWebArea" }),
+              let address = url(from: page.attr(kAXURLAttribute)) ?? url(from: window.attr(kAXDocumentAttribute)),
+              ["https", "http"].contains(address.scheme ?? ""), address.host != nil,
+              let windowFrame = window.frame, let webFrame = page.frame else { return nil }
+        let viewport = webFrame.intersection(windowFrame)
+        guard !viewport.isEmpty, !viewport.isNull else { return nil }
+        let fragment = URLComponents(url: address, resolvingAgainstBaseURL: true)?.fragment
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.85
+        var stack = [page]
+        var visited = Set<AXUIElement>()
+        var headings: [(top: CGFloat, text: String)] = []
+        var section: String?
+        while let node = stack.popLast(), visited.count < 1_300, ProcessInfo.processInfo.systemUptime < deadline {
+            guard visited.insert(node.element).inserted, !node.isSecure else { continue }
+            if node.role == "AXHeading", let frame = node.frame, !frame.isEmpty, viewport.intersects(frame),
+               let text = [node.title, node.value, node.label].compactMap({ $0?.trimmingCharacters(in: .whitespacesAndNewlines) })
+                   .first(where: { !$0.isEmpty && $0.count <= 170 }) {
+                if let fragment, (node.string("AXDOMIdentifier") ?? node.identifier) == fragment {
+                    section = text
+                }
+                headings.append((frame.minY, text))
+            }
+            stack.append(contentsOf: node.children.reversed())
+        }
+        if section == nil, publicWikipediaArticle(address) != nil,
+           let fragment, fragment.count <= 120,
+           fragment.range(of: #"^[\p{L}\p{M}\d][\p{L}\p{M}\d_.,()’–— -]*$"#, options: .regularExpression) != nil {
+            section = fragment.replacingOccurrences(of: "_", with: " ")
+        }
+        var seen = Set<String>()
+        let visible = headings.sorted { $0.top < $1.top }.map(\.text).filter { seen.insert($0).inserted }
+        return WebChangeSnapshot(url: address, title: page.title.isEmpty ? window.title : page.title,
+                                 section: section, headings: Array(visible.prefix(8)))
+    }
+
     static func wikipediaHistoryURL(_ current: URL) -> URL? {
         guard let page = publicWikipediaArticle(current),
               var parts = URLComponents(url: page, resolvingAgainstBaseURL: true),

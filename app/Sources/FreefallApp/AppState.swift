@@ -969,7 +969,7 @@ final class AppState: ObservableObject {
         scenarioDraft = nil
         contactClarification = nil
         recentContact = nil
-        lastScreenLines = []
+        lastScreenChange = nil
         session?.close()
         session = nil
         brainReportsVoiceLocal = nil  // the next brain says for itself
@@ -1480,7 +1480,7 @@ final class AppState: ObservableObject {
             scenarioDraft = nil
             recentContact = nil
             contactClarification = nil
-            lastScreenLines = []
+            lastScreenChange = nil
             session?.setMemory(memoryContext, forgetConversation: true)
             reply = spoken("Контекст разговора очищен.", "Conversation context cleared.")
         case .listPreferences:
@@ -2877,29 +2877,48 @@ final class AppState: ObservableObject {
             await speakTaskOutcome(lead: spoken("Экран сейчас недоступен.", "The screen is not available yet."), problem: true)
             return
         }
-        let lines = await Task.detached(priority: .userInitiated) {
-            ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008).map(\.text)
-        }.value
-        guard !Task.isCancelled else { return }
-        let previous = lastScreenLines
-        lastScreenLines = lines
-        guard !previous.isEmpty else {
-            await speakTaskOutcome(lead: spoken("Это первый взгляд. Сравнивать пока не с чем.", "This is the first look. There is nothing to compare yet."), problem: false)
-            return
+        let pid = Self.activeScreenApplication()?.pid
+        let current: ScreenChangeSnapshot
+        if let pid, session?.permitsScreenTarget(pid: pid) == true,
+           let web = await Task.detached(priority: .userInitiated, operation: {
+               Self.focusedActionWindow(pid: pid).flatMap(ScreenDescribe.webChangeSnapshot(window:))
+           }).value {
+            current = .web(pid, web)
+        } else {
+            let lines = await Task.detached(priority: .userInitiated) {
+                ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008).map(\.text)
+            }.value
+            current = .text(pid, lines)
         }
-        let before = Set(previous)
-        let after = Set(lines)
-        let added = lines.filter { !before.contains($0) }.prefix(4)
-        let removed = previous.filter { !after.contains($0) }.prefix(4)
-        let russian = spoken("да", "no") == "да"
-        if added.isEmpty && removed.isEmpty {
-            await speakTaskOutcome(lead: russian ? "На экране то же самое." : "The screen looks the same.", problem: false)
-            return
+        guard !Task.isCancelled, Self.activeScreenApplication()?.pid == pid else { return }
+        let previous = lastScreenChange
+        lastScreenChange = current
+        let reply: String
+        switch (previous, current) {
+        case let (.web(previousPID, before)?, .web(currentPID, after)) where previousPID == currentPID:
+            if !ScreenDescribe.sameDocument(before.url, after.url) {
+                let title = after.title.isEmpty ? (after.url.host ?? "") : after.title
+                reply = spoken("Открылась другая страница. ", "A different page opened. ") + title
+            } else if let section = after.section, before.section != section {
+                reply = spoken("Открыт раздел «\(section)».", "The “\(section)” section is open.")
+            } else {
+                let existing = Set(before.headings)
+                let headings = after.headings.filter { !existing.contains($0) }.prefix(2)
+                reply = headings.isEmpty
+                    ? spoken("В заголовках страницы изменений не заметил.", "I didn't notice a change in the page headings.")
+                    : spoken("Теперь видны заголовки. ", "New headings are visible. ") + headings.joined(separator: ". ")
+            }
+        case let (.text(previousPID, before)?, .text(currentPID, after)) where previousPID == currentPID:
+            let existing = Set(before.map(SpokenTask.labelKey))
+            let added = after.filter { !existing.contains(SpokenTask.labelKey($0)) }.prefix(3)
+            reply = added.isEmpty
+                ? spoken("В видимом тексте изменений не заметил.", "I didn't notice a change in the visible text.")
+                : spoken("Появился текст. ", "New text appeared. ") + added.joined(separator: ". ")
+        default:
+            reply = spoken("Запомнил текущий экран. Сравню его при следующем запросе.",
+                           "I have the current screen. Ask again to compare it.")
         }
-        var parts: [String] = []
-        if !added.isEmpty { parts.append((russian ? "Появилось: " : "Appeared: ") + added.joined(separator: ", ")) }
-        if !removed.isEmpty { parts.append((russian ? "Пропало: " : "Gone: ") + removed.joined(separator: ", ")) }
-        await speakTaskOutcome(lead: parts.joined(separator: " "), problem: false, describe: false)
+        await speakTaskOutcome(lead: reply, problem: false, describe: false)
     }
 
     private func runBrowser(_ job: SpokenTask.Browser) async {
@@ -3910,8 +3929,11 @@ final class AppState: ObservableObject {
     private var instantFailureHint: String?
     /// Tasks whose outcome was already spoken.
     private var explainedTasks: Set<String> = []
-    /// Last OCR lines, used by «что изменилось».
-    private var lastScreenLines: [String] = []
+    private enum ScreenChangeSnapshot {
+        case web(pid_t, ScreenDescribe.WebChangeSnapshot)
+        case text(pid_t?, [String])
+    }
+    private var lastScreenChange: ScreenChangeSnapshot?
 
     func spoken(_ russian: String, _ english: String) -> String {
         if voiceLanguage == "ru" { return russian }
