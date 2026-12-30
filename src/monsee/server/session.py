@@ -652,7 +652,7 @@ class Session:
         await self.listen(b"", transcript=text, **routing)
 
     async def listen(
-        self, pcm, early=None, transcript: str | None = None, *, route_transcript=False, request_id=None, hybrid=False, cloud_context=False, utterance_id=None
+        self, pcm, early=None, transcript: str | None = None, *, route_transcript=False, request_id=None, hybrid=False, cloud_context=False, utterance_id=None, plan_open=False
     ):
         correlation = {"utterance_id": utterance_id} if utterance_id else {}
 
@@ -700,7 +700,7 @@ class Session:
                     if request_id is None:
                         await self.start(text, user=True)
                     else:
-                        await self.start(text, user=True, request_id=request_id, hybrid=hybrid, cloud_context=cloud_context)
+                        await self.start(text, user=True, request_id=request_id, hybrid=hybrid, cloud_context=cloud_context, plan_open=plan_open)
         except MissingSTTKey as exc:
             await report_audio(
                 _fit(
@@ -875,6 +875,11 @@ class Session:
                 if not isinstance(cloud_context, bool) or (cloud_context and not hybrid):
                     raise ValueError("invalid cloud context flag")
                 routing = {"request_id": request_id, "hybrid": hybrid} if request_id else {}
+                plan_open = d.get("plan_open", False)
+                if not isinstance(plan_open, bool) or (plan_open and (not request_id or replay or required or hybrid)):
+                    raise ValueError("invalid plan_open flag")
+                if plan_open:
+                    routing["plan_open"] = True
                 if cloud_context:
                     routing["cloud_context"] = True
                 if spoken:
@@ -1190,7 +1195,7 @@ class Session:
             raise MissingKey(vendor, envs[0], self.platform)
 
     async def start(
-        self, text, mode=None, provider=None, decider=None, key=None, user=False, *, request_id=None, hybrid=False, cloud_context=False
+        self, text, mode=None, provider=None, decider=None, key=None, user=False, *, request_id=None, hybrid=False, cloud_context=False, plan_open=False
     ):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
@@ -1217,7 +1222,7 @@ class Session:
             intent = instant.match(
                 text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
             )
-            if intent is not None:
+            if intent is not None and not (plan_open and intent.kind == "open"):
                 return self.start_instant(text, intent, mode, decider, user=user, request_id=request_id)
         self.require_key(provider or self.cfg.provider)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
@@ -1264,6 +1269,14 @@ class Session:
                         await self.emit("computer.label.updated", label="Thinking", detail=detail)
 
                 b.hybrid = HybridPlanner(route_status, cloud_context=True) if cloud_context else HybridPlanner(route_status)
+        if plan_open and not routine:
+            b.hints.append(
+                "A direct lookup did not resolve this opening request. Interpret the whole user goal. "
+                "Distinguish the service or destination from the content requested there. "
+                "Reuse an already open destination. For web content use a known public URL or the relevant search field, then inspect results. "
+                "Never treat the whole phrase as an app name or click unrelated text. "
+                "Verify the requested content itself, not just a search page. Ask if the target is unclear."
+            )
         self.job = asyncio.create_task(self.plan(b, t, routine))
         return self.describe(t)
 

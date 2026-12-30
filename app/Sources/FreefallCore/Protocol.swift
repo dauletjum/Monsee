@@ -389,15 +389,17 @@ public struct InputTextAppend: Codable, Equatable, Sendable {
     public var request_id: String?
     public var hybrid: Bool?
     public var cloud_context: Bool?
+    public var plan_open: Bool?
     public var text: String
     public var replay: Bool?
     public var routine_only: Bool? = nil
     /// The app's on-device transcript of a push to talk the brain could not
     /// transcribe: handled as speech (docs/PROTOCOL.md).
     public var spoken: Bool? = nil
-    public init(text: String, replay: Bool? = nil, spoken: Bool? = nil, requestID: UUID? = nil, hybrid: Bool = false, cloudContext: Bool = false) {
+    public init(text: String, replay: Bool? = nil, spoken: Bool? = nil, requestID: UUID? = nil, hybrid: Bool = false, cloudContext: Bool = false, planOpen: Bool = false) {
         self.request_id = requestID?.uuidString.lowercased()
         self.hybrid = hybrid && requestID != nil && replay != true ? true : nil
+        self.plan_open = planOpen && requestID != nil && replay != true ? true : nil
         self.cloud_context = self.hybrid == true && cloudContext ? true : nil
         self.text = text
         self.replay = replay

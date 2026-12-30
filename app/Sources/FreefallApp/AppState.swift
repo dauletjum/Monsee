@@ -1479,7 +1479,7 @@ final class AppState: ObservableObject {
             if SpokenTask.confirms(t) {
                 beginLocalRequest {
                     await $0.speakTaskOutcome(lead: $0.spoken("Назовите точное имя контакта.", "Say the exact contact name."),
-                                              problem: false, describe: false)
+                                              problem: false)
                 }
                 return
             }
@@ -1487,14 +1487,14 @@ final class AppState: ObservableObject {
             if SpokenTask.refuses(t) {
                 beginLocalRequest {
                     await $0.speakTaskOutcome(lead: $0.spoken("Выбор контакта отменён.", "Contact selection cancelled."),
-                                              problem: false, describe: false)
+                                              problem: false)
                 }
                 return
             }
         }
         adviceTopic = .classify(t)
         switch MonseeRoute.resolve(t, replay: replay) {
-        case .action: startSpokenAction(t); return
+        case .action: startSpokenAction(t, fromSpeech: fromSpeech); return
         case .describe: startScreenDescribe(t); return
         case .listClick: startListClick(t); return
         case .planner: break
@@ -1802,7 +1802,7 @@ final class AppState: ObservableObject {
             guard !Task.isCancelled else { return }
             guard mayRunScenario else {
                 await speakTaskOutcome(lead: spoken("Для запуска сценария нужен режим управления всем экраном.",
-                                                    "Running a routine requires whole-screen Drive mode."), problem: true, describe: false)
+                                                    "Running a routine requires whole-screen Drive mode."), problem: true)
                 return
             }
             let succeeded: Bool
@@ -1819,7 +1819,7 @@ final class AppState: ObservableObject {
                 case .declined:
                     await speakTaskOutcome(lead: spoken("Шаг не подтверждён. Сценарий остановлен.",
                                                         "The step was not confirmed. The routine stopped."),
-                                           problem: false, describe: false)
+                                           problem: false)
                     return
                 }
             }
@@ -1838,7 +1838,7 @@ final class AppState: ObservableObject {
         }
         await speakTaskOutcome(lead: spoken("Сценарий «\(scenario.name)» завершён.",
                                             "Routine “\(scenario.name)” completed."),
-                               problem: false, describe: false)
+                               problem: false)
     }
 
     private func openLocalApplication(_ bundleID: String) async -> Bool {
@@ -1916,7 +1916,7 @@ final class AppState: ObservableObject {
     /// The brain refuses an action until a frame newer than the last stop arrives.
     @discardableResult
     private func sendWhenScreenReady(_ text: String, replay: Bool, spokenInput: Bool = false,
-                                     clickTarget: ProcessIdentity? = nil, clickValidator: (@Sendable () -> Bool)? = nil, planner: Bool = false,
+                                     clickTarget: ProcessIdentity? = nil, clickValidator: (@Sendable () -> Bool)? = nil, planner: Bool = false, planOpen: Bool = false,
                                      requestID: UUID = UUID()) async -> Bool {
         let ready = await waitForFreshFrame()
         guard !Task.isCancelled else { return false }
@@ -1930,8 +1930,8 @@ final class AppState: ObservableObject {
             && !quietSessions && effectiveMode == .drive
         activeRequest = MonseeRequest(id: requestID, session: brainSession, hybrid: hybrid)
         let wireID = localOnly ? requestID : nil
-        if spokenInput { session.sendTranscript(text, requestID: wireID, hybrid: hybrid, cloudContext: hybrid) }
-        else { session.sendText(text, replay: replay, clickTarget: clickTarget, clickValidator: clickValidator, requestID: wireID, hybrid: hybrid, cloudContext: hybrid) }
+        if spokenInput { session.sendTranscript(text, requestID: wireID, hybrid: hybrid, cloudContext: hybrid, planOpen: planOpen) }
+        else { session.sendText(text, replay: replay, clickTarget: clickTarget, clickValidator: clickValidator, requestID: wireID, hybrid: hybrid, cloudContext: hybrid, planOpen: planOpen) }
         return true
     }
 
@@ -1996,7 +1996,7 @@ final class AppState: ObservableObject {
         }
         // Use the guarded frame and its own click mapping, not a second capture.
         guard let jpeg = await sharpFrame(), let mapping = session?.screenMapping else {
-            await speakTaskOutcome(lead: spoken("Экран сейчас недоступен.", "The screen is not available yet."), problem: true, describe: false)
+            await speakTaskOutcome(lead: spoken("Экран сейчас недоступен.", "The screen is not available yet."), problem: true)
             return
         }
         guard let app = Self.activeScreenApplication(), session?.permitsScreenTarget(pid: app.pid) == true,
@@ -2109,11 +2109,23 @@ final class AppState: ObservableObject {
     }
 
     /// Open the browser, a link, a search, or the label the user named.
-    func startSpokenAction(_ request: String) {
-        beginLocalRequest { await $0.runSpokenAction(request) }
+    func startSpokenAction(_ request: String, fromSpeech: Bool = false) {
+        beginLocalRequest { await $0.runSpokenAction(request, fromSpeech: fromSpeech) }
     }
 
-    private func runSpokenAction(_ request: String) async {
+    /// Only before dispatching the requested interaction. Never retry a
+    /// click or launch that may already have changed the target.
+    private func planOpening(_ request: String, fromSpeech: Bool) async {
+        guard !Task.isCancelled else { return }
+        describing = false
+        label = .thinking
+        if !(await sendWhenScreenReady(request, replay: false, spokenInput: fromSpeech, planOpen: true)),
+           !Task.isCancelled {
+            label = .error
+        }
+    }
+
+    private func runSpokenAction(_ request: String, fromSpeech: Bool) async {
         if let command = SpokenTask.toolbarButton(request) {
             await clickToolbarButton(command.label, reuse: command.repeatRoute)
             return
@@ -2128,7 +2140,7 @@ final class AppState: ObservableObject {
             await speakTaskOutcome(
                 lead: spoken("Какой контакт выбрать? Скажите «Выбери контакт» и добавьте полное имя.",
                              "Which contact should I choose? Say Select contact followed by the full name."),
-                problem: false, describe: false
+                problem: false
             )
             return
         }
@@ -2150,7 +2162,9 @@ final class AppState: ObservableObject {
         }
         var expectedApp: pid_t?
         if let section = SpokenTask.namedSection(request) {
-            guard await openSpokenApp(section.app) == .opened else {
+            let result = await openSpokenApp(section.app)
+            if result == .notInstalled { await planOpening(request, fromSpeech: fromSpeech); return }
+            guard result == .opened else {
                 await speakTaskOutcome(lead: spoken("Не получилось открыть \(section.app).", "Could not open \(section.app)."),
                                        problem: true)
                 return
@@ -2158,7 +2172,8 @@ final class AppState: ObservableObject {
             expectedApp = Self.activeScreenApplication()?.pid
             freshFrameAfter = Date()
             await runNamedAction([section.label], pageLabels: [], openingSection: true, similar: true,
-                                 contact: false, expectedApp: expectedApp)
+                                 contact: false, expectedApp: expectedApp,
+                                 unresolvedOpening: (request, fromSpeech))
             return
         }
         if let app = SpokenTask.appToOpen(request) {
@@ -2166,14 +2181,13 @@ final class AppState: ObservableObject {
             guard !Task.isCancelled else { return }
             if result == .opened {
                 if SpokenTask.namedClick(request) == nil {
-                    await speakTaskOutcome(lead: spoken("Открыл \(app).", "Opened \(app)."), problem: false, describe: false)
+                    await speakTaskOutcome(lead: spoken("Открыл \(app).", "Opened \(app)."), problem: false)
                     return
                 }
                 expectedApp = Self.activeScreenApplication()?.pid
                 freshFrameAfter = Date()
-            } else if result == .notInstalled, SpokenTask.namedClick(request) == nil {
-                await runNamedAction([app], pageLabels: [], openingSection: true, similar: true,
-                                     contact: false, expectedApp: nil)
+            } else if result == .notInstalled {
+                await planOpening(request, fromSpeech: fromSpeech)
                 return
             } else {
                 await speakTaskOutcome(lead: spoken("Не удалось подтвердить открытие \(app).", "Could not verify opening \(app)."),
@@ -2193,7 +2207,7 @@ final class AppState: ObservableObject {
         guard !name.isEmpty, !name.contains("\""), !name.contains("/") else { return .unverified }
         let target = await Task.detached(priority: .userInitiated) {
             Apps.find(name)?.bundleURL ?? {
-                guard case .app(let path)? = ApplicationNames.spoken(name) else { return nil }
+                guard case .app(let path)? = ApplicationNames.openingTarget(name) else { return nil }
                 return URL(fileURLWithPath: path)
             }()
         }.value
@@ -2250,7 +2264,7 @@ final class AppState: ObservableObject {
         }
         await speakTaskOutcome(lead: ok ? spoken("Нажал: \(name).", "Clicked \(name).")
             : spoken("Не получилось нажать кнопку панели «\(name)».", "Could not click toolbar button “\(name)”."),
-            problem: !ok, describe: !ok)
+            problem: !ok)
     }
 
     private var contactClarification: ContactClarification?
@@ -2281,12 +2295,13 @@ final class AppState: ObservableObject {
 
     private func runNamedAction(_ labels: [String], pageLabels: [String], openingSection: Bool,
                                 similar: Bool = false, contact: Bool, expectedApp: pid_t?,
-                                clarification: ContactClarification? = nil) async {
+                                clarification: ContactClarification? = nil,
+                                unresolvedOpening: (request: String, spoken: Bool)? = nil) async {
         if contact { recentContact = nil }
         guard !labels.isEmpty, let jpeg = await sharpFrame(), let mapping = session?.screenMapping else {
             await speakTaskOutcome(
                 lead: spoken("Экран сейчас недоступен.", "The screen is not available yet."),
-                problem: true, describe: false
+                problem: true
             )
             return
         }
@@ -2318,10 +2333,14 @@ final class AppState: ObservableObject {
         if let clarification, !clarification.matches(target: clickTarget, window: resolution.1, current: resolution.2) {
             await speakTaskOutcome(lead: spoken("Контекст выбора изменился. Повторите команду в нужном окне.",
                                                 "The selection context changed. Repeat the command in the intended window."),
-                                   problem: false, describe: false)
+                                   problem: false)
             return
         }
         guard let target = resolution.0 else {
+            if let goal = unresolvedOpening, expectedApp == pid {
+                await planOpening(goal.request, fromSpeech: goal.spoken)
+                return
+            }
             await speakTaskOutcome(
                 lead: spoken("Не нашёл единственную надпись с таким названием.", "I could not find a unique label with that name."),
                 problem: true
@@ -2346,7 +2365,7 @@ final class AppState: ObservableObject {
                 reply = spoken("Вы имели в виду \(names)? Назовите точное имя.",
                                "Did you mean \(names)? Say the exact name.")
             }
-            await speakTaskOutcome(lead: reply, problem: false, describe: false)
+            await speakTaskOutcome(lead: reply, problem: false)
             return
         }
         if case .link(let link) = target {
@@ -2356,7 +2375,7 @@ final class AppState: ObservableObject {
                                    ? spoken("Открыта следующая страница результатов.", "The next results page is open.")
                                    : spoken("Не удалось подтвердить переход на следующую страницу.",
                                             "I could not verify the next results page."),
-                                   problem: !reached, describe: !reached)
+                                   problem: !reached)
             return
         }
         let accessibility = target.accessibility
@@ -2377,7 +2396,7 @@ final class AppState: ObservableObject {
         guard case .point(let found, _) = target else {
             guard let label = labels.first else { return }
             await speakTaskOutcome(lead: spoken("Раздел «\(label)» открыт.", "The “\(label)” section is open."),
-                                   problem: false, describe: false)
+                                   problem: false)
             return
         }
         let visual = session?.validateFrame(mapping) { current in
@@ -2396,7 +2415,7 @@ final class AppState: ObservableObject {
             lead: ok
                 ? spoken("Нажал: \(found.text).", "Clicked \(found.text).")
                 : spoken("Не получилось нажать: \(found.text).", "Could not click \(found.text)."),
-            problem: !ok, describe: !ok
+            problem: !ok
         )
     }
 
@@ -2470,27 +2489,27 @@ final class AppState: ObservableObject {
             lead: reached ? spoken("Открыл ссылку: \(point.text).", "Opened link: \(point.text).")
                 : clicked ? spoken("Нажал ссылку, но не смог подтвердить переход.", "Clicked the link, but could not confirm navigation.")
                 : spoken("Не получилось нажать: \(point.text).", "Could not click: \(point.text)."),
-            problem: !reached, describe: !reached
+            problem: !reached
         )
     }
 
     private func undoBrowserNavigation() async {
         guard let receipt = navigationUndo else {
             await speakTaskOutcome(lead: spoken("Нет подтверждённого перехода, который можно отменить.",
-                                                "There is no verified navigation to undo."), problem: true, describe: false)
+                                                "There is no verified navigation to undo."), problem: true)
             return
         }
         navigationUndo = nil
         let target = receipt.target
         guard effectiveMode == .drive, session?.permitsScreenTarget(pid: target.pid) == true, !Task.isCancelled else {
             await speakTaskOutcome(lead: spoken("Для отмены перехода нужен режим управления.",
-                                                "Undoing navigation requires Drive mode."), problem: true, describe: false)
+                                                "Undoing navigation requires Drive mode."), problem: true)
             return
         }
         async let pressed = Self.pressSafariBack(target: target, expected: receipt.after)
         guard await pressed, !Task.isCancelled else {
             await speakTaskOutcome(lead: spoken("Не удалось подтвердить ту же вкладку и доступную кнопку «Назад». Переход не отменён.",
-                                                "The original tab or its Back button could not be verified. Navigation was not undone."), problem: true, describe: false)
+                                                "The original tab or its Back button could not be verified. Navigation was not undone."), problem: true)
             return
         }
         let reached = await verifiedPage(receipt.before.address, pid: target.pid)
@@ -2502,7 +2521,7 @@ final class AppState: ObservableObject {
         } == true
         await speakTaskOutcome(lead: restored ? spoken("Вернулся на предыдущую страницу.", "Returned to the previous page.")
             : spoken("Не удалось подтвердить возврат на предыдущую страницу.", "Could not confirm the return to the previous page."),
-                               problem: !restored, describe: false)
+                               problem: !restored)
     }
 
     private nonisolated static func pressSafariBack(target: ProcessIdentity, expected: BrowserPosition) async -> Bool {
@@ -2527,7 +2546,7 @@ final class AppState: ObservableObject {
               session?.permitsScreenTarget(pid: app.pid) == true,
               let mapping = session?.screenMapping, let target = ProcessIdentity.of(app.pid) else {
             await speakTaskOutcome(lead: spoken("Не вижу активную страницу.", "The current page is unavailable."),
-                                   problem: true, describe: false)
+                                   problem: true)
             return
         }
         let initialPage = await Task.detached(priority: .userInitiated) {
@@ -2536,7 +2555,7 @@ final class AppState: ObservableObject {
         guard let initialPage, !Task.isCancelled else {
             if !Task.isCancelled {
                 await speakTaskOutcome(lead: spoken("Не вижу активную страницу.", "The current page is unavailable."),
-                                       problem: true, describe: false)
+                                       problem: true)
             }
             return
         }
@@ -2573,19 +2592,19 @@ final class AppState: ObservableObject {
             if let paragraph = await Task.detached(priority: .userInitiated, operation: {
                 Self.focusedActionWindow(pid: app.pid).flatMap { ScreenDescribe.visiblePageText(window: $0, limit: 500) }
             }).value {
-                await speakTaskOutcome(lead: opening + paragraph, problem: false, describe: false)
+                await speakTaskOutcome(lead: opening + paragraph, problem: false)
             } else {
                 await speakTaskOutcome(
                     lead: opening + spoken("Не могу подтвердить текст первого абзаца.",
                                            "I could not verify the text of the first paragraph."),
-                    problem: true, describe: false)
+                    problem: true)
             }
             return
         }
         await speakTaskOutcome(lead: reached
                                ? spoken("Открыт раздел «\(section)».", "The “\(section)” section is open.")
                                : spoken("Не удалось подтвердить переход к разделу.", "I could not verify the section opened."),
-                               problem: !reached, describe: !reached)
+                               problem: !reached)
     }
 
     private func verifiedPage(_ expected: URL, pid: pid_t) async -> Bool {
@@ -2762,7 +2781,7 @@ final class AppState: ObservableObject {
             let response = names.isEmpty
                 ? spoken("Не вижу открытых приложений.", "I don't see any open apps.")
                 : spoken("Открыты приложения: ", "Open apps: ") + names.joined(separator: ", ") + "."
-            await speakTaskOutcome(lead: response, problem: false, describe: false)
+            await speakTaskOutcome(lead: response, problem: false)
             return
         case .repeatAnswer:
             return
@@ -2776,7 +2795,7 @@ final class AppState: ObservableObject {
             guard effectiveMode == .drive, captureMode == .screen,
                   let move = await Task.detached(operation: { Self.finderMove() }).value, !Task.isCancelled else {
                 await speakTaskOutcome(lead: spoken("Не могу переместить файл. Выберите один обычный файл в Finder и проверьте режим управления.",
-                                                    "I cannot move the file. Select one regular file in Finder and check the control mode."), problem: true, describe: false)
+                                                    "I cannot move the file. Select one regular file in Finder and check the control mode."), problem: true)
                 return
             }
             let summary = spoken("Переместить «\(move.source.lastPathComponent)» в Документы?",
@@ -2807,7 +2826,7 @@ final class AppState: ObservableObject {
             return
         case .undoMessageSend:
             await speakTaskOutcome(lead: spoken("Monsee не может отменить уже отправленное сообщение.",
-                                                "Monsee cannot undo sending a message."), problem: true, describe: false)
+                                                "Monsee cannot undo sending a message."), problem: true)
             return
         case .whatChanged:
             await speakScreenChange()
@@ -2862,7 +2881,7 @@ final class AppState: ObservableObject {
         } else { verified = false }
         let unverified = spoken("Команда передана, но изменение на экране не подтверждено.",
                                "The command was sent, but I could not verify the change.")
-        await speakTaskOutcome(lead: verified ? done : unverified, problem: false, describe: false)
+        await speakTaskOutcome(lead: verified ? done : unverified, problem: false)
     }
 
     private func verifyFolder(_ name: String) async -> Bool {
@@ -2896,7 +2915,7 @@ final class AppState: ObservableObject {
                   return parts?.queryItems?.contains(where: { $0.name == "action" && $0.value == "history" }) == true ? page : nil
               }() else {
             await speakTaskOutcome(lead: spoken("Откройте статью Википедии, затем попросите историю.",
-                                                "Open a Wikipedia article, then ask for its history."), problem: true, describe: false)
+                                                "Open a Wikipedia article, then ask for its history."), problem: true)
             return
         }
         _ = await runInstant("open \"\(history.absoluteString)\"")
@@ -2904,21 +2923,21 @@ final class AppState: ObservableObject {
         await speakTaskOutcome(lead: reached
                                ? spoken("Открыл историю статьи.", "The article history is open.")
                                : spoken("Не удалось подтвердить открытие истории статьи.", "I could not verify that the article history opened."),
-                               problem: !reached, describe: !reached)
+                               problem: !reached)
     }
 
     private func readRecentWikipediaEdits() async {
         guard let (_, page) = await currentWikipediaPage(),
               let result = await ScreenDescribe.publicWikipediaRecentEdits(page) else {
             await speakTaskOutcome(lead: spoken("Не удалось прочитать два последних изменения статьи.",
-                                                "I could not read the two latest article edits."), problem: true, describe: false)
+                                                "I could not read the two latest article edits."), problem: true)
             return
         }
         if ScreenDescribe.wikipediaHistoryURL(page) != nil {
             _ = await runInstant("open \"\(result.0.absoluteString)\"")
         }
         let lead = spoken("Два последних изменения. ", "The two latest edits. ") + result.1.joined(separator: " ")
-        await speakTaskOutcome(lead: lead, problem: false, describe: false)
+        await speakTaskOutcome(lead: lead, problem: false)
     }
 
     private func translateSelection() async {
@@ -2933,7 +2952,7 @@ final class AppState: ObservableObject {
         }
         do {
             let translated = try await ScreenDescribe.translate(text, russian: spoken("да", "no") == "да")
-            await speakTaskOutcome(lead: translated, problem: false, describe: false)
+            await speakTaskOutcome(lead: translated, problem: false)
         } catch {
             await speakTaskOutcome(lead: spoken("Не получилось перевести текст.", "Could not translate the text."), problem: true)
         }
@@ -2943,7 +2962,7 @@ final class AppState: ObservableObject {
         guard let app = Self.activeScreenApplication(), let session,
               session.permitsScreenTarget(pid: app.pid), session.observationAllowed else {
             await speakTaskOutcome(lead: spoken("Не вижу открытый документ.", "I cannot see an open document."),
-                                   problem: true, describe: false)
+                                   problem: true)
             return
         }
         let pid = app.pid
@@ -2961,7 +2980,7 @@ final class AppState: ObservableObject {
             await runScreenDescribe(spoken("Прочитай первые два абзаца", "Read the first two paragraphs"))
             return
         }
-        await speakTaskOutcome(lead: text, problem: false, describe: false)
+        await speakTaskOutcome(lead: text, problem: false)
     }
 
     private func selectedFinderFile() async -> URL? {
@@ -2996,7 +3015,7 @@ final class AppState: ObservableObject {
                    await Task.detached(operation: { FileJobs.visibleDocument(pdf, pid: pid) }).value,
                    Self.activeScreenApplication()?.pid == pid {
                     await speakTaskOutcome(lead: spoken("Открыл последний PDF: \(pdf.lastPathComponent).",
-                                                        "Opened the latest PDF: \(pdf.lastPathComponent)."), problem: false, describe: false)
+                                                        "Opened the latest PDF: \(pdf.lastPathComponent)."), problem: false)
                     return
                 }
                 try await Task.sleep(for: .milliseconds(100))
@@ -3016,7 +3035,7 @@ final class AppState: ObservableObject {
         guard effectiveMode == .drive, let source = await selectedFinderFile(), let identity = FileJobs.Identity(source) else {
             await speakTaskOutcome(lead: spoken("Выберите один обычный файл в Finder и проверьте режим управления.",
                                                 "Select one regular file in Finder and check the control mode."),
-                                   problem: true, describe: false)
+                                   problem: true)
             return
         }
         let summary = spoken("Переименовать «\(source.lastPathComponent)» в «\(name)»?",
@@ -3046,10 +3065,10 @@ final class AppState: ObservableObject {
             guard FileJobs.Identity(destination) == identity else { await changedFileTarget(); return }
             await speakTaskOutcome(lead: spoken("Переименовал файл в \(destination.lastPathComponent).",
                                                 "Renamed the file to \(destination.lastPathComponent)."),
-                                   problem: false, describe: false)
+                                   problem: false)
         } catch {
             await speakTaskOutcome(lead: spoken("Не получилось переименовать файл.", "Could not rename the file."),
-                                   problem: true, describe: false)
+                                   problem: true)
         }
     }
 
@@ -3062,7 +3081,7 @@ final class AppState: ObservableObject {
         guard effectiveMode == .drive, let parent, let directory = FileJobs.Identity(parent, directory: true),
               moving == nil || identity != nil else {
             await speakTaskOutcome(lead: spoken("Не вижу папку для новой папки.", "I cannot see where to create the folder."),
-                                   problem: true, describe: false)
+                                   problem: true)
             return
         }
         let summary = moving == nil
@@ -3101,10 +3120,10 @@ final class AppState: ObservableObject {
             let lead = moving == nil
                 ? spoken("Создал папку \(name).", "Created the folder \(name).")
                 : spoken("Создал папку \(name) и перенёс туда файл.", "Created the folder \(name) and moved the file into it.")
-            await speakTaskOutcome(lead: lead, problem: false, describe: false)
+            await speakTaskOutcome(lead: lead, problem: false)
         } catch {
             await speakTaskOutcome(lead: spoken("Операция не завершена. Проверьте папку и файл в Finder.", "Operation incomplete. Check the folder and file in Finder."),
-                                   problem: true, describe: false)
+                                   problem: true)
         }
     }
 
@@ -3123,7 +3142,7 @@ final class AppState: ObservableObject {
               current.source == move.source, current.identity == move.identity,
               !Task.isCancelled, Date() < move.expires else {
             await speakTaskOutcome(lead: spoken("Выбор изменился или подтверждение истекло. Файл не перемещён.",
-                                                "The selection changed or the confirmation expired. No file was moved."), problem: true, describe: false)
+                                                "The selection changed or the confirmation expired. No file was moved."), problem: true)
             return
         }
         do {
@@ -3134,7 +3153,7 @@ final class AppState: ObservableObject {
                 await changedFileTarget()
                 return
             }
-            await speakTaskOutcome(lead: spoken("Переместил файл в Документы.", "Moved the file to Documents."), problem: false, describe: false)
+            await speakTaskOutcome(lead: spoken("Переместил файл в Документы.", "Moved the file to Documents."), problem: false)
         } catch {
             await speakTaskOutcome(lead: spoken("Не получилось переместить файл.", "Could not move the file."), problem: true)
         }
@@ -3153,18 +3172,18 @@ final class AppState: ObservableObject {
         case .unverified: reply = spoken("Не удалось подтвердить отмену ввода в TextEdit.",
                                         "Could not verify that the TextEdit insertion was undone.")
         }
-        await speakTaskOutcome(lead: reply, problem: result != .restored, describe: false)
+        await speakTaskOutcome(lead: reply, problem: result != .restored)
     }
 
     private func undoFileMove() async {
         guard effectiveMode == .drive, captureMode == .screen, !Task.isCancelled else {
             await speakTaskOutcome(lead: spoken("Для возврата файла нужен режим управления всем экраном.",
-                                                "Returning the file requires whole-screen Drive mode."), problem: true, describe: false)
+                                                "Returning the file requires whole-screen Drive mode."), problem: true)
             return
         }
         guard let receipt = fileMoveUndo else {
             await speakTaskOutcome(lead: spoken("Нет перемещения файла, которое можно отменить.",
-                                                "There is no file move to undo."), problem: true, describe: false)
+                                                "There is no file move to undo."), problem: true)
             return
         }
         let result = receipt.restore()
@@ -3178,7 +3197,7 @@ final class AppState: ObservableObject {
         case .unavailable: reply = spoken("Не удалось вернуть файл. Проверьте доступ к обеим папкам.",
                                           "Could not return the file. Check access to both folders.")
         }
-        await speakTaskOutcome(lead: reply, problem: result != .restored, describe: false)
+        await speakTaskOutcome(lead: reply, problem: result != .restored)
     }
 
     nonisolated private static func finderMove() -> FinderMove? {
@@ -3270,7 +3289,7 @@ final class AppState: ObservableObject {
             reply = spoken("Запомнил текущий экран. Сравню его при следующем запросе.",
                            "I have the current screen. Ask again to compare it.")
         }
-        await speakTaskOutcome(lead: reply, problem: false, describe: false)
+        await speakTaskOutcome(lead: reply, problem: false)
     }
 
     private func runBrowser(_ job: SpokenTask.Browser) async {
@@ -3289,7 +3308,7 @@ final class AppState: ObservableObject {
         case .searchPrevious:
             guard let query = lastBrowserQuery else {
                 await speakTaskOutcome(lead: spoken("Что именно найти в поисковике?", "What would you like me to look up?"),
-                                       problem: false, describe: false)
+                                       problem: false)
                 return
             }
             await performWebSearch(query)
@@ -3348,7 +3367,7 @@ final class AppState: ObservableObject {
         let pending = spoken("Отправил команду открытия \(browser.name).", "I asked \(browser.name) to open.")
         await speakTaskOutcome(lead: visible ? opened : requested ? pending
                                : spoken("Не удалось открыть браузер.", "Could not open the browser."),
-                               problem: !requested, describe: !requested)
+                               problem: !requested)
     }
 
     private func offerBrowserPreference(_ browser: SpokenTask.BrowserApp, after outcome: String) {
@@ -3407,7 +3426,7 @@ final class AppState: ObservableObject {
         guard await sharpFrame() != nil, let app = Self.activeScreenApplication(),
               session?.permitsScreenTarget(pid: app.pid) == true else {
             await speakTaskOutcome(lead: spoken("Сообщение сейчас недоступно.", "The message is unavailable."),
-                                   problem: true, describe: false)
+                                   problem: true)
             return
         }
         let message = await Task.detached(priority: .userInitiated) { SelectedMessage.read(pid: app.pid, source: source) }.value
@@ -3419,7 +3438,7 @@ final class AppState: ObservableObject {
                          "I can't identify the latest message. Scroll to the end or select the message text.")
                 : spoken("Выделите текст сообщения и повторите команду.",
                          "Select the message text and repeat the command.")
-            await speakTaskOutcome(lead: hint, problem: true, describe: false)
+            await speakTaskOutcome(lead: hint, problem: true)
             return
         }
         let receipt = message.receipt
@@ -3432,7 +3451,7 @@ final class AppState: ObservableObject {
                                                         "Dictate your draft or say Cancel."))
             }
         } else {
-            await speakTaskOutcome(lead: outcome, problem: false, describe: false)
+            await speakTaskOutcome(lead: outcome, problem: false)
         }
     }
 
@@ -3477,18 +3496,18 @@ final class AppState: ObservableObject {
                   recording.message.matches(current.receipt) else {
                 await state.speakTaskOutcome(lead: state.spoken("Сообщение изменилось. Черновик отменён.",
                                                                "The message changed. Draft cancelled."),
-                                             problem: true, describe: false)
+                                             problem: true)
                 return
             }
             guard ContinuousClock.now < recording.expires, state.session?.permitsScreenTarget(pid: pid) == true else {
                 await state.speakTaskOutcome(lead: state.spoken("Время черновика истекло.", "Draft expired."),
-                                             problem: true, describe: false)
+                                             problem: true)
                 return
             }
             state.replyDraft = (recording.message, recording.source, recording.expires, content)
             await state.speakTaskOutcome(lead: state.spoken("Черновик: \(content). Скажите «Замени черновик на», «Добавь к черновику» или «Отмена».",
                                                             "Draft: \(content). Say Replace draft with, Append to draft, or Cancel."),
-                                         problem: false, describe: false)
+                                         problem: false)
         }
         return true
     }
@@ -3514,7 +3533,7 @@ final class AppState: ObservableObject {
         let problem = !visible && !requested
         await speakTaskOutcome(lead: visible ? verified :
             requested ? submitted : spoken("Не удалось подтвердить открытие страницы.", "I could not verify the page opened."),
-            problem: problem, describe: problem)
+            problem: problem)
     }
 
     private func openAndReadHeadlines(_ url: URL) async {
@@ -3543,7 +3562,7 @@ final class AppState: ObservableObject {
                 + titles.joined(separator: ". ")
             : spoken("Не удалось подтвердить, что страница открылась и три заголовка доступны.",
                      "I couldn't verify that the page opened with three readable headlines.")
-        await speakTaskOutcome(lead: outcome, problem: titles.isEmpty, describe: false)
+        await speakTaskOutcome(lead: outcome, problem: titles.isEmpty)
     }
 
     private func sharpFrame() async -> Data? {
@@ -3605,8 +3624,8 @@ final class AppState: ObservableObject {
         return task.state == "done"
     }
 
-    /// Say the result immediately. Screen context is interruptible by the next request.
-    private func speakTaskOutcome(lead: String, problem: Bool, describe: Bool = true) async {
+    /// Keep the result independent of what happens to be visible afterwards.
+    private func speakTaskOutcome(lead: String, problem: Bool) async {
         guard !Task.isCancelled, session?.stopped != true else { return }
         let detail = problem ? instantFailureHint : nil
         instantFailureHint = nil
@@ -3618,35 +3637,29 @@ final class AppState: ObservableObject {
                 spoken("Действие перекрывает окно: \($0).", "The action was blocked by \($0).")
             } ?? note)
         } ?? lead
-        let announced = problem && describe
+        let announced = problem && !result.hasPrefix(spoken("Извините", "Sorry"))
             ? spoken("Извините. ", "Sorry. ") + result
             : result
         answer = announced
         answerNote = nil
         answerIsProblem = problem
         speakNow(announced)
-        if describe {
-            freshFrameAfter = Date()
-            let request = problem ? ScreenDescribe.afterFailedCommand(russian: spoken("да", "no") == "да")
-                : spoken("Опиши экран", "Describe this screen")
-            await runScreenDescribe(request, afterOutcome: true)
-            return
-        }
         describing = false
         label = .listening
+        overlay.model.set(state: .listening, text: "")
     }
 
-    private func runScreenDescribe(_ request: String, afterOutcome: Bool = false) async {
+    private func runScreenDescribe(_ request: String) async {
         guard let jpeg = await sharpFrame() else {
             guard !Task.isCancelled else { return }
             describing = false
-            if !afterOutcome { showProblem(spoken("Экран сейчас недоступен. Проверьте доступ к записи экрана.", "The screen is unavailable. Check Screen Recording access.")) }
+            showProblem(spoken("Экран сейчас недоступен. Проверьте доступ к записи экрана.", "The screen is unavailable. Check Screen Recording access."))
             label = .listening
             return
         }
         guard !Task.isCancelled else { return }
         do {
-            var lead = afterOutcome ? answer : nil
+            var lead: String?
             let problem = answerIsProblem
             if let count = ScreenDescribe.searchResultCount(request),
                let app = Self.activeScreenApplication(), session?.permitsScreenTarget(pid: app.pid) == true {
@@ -3654,7 +3667,7 @@ final class AppState: ObservableObject {
                     Self.focusedActionWindow(pid: app.pid).map { ScreenDescribe.webResultTitles(window: $0, limit: count) } ?? []
                 }.value
                 if titles.count == count, Self.activeScreenApplication()?.pid == app.pid {
-                    await speakTaskOutcome(lead: titles.joined(separator: ". "), problem: false, describe: false)
+                    await speakTaskOutcome(lead: titles.joined(separator: ". "), problem: false)
                     return
                 }
             }
@@ -3663,7 +3676,7 @@ final class AppState: ObservableObject {
                    let spokenPage = await Task.detached(priority: .userInitiated, operation: {
                        Self.focusedActionWindow(pid: app.pid).flatMap { ScreenDescribe.visiblePageText(window: $0) }
                    }).value, Self.activeScreenApplication()?.pid == app.pid, session?.permitsScreenTarget(pid: app.pid) == true {
-                    await speakTaskOutcome(lead: spokenPage, problem: false, describe: false)
+                    await speakTaskOutcome(lead: spokenPage, problem: false)
                     return
                 }
             }
@@ -3675,7 +3688,7 @@ final class AppState: ObservableObject {
                 }.value
                 guard !Task.isCancelled else { return }
                 if headlines.count == count, Self.activeScreenApplication()?.pid == app.pid {
-                    await speakTaskOutcome(lead: headlines.joined(separator: ". "), problem: false, describe: false)
+                    await speakTaskOutcome(lead: headlines.joined(separator: ". "), problem: false)
                     return
                 }
             }
@@ -3693,7 +3706,7 @@ final class AppState: ObservableObject {
                             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
                     }
                 }.value
-                if !afterOutcome, let first = await Task.detached(priority: .userInitiated, operation: {
+                if let first = await Task.detached(priority: .userInitiated, operation: {
                     NativeScreenSummary.lead(pid: pid, name: name, russian: russian)
                 }).value, !Task.isCancelled, Self.activeScreenApplication()?.pid == pid,
                    session?.observationAllowed == true, session?.permitsScreenTarget(pid: pid) == true {
@@ -3720,7 +3733,7 @@ final class AppState: ObservableObject {
                 picture = cropped
             }
             try Task.checkCancellation()
-            let full = try await ScreenDescribe.stream(jpeg: picture, request: request, activePage: activePage, preview: await preview, introduced: lead != nil && !afterOutcome) { [weak self] sentence in
+            let full = try await ScreenDescribe.stream(jpeg: picture, request: request, activePage: activePage, preview: await preview, introduced: lead != nil) { [weak self] sentence in
                 guard !Task.isCancelled, let self else { return }
                 self.showSpokenAnswer(sentence)
                 self.answerIsProblem = problem
@@ -3734,7 +3747,7 @@ final class AppState: ObservableObject {
         } catch {
             guard !Task.isCancelled else { return }
             describing = false
-            if !afterOutcome { showProblem(spoken("Не получилось прочитать экран.", "Could not describe the screen.")) }
+            showProblem(spoken("Не получилось прочитать экран.", "Could not describe the screen."))
             label = .error
             return
         }
@@ -4511,7 +4524,7 @@ final class AppState: ObservableObject {
         let lead = failed
             ? SpokenTask.failure(note: t.notes?.last ?? "", steps: steps, russian: russian)
             : SpokenTask.success(steps: steps, summary: t.notes?.last ?? "", russian: russian)
-        // A plain spoken answer already said the result. Still add the screen after an action.
+        // A plain spoken answer already said the result. Actions receive only their outcome.
         let action = ScreenDescribe.isActionRequest(t.title) || failed
         guard action else { return }
         cancelLocalRequest()

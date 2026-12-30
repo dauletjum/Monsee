@@ -551,10 +551,10 @@ public final class ClientSession {
     private var pendingClick: (line: String, target: ProcessIdentity, validate: (@Sendable () -> Bool)?)?
 
     public func sendText(_ text: String, replay: Bool = false, clickTarget: ProcessIdentity? = nil,
-                         clickValidator: (@Sendable () -> Bool)? = nil, requestID: UUID? = nil, hybrid: Bool = false, cloudContext: Bool = false) {
+                         clickValidator: (@Sendable () -> Bool)? = nil, requestID: UUID? = nil, hybrid: Bool = false, cloudContext: Bool = false, planOpen: Bool = false) {
         resumeInput()
         pendingClick = clickTarget.map { (text, $0, clickValidator) }
-        send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil, requestID: requestID, hybrid: hybrid, cloudContext: cloudContext))
+        send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil, requestID: requestID, hybrid: hybrid, cloudContext: cloudContext, planOpen: planOpen))
     }
 
     public func sendAudio(_ chunk: Data, seq: UInt32) {
@@ -632,9 +632,9 @@ public final class ClientSession {
         }
     }
 
-    public func sendTranscript(_ text: String, requestID: UUID? = nil, hybrid: Bool = false, cloudContext: Bool = false) {
+    public func sendTranscript(_ text: String, requestID: UUID? = nil, hybrid: Bool = false, cloudContext: Bool = false, planOpen: Bool = false) {
         pendingClick = nil
-        send(EventType.inputTextAppend, InputTextAppend(text: text, spoken: true, requestID: requestID, hybrid: hybrid, cloudContext: cloudContext))
+        send(EventType.inputTextAppend, InputTextAppend(text: text, spoken: true, requestID: requestID, hybrid: hybrid, cloudContext: cloudContext, planOpen: planOpen))
     }
 
     /// Push to talk pressed (not Live, which streams continuously).

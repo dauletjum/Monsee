@@ -40,6 +40,20 @@ public enum ApplicationNames {
         OpenTarget.appDirectories(home: home) + ["/System/Library/CoreServices"]
     }
 
+    private static let aliases = ["дискорд": "Discord", "телеграм": "Telegram", "телеграмм": "Telegram",
+                       "сафари": "Safari", "файндер": "Finder", "чат джипити": "ChatGPT", "чат gpt": "ChatGPT"]
+
+    /// Multiword goals must match a complete application name. Never use a
+    /// fuzzy prefix of a content request to launch a different application.
+    public static func openingTarget(_ name: String, directories: [String] = spokenDirectories()) -> OpenTarget? {
+        if name.split(whereSeparator: \.isWhitespace).count > 1 {
+            if let exact = installed(name, directories: directories) { return exact }
+            guard let alias = aliases[name.lowercased()] else { return nil }
+            return installed(alias, directories: directories)
+        }
+        return spoken(name, directories: directories)
+    }
+
     /// Spoken names: exact installed match, then one unique similar app.
     /// Ambiguous names open nothing.
     public static func spoken(_ name: String, directories: [String] = spokenDirectories()) -> OpenTarget? {
@@ -48,8 +62,6 @@ public enum ApplicationNames {
         guard !query.isEmpty, !query.contains("/"), !query.hasPrefix("~") else { return nil }
         // Transcription aliases apply only to a complete application name.
         // An exact installed name still wins over every alias.
-        let aliases = ["дискорд": "Discord", "телеграм": "Telegram", "телеграмм": "Telegram",
-                       "сафари": "Safari", "файндер": "Finder", "чат джипити": "ChatGPT", "чат gpt": "ChatGPT"]
         if let alias = aliases[query.lowercased()] { return installed(alias, directories: directories) }
         let forms = spokenForms(query)
         let fm = FileManager.default

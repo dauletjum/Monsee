@@ -313,3 +313,35 @@ def test_cloud_context_routes_a_screen_turn_on_the_wire(monkeypatch, fail):
             peer.cancel()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("spoken,goal", [(True, "Открой лекцию о звёздах"), (False, "open jazz concert")])
+def test_unresolved_open_preserves_goal(monkeypatch, spoken, goal):
+    prompts = []
+
+    class Planner:
+        name = hybrid.MODEL
+        timing = None
+
+        async def stream(self, messages, **kw):
+            prompts.append(messages[-1].content)
+            yield 'done "ok"\n'
+
+        async def warm(self):
+            pass
+
+    monkeypatch.setattr("monsee.server.session.get_provider", lambda *a: Planner())
+
+    async def run():
+        async with client("dry-run", provider=hybrid.MODEL, decider="fake") as (ws, s):
+            rid = str(uuid.uuid4())
+            await send(ws, "input.text.append", text=goal, request_id=rid, spoken=spoken, plan_open=True)
+            command = (await until(ws, "computer.commands"))["cmds"][0]
+            assert command["line"].startswith("done")
+            await ack(ws, command)
+            final = await until(ws, "task.updated", state="done")
+            assert final["request_id"] == rid
+            await asyncio.wait_for(s.job, 3)
+            assert len(prompts) == 1 and goal in prompts[0] and "whole user goal" in prompts[0]
+
+    asyncio.run(run())
