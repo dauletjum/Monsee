@@ -50,7 +50,7 @@ enum PublicWebCheck {
         var sectionProbe: [String: Int]?
         let selected = Set((ProcessInfo.processInfo.environment["MONSEE_PUBLIC_WEB_CASES"] ?? "")
             .split(separator: ",").map(String.init))
-        guard selected.isSubset(of: ["01", "02", "03", "04", "25", "26", "wiki-overview", "voice-correction", "landscape", "bbc-date"]) else {
+        guard selected.isSubset(of: ["01", "02", "03", "04", "25", "26", "wiki-overview", "voice-correction", "landscape", "bbc-date", "bbc-open-headlines"]) else {
             return ["passed": false, "blocked": "unknown_case_id"]
         }
         func shouldRun(_ id: String) -> Bool { selected.isEmpty || selected.contains(id) }
@@ -264,6 +264,33 @@ enum PublicWebCheck {
             }
         } else if shouldRun("03") {
             record("03", site: "bbc.com/news", status: "blocked", detail: "page_or_capture_unavailable")
+        }
+
+        if selected.contains("bbc-open-headlines") {
+            let start = URL(string: "https://www.google.com/")!
+            let bbc = URL(string: "https://www.bbc.com/news")!
+            if await select(start) {
+                state.voiceLanguage = "ru"
+                let (complete, elapsed) = await ask("Открой BBC и прочитай главные новости") {
+                    currentURL().map { ScreenDescribe.pageMatches($0, bbc) } == true
+                        && state.answer?.hasPrefix("Открыл страницу.") == true && !state.describing
+                }
+                let headings = webArea().map { visibleHeadlines(in: $0) } ?? []
+                var remaining = " " + normalized(state.answer ?? "") + " "
+                var confirmed = 0
+                for heading in headings.prefix(3) {
+                    guard let match = remaining.range(of: " " + heading + " ") else { break }
+                    remaining = " " + remaining[match.upperBound...]
+                    confirmed += 1
+                }
+                let reached = currentURL().map { ScreenDescribe.pageMatches($0, bbc) } == true
+                let passed = complete && reached && confirmed == 3 && !state.answerIsProblem
+                record("bbc-open-headlines", site: "bbc.com/news", status: passed ? "passed" : "failed",
+                       detail: "navigation_\(reached); headlines_in_order_\(confirmed)_of_3", time: elapsed)
+                if !passed { rows[rows.count - 1]["answer"] = state.answer ?? "" }
+            } else {
+                record("bbc-open-headlines", site: "bbc.com/news", status: "blocked", detail: "start_page_unavailable")
+            }
         }
 
         if selected.contains("bbc-date") {

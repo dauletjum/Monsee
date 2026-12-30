@@ -2593,6 +2593,9 @@ final class AppState: ObservableObject {
             done = spoken("Открыл \(title.0).", "Opened \(title.1).")
             failed = spoken("Не удалось подтвердить открытие папки «\(title.0)».",
                             "I couldn't confirm that \(title.1) opened.")
+        case .openNews(let url):
+            await openAndReadHeadlines(url)
+            return
         case .wikipediaHistory:
             await openWikipediaHistory()
             return
@@ -3081,6 +3084,35 @@ final class AppState: ObservableObject {
         await speakTaskOutcome(lead: visible ? verified :
             requested ? submitted : spoken("Не удалось подтвердить открытие страницы.", "I could not verify the page opened."),
             problem: problem, describe: problem)
+    }
+
+    private func openAndReadHeadlines(_ url: URL) async {
+        let requested = await runInstant("open \"\(url.absoluteString)\"")
+        guard !Task.isCancelled else { return }
+        var titles: [String] = []
+        let deadline = ProcessInfo.processInfo.systemUptime + 6
+        while requested, !Task.isCancelled, ProcessInfo.processInfo.systemUptime < deadline {
+            if let app = Self.activeScreenApplication(), session?.permitsScreenTarget(pid: app.pid) == true {
+                let result = await Task.detached(priority: .userInitiated) {
+                    guard let window = Self.focusedActionWindow(pid: app.pid),
+                          let page = ScreenDescribe.pageURL(window: window),
+                          ScreenDescribe.pageMatches(page, url) else { return [] as [String] }
+                    return ScreenDescribe.webHeadlines(window: window, limit: 3)
+                }.value
+                if result.count == 3, await verifiedPage(url, pid: app.pid) {
+                    titles = result
+                    break
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        guard !Task.isCancelled else { return }
+        let outcome = titles.count == 3
+            ? spoken("Открыл страницу. Первые три заголовка. ", "The page is open. The first three headlines. ")
+                + titles.joined(separator: ". ")
+            : spoken("Не удалось подтвердить, что страница открылась и три заголовка доступны.",
+                     "I couldn't verify that the page opened with three readable headlines.")
+        await speakTaskOutcome(lead: outcome, problem: titles.isEmpty, describe: false)
     }
 
     private func sharpFrame() async -> Data? {

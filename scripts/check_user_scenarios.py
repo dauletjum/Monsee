@@ -25,7 +25,7 @@ PRODUCT_TIMEOUT = 240
 CONTEXT_TIMEOUT = 100
 PUBLIC_WEB_CASES = {
     "wikipedia_next_results": ("02", 1),
-    "bbc_headlines": ("03", 1),
+    "bbc_headlines": ("bbc-open-headlines", 1),
     "wikimedia_photo_facts": ("26", 3),
 }
 PROTOCOL_TESTS = {

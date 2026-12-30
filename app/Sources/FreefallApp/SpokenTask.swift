@@ -54,6 +54,7 @@ enum SpokenTask {
         case downloads
         case folder(String)
         case wikipediaHistory
+        case openNews(URL)
         case closeWindow
         case repeatAnswer
         case translate
@@ -131,7 +132,19 @@ enum SpokenTask {
             ("какие приложения открыты", .runningApps), ("перечисли открытые приложения", .runningApps),
             ("what apps are open", .runningApps), ("list open apps", .runningApps),
         ]
-        return exact.first { $0.0 == t }?.1
+        return exact.first { $0.0 == t }?.1 ?? newsPage(text).map(Direct.openNews)
+    }
+
+    private static func newsPage(_ request: String) -> URL? {
+        let pattern = lead + #"(?i:(?:открой(?: сайт)?|open(?: the site)?)\s+)(https://[^\s"«»]+|(?i:bbc|би[- ]би[- ]си))\s+(?i:(?:и прочитай (?:главные новости|первые три заголовка)|and read (?:the )?(?:top headlines|first three headlines)))[.!?]?$"#
+        guard let target = parts(request, pattern)?.first else { return nil }
+        if ["bbc", "би-би-си"].contains(target.lowercased().replacingOccurrences(of: " ", with: "-")) {
+            return URL(string: "https://www.bbc.com/news")
+        }
+        guard let parts = URLComponents(string: target), parts.scheme?.lowercased() == "https",
+              let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil,
+              parts.port == nil, parts.url?.absoluteString.contains("\"") == false else { return nil }
+        return parts.url
     }
 
     static func confirms(_ text: String) -> Bool {
