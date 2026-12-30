@@ -259,6 +259,35 @@ enum SpokenTask {
         return (match[1], match[0])
     }
 
+    /// Resolve an explicit correction of a recognized app-opening request.
+    static func correctedOpening(_ text: String) -> String? {
+        guard !text.contains(where: { "\"«»“”".contains($0) }),
+              let separator = text.range(of: #"(?i)[\s,.!?…]+(?:нет|no|actually)(?=[\s,.!?…])[,\s.!?…]+"#,
+                                             options: .regularExpression) else { return nil }
+        let first = String(text[..<separator.lowerBound])
+        let spokenReplacement = String(text[separator.upperBound...])
+        // Parakeet can omit the nasal consonant in «Файндер».
+        let replacement = ["файдер", "открой файдер"].contains(bare(spokenReplacement))
+            ? "открой Finder" : spokenReplacement
+        let russian = bare(first).hasPrefix("открой ")
+        let open = russian ? "открой " : "open "
+        func isOpening(_ phrase: String) -> Bool {
+            if appToOpen(phrase) != nil, single(phrase) { return true }
+            switch browser(phrase) {
+            case .openBrowser, .openNamedBrowser: return true
+            default:
+                switch direct(phrase) {
+                case .downloads, .folder: return true
+                default: return false
+                }
+            }
+        }
+        guard isOpening(first) else { return nil }
+        if isOpening(replacement) { return replacement }
+        let expanded = open + replacement
+        return isOpening(expanded) ? expanded : nil
+    }
+
     static func appToOpen(_ text: String) -> String? {
         if let match = appAndLabel(text) { return match.app }
         if let section = namedSection(text) { return section.app }

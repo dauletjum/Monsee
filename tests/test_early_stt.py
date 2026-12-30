@@ -76,6 +76,20 @@ def test_pause_then_release_uses_the_early_transcript():
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("tail,resumes", [(voiced(10), True), (quiet(10), False)])
+def test_release_checks_a_partial_window_after_the_pause(tail, resumes):
+    async def run():
+        stt = CountingSTT()
+        early = EarlyTranscriber(stt, RATE)
+        feed_all(early, voiced(600), quiet(300), tail)
+        assert early.stats.started == 1
+        result = await early.take()
+        assert result == (None if resumes else stt.text)
+        assert early.stats.discarded == int(resumes)
+
+    asyncio.run(run())
+
+
 def test_speaking_again_after_the_pause_discards_the_early_transcript():
     async def run():
         stt = CountingSTT()

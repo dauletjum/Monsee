@@ -25,8 +25,9 @@ enum PublicWebCheck {
         let digitalTest = ProcessInfo.processInfo.environment["MONSEE_PUBLIC_WEB_PCM"] == "1"
         let audioProbe = AudioProbe()
         let state = AppState(store: defaults, mic: microphoneTest ? MeasuredMicrophone(audioProbe) : MicStreamer())
-        state.captureMode = .app
-        state.privateApp = "Safari"
+        let correctionOnly = ProcessInfo.processInfo.environment["MONSEE_PUBLIC_WEB_CASES"] == "voice-correction"
+        state.captureMode = correctionOnly ? .screen : .app
+        state.privateApp = correctionOnly ? "" : "Safari"
         state.voiceOn = false
         state.premiumEnabled = false
         state.acceptDisclosure()
@@ -49,7 +50,7 @@ enum PublicWebCheck {
         var sectionProbe: [String: Int]?
         let selected = Set((ProcessInfo.processInfo.environment["MONSEE_PUBLIC_WEB_CASES"] ?? "")
             .split(separator: ",").map(String.init))
-        guard selected.isSubset(of: ["01", "02", "03", "04", "25", "26", "wiki-overview"]) else {
+        guard selected.isSubset(of: ["01", "02", "03", "04", "25", "26", "wiki-overview", "voice-correction"]) else {
             return ["passed": false, "blocked": "unknown_case_id"]
         }
         func shouldRun(_ id: String) -> Bool { selected.isEmpty || selected.contains(id) }
@@ -421,6 +422,11 @@ enum PublicWebCheck {
             }
         }
 
+        if correctionOnly {
+            let (passed, detail) = await checkVoiceCorrection(state)
+            record("voice-correction", site: "macOS", status: passed ? "passed" : "failed", detail: detail)
+        }
+
         var report: [String: Any] = [
             "passed": rows.allSatisfy { ["passed", "partial"].contains($0["status"] as? String ?? "") },
             "started": ISO8601DateFormatter().string(from: started),
@@ -434,6 +440,44 @@ enum PublicWebCheck {
         if let digitalSpeech { report["digital_parakeet_photo"] = digitalSpeech }
         if let sectionProbe { report["wikipedia_transport_probe"] = sectionProbe }
         return report
+    }
+
+    private static func checkVoiceCorrection(_ state: AppState) async -> (Bool, String) {
+        let locale = Locale(identifier: "ru-RU")
+        guard let session = state.session,
+              let prefix = try? await VoiceCheck.synthesize("Открой Сафари", locale: locale),
+              let correction = try? await VoiceCheck.synthesize("Нет, открой Файндер", locale: locale),
+              !prefix.isEmpty, !correction.isEmpty else { return (false, "fixture_unavailable") }
+
+        let route = session.events.transcribed
+        var transcripts: [String] = []
+        session.events.transcribed = { text, stop in
+            transcripts.append(text)
+            route?(text, stop)
+        }
+        defer { session.events.transcribed = route }
+        var sequence: UInt32 = 0
+        func send(_ pcm: Data) {
+            for offset in stride(from: 0, to: pcm.count, by: 1920) {
+                sequence += 1
+                session.sendAudio(pcm.subdata(in: offset..<min(offset + 1920, pcm.count)), seq: sequence)
+            }
+        }
+        state.resumeFromStop()
+        session.beginTalk()
+        send(prefix)
+        send(Data(repeating: 0, count: 24_000))
+        try? await Task.sleep(for: .milliseconds(500))
+        guard transcripts.isEmpty else { return (false, "partial_transcript_before_release") }
+        send(correction)
+        session.endAudio()
+        let completed = await until(15) {
+            !transcripts.isEmpty && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder"
+        }
+        let recognizedCorrection = transcripts.first.flatMap(SpokenTask.correctedOpening)
+            .flatMap(SpokenTask.appToOpen) == "Finder"
+        let passed = completed && recognizedCorrection && transcripts.count == 1
+        return (passed, transcripts.joined(separator: " | "))
     }
 
     /// A separate test when sound is routed to headphones. Audio is injected

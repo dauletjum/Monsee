@@ -1258,7 +1258,7 @@ final class AppState: ObservableObject {
                 guard let self, let s, self.session === s else { return }
                 guard !self.listening || stop || SpokenTask.isStop(text) else { return }
                 if stop || SpokenTask.isStop(text) { self.stop() }
-                else { self.ask(text, fromSpeech: true) }
+                else { self.ask(SpokenTask.correctedOpening(text) ?? text, fromSpeech: true) }
             }
         }
         s.events.emergencyStop = { [weak self] in self?.stop(clientAlreadyStopped: true) }

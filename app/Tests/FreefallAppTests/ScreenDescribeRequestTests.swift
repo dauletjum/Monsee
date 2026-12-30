@@ -4,6 +4,16 @@ import Testing
 @testable import FreefallApp
 
 @Suite struct ScreenDescribeRequestTests {
+    @Test func spokenOpeningCorrectionKeepsOnlyTheFinalTarget() {
+        #expect(SpokenTask.correctedOpening("Открой Safari… нет, Finder!") == "открой Finder!")
+        #expect(SpokenTask.correctedOpening("Открой Сафари. Нет, открой файдер.") == "открой Finder")
+        #expect(SpokenTask.correctedOpening("Open Safari, actually open Firefox") == "open Firefox")
+        #expect(SpokenTask.correctedOpening("Открой Safari нет открой Загрузки") == "открой Загрузки")
+        #expect(SpokenTask.correctedOpening("Открой Safari и прочитай страницу") == nil)
+        #expect(SpokenTask.correctedOpening("Напиши «Открой Safari, нет, Finder»") == nil)
+        #expect(SpokenTask.correctedOpening("Открой Safari, нет, отправь сообщение") == nil)
+    }
+
     @Test func namingTheFeedIsAReadRequest() {
         #expect(ScreenDescribe.isReadRequest("Лесен, назови, какие видео есть в рекомендательной ленте."))
         #expect(ScreenDescribe.wantsList("назови, какие видео есть в рекомендательной ленте"))

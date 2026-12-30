@@ -159,6 +159,11 @@ class EarlyTranscriber:
         None also when the early run failed: the caller then transcribes the
         whole recording, which reports any error the usual way."""
         task, valid = self._task, self._valid
+        # Release may arrive between analysis windows. A short, audible tail
+        # after the pause still requires the complete recording.
+        if valid and self._rest and self._level(self._rest) != "quiet":
+            valid = False
+            self.stats.discarded += 1
         self._task, self._valid, self._snap_len = None, False, None
         if task is None:
             return None
