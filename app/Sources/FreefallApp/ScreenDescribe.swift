@@ -27,7 +27,7 @@ enum ScreenDescribe {
     static func isReadRequest(_ text: String) -> Bool {
         let t = SpokenTask.bare(text)
         if wantsComparison(text) || searchResultCount(text) != nil || headlineCount(text) != nil
-            || paragraphSection(text) != nil || isPageRead(text) || wantsRecentEdits(text) { return true }
+            || paragraphSection(text) != nil || isPageRead(text) || wantsRecentEdits(text) || wantsPublicationDate(text) { return true }
         // A factual question or mere mention of screen content is not a
         // request to inspect the computer. Classify the intent and its object.
         let asks = #"^(?:(?:лесен|listen) )?(?:(?:can you|можешь|ты можешь) )?(?:describe|read|name|list|what|which|who|опиши|прочитай|назови|перечисли|что|какие|какой|кто)\b"#
@@ -542,13 +542,13 @@ enum ScreenDescribe {
     }
 
     static func publicWikipediaLead(_ current: URL) async -> String? {
-        guard let page = publicWikipediaArticle(current), let html = await publicWikipediaHTML(page) else { return nil }
+        guard let page = publicWikipediaArticle(current), let html = await publicPageHTML(page) else { return nil }
         return wikipediaLead(in: html)
     }
 
     static func publicWikipediaRecentEdits(_ current: URL) async -> (URL, [String])? {
         guard let history = wikipediaHistoryURL(current) ?? historyPage(current),
-              let html = await publicWikipediaHTML(history) else { return nil }
+              let html = await publicPageHTML(history) else { return nil }
         let edits = wikipediaRecentEdits(in: html)
         return edits.count == 2 ? (history, edits) : nil
     }
@@ -597,7 +597,7 @@ enum ScreenDescribe {
     }
 
     static func publicWikipediaSection(_ current: URL, title: String) async -> URL? {
-        guard let page = publicWikipediaArticle(current), let html = await publicWikipediaHTML(page),
+        guard let page = publicWikipediaArticle(current), let html = await publicPageHTML(page),
               wikipediaHeading(in: html, title: title) != nil, var anchor = URLComponents(url: page, resolvingAgainstBaseURL: true)
         else { return nil }
         anchor.fragment = title.replacingOccurrences(of: " ", with: "_")
@@ -606,7 +606,7 @@ enum ScreenDescribe {
 
     static func publicWikipediaParagraph(_ current: URL, title: String) async -> String? {
         guard current.fragment?.removingPercentEncoding == title.replacingOccurrences(of: " ", with: "_"),
-              let page = publicWikipediaArticle(current), let html = await publicWikipediaHTML(page) else { return nil }
+              let page = publicWikipediaArticle(current), let html = await publicPageHTML(page) else { return nil }
         return wikipediaFirstParagraph(in: html, title: title)
     }
 
@@ -641,7 +641,7 @@ enum ScreenDescribe {
         return html.range(of: heading + "|" + wrapped, options: .regularExpression)
     }
 
-    private static func publicWikipediaHTML(_ page: URL) async -> String? {
+    static func publicPageHTML(_ page: URL) async -> String? {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.urlCredentialStorage = nil
@@ -672,6 +672,64 @@ enum ScreenDescribe {
                         newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
             completionHandler(request.url == page ? request : nil)
         }
+    }
+
+    static func wantsPublicationDate(_ request: String) -> Bool {
+        let text = SpokenTask.bare(request)
+        return ["когда опубликована эта статья", "когда была опубликована эта статья",
+                "когда опубликована статья", "назови дату публикации", "назови дату публикации статьи",
+                "when was this article published", "when was the article published",
+                "read the publication date", "what is the publication date"].contains(text)
+    }
+
+    static func publicationPage(_ url: URL) -> URL? {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: true),
+              parts.scheme == "https", ["www.bbc.com", "www.bbc.co.uk"].contains(parts.host ?? ""),
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              parts.path.range(of: #"^/news/articles/[a-z0-9]+/?$"#, options: .regularExpression) != nil else { return nil }
+        parts.query = nil
+        parts.fragment = nil
+        return parts.url
+    }
+
+    static func publicationDay(in html: String) -> String? {
+        let scripts = matches(in: html, pattern: #"(?is)<script\b[^>]*\btype\s*=\s*["']application/ld\+json["'][^>]*>(.*?)</script\s*>"#)
+        let articleTypes: Set<String> = ["Article", "NewsArticle", "ReportageNewsArticle", "AnalysisNewsArticle", "BlogPosting"]
+        var days = Set<String>()
+        for script in scripts {
+            guard let root = try? JSONSerialization.jsonObject(with: Data(script.utf8)) else { continue }
+            var pending = [root]
+            var visited = 0
+            while let value = pending.popLast() {
+                visited += 1
+                guard visited <= 180 else { return nil }
+                if let array = value as? [Any] {
+                    pending.append(contentsOf: array)
+                } else if let item = value as? [String: Any] {
+                    if let graph = item["@graph"] { pending.append(graph) }
+                    if let main = item["mainEntity"] { pending.append(main) }
+                    let types = item["@type"] as? [String] ?? [item["@type"] as? String ?? ""]
+                    guard !articleTypes.isDisjoint(with: types),
+                          let published = item["datePublished"] as? String,
+                          published.range(of: #"^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$"#,
+                                          options: .regularExpression) != nil else { continue }
+                    days.insert(String(published.prefix(10)))
+                }
+            }
+        }
+        return days.count == 1 ? days.first : nil
+    }
+
+    static func spokenPublicationDate(_ day: String, russian: Bool) -> String? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd"
+        guard let date = formatter.date(from: day), formatter.string(from: date) == day else { return nil }
+        formatter.locale = Locale(identifier: russian ? "ru_RU" : "en_GB")
+        formatter.dateStyle = .long
+        return formatter.string(from: date)
     }
 
     static func pageMatches(_ actual: URL, _ expected: URL) -> Bool {

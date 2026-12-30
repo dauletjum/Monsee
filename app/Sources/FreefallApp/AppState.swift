@@ -3189,6 +3189,24 @@ final class AppState: ObservableObject {
                 await readRecentWikipediaEdits()
                 return
             }
+            if ScreenDescribe.wantsPublicationDate(request) {
+                var publication: String?
+                if let app = Self.activeScreenApplication(), session?.permitsScreenTarget(pid: app.pid) == true,
+                   let address = await Task.detached(priority: .userInitiated, operation: {
+                       Self.focusedActionWindow(pid: app.pid).flatMap { ScreenDescribe.pageURL(window: $0) }
+                   }).value, let page = ScreenDescribe.publicationPage(address),
+                   let html = await ScreenDescribe.publicPageHTML(page),
+                   let date = ScreenDescribe.publicationDay(in: html),
+                   await verifiedPage(address, pid: app.pid) {
+                    publication = ScreenDescribe.spokenPublicationDate(date, russian: ScreenDescribe.wantsRussian(request))
+                }
+                guard !Task.isCancelled else { return }
+                let text = publication.map { spoken("Опубликовано ", "Published on ") + $0 + "." }
+                    ?? spoken("Не удалось подтвердить дату публикации этой статьи.",
+                              "I could not verify when this article was published.")
+                await speakTaskOutcome(lead: text, problem: publication == nil, describe: false)
+                return
+            }
             if ScreenDescribe.isPageRead(request) {
                 if let (_, page) = await currentWikipediaPage(),
                    let article = await ScreenDescribe.publicWikipediaLead(page) {

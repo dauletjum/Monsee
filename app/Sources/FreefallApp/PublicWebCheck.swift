@@ -50,7 +50,7 @@ enum PublicWebCheck {
         var sectionProbe: [String: Int]?
         let selected = Set((ProcessInfo.processInfo.environment["MONSEE_PUBLIC_WEB_CASES"] ?? "")
             .split(separator: ",").map(String.init))
-        guard selected.isSubset(of: ["01", "02", "03", "04", "25", "26", "wiki-overview", "voice-correction", "landscape"]) else {
+        guard selected.isSubset(of: ["01", "02", "03", "04", "25", "26", "wiki-overview", "voice-correction", "landscape", "bbc-date"]) else {
             return ["passed": false, "blocked": "unknown_case_id"]
         }
         func shouldRun(_ id: String) -> Bool { selected.isEmpty || selected.contains(id) }
@@ -264,6 +264,40 @@ enum PublicWebCheck {
             }
         } else if shouldRun("03") {
             record("03", site: "bbc.com/news", status: "blocked", detail: "page_or_capture_unavailable")
+        }
+
+        if selected.contains("bbc-date") {
+            let article = URL(string: "https://www.bbc.com/news/articles/cm4gg0p7ljnyo")!
+            if await select(article), let source = await ScreenDescribe.publicPageHTML(article) {
+                func siteDay(_ name: String) -> String? {
+                    let key = NSRegularExpression.escapedPattern(for: name)
+                    let pattern = #"<meta[^>]+(?:name|property)=""# + key
+                        + #""[^>]+content="(\d{4}-\d{2}-\d{2})T"#
+                    guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+                          let match = regex.firstMatch(in: source, range: NSRange(source.startIndex..., in: source)),
+                          let day = Range(match.range(at: 1), in: source) else { return nil }
+                    return String(source[day])
+                }
+                if let published = siteDay("cXenseParse:publishtime"),
+                   let updated = siteDay("article:modified_time"), published != updated,
+                   let expected = ScreenDescribe.spokenPublicationDate(published, russian: false),
+                   let wrong = ScreenDescribe.spokenPublicationDate(updated, russian: false) {
+                    state.voiceLanguage = "en"
+                    let (complete, elapsed) = await ask("When was this article published?") {
+                        !state.describing && state.answer != nil
+                    }
+                    let answer = state.answer ?? ""
+                    let passed = complete && !state.answerIsProblem && answer.contains(expected) && !answer.contains(wrong)
+                    record("bbc-date", site: "bbc.com/news", status: passed ? "passed" : "failed",
+                           detail: answer, time: elapsed)
+                    rows[rows.count - 1]["published_day_reference"] = published
+                    rows[rows.count - 1]["updated_day_reference"] = updated
+                } else {
+                    record("bbc-date", site: "bbc.com/news", status: "blocked", detail: "distinct_reference_dates_unavailable")
+                }
+            } else {
+                record("bbc-date", site: "bbc.com/news", status: "blocked", detail: "article_or_capture_unavailable")
+            }
         }
 
         let wiki = URL(string: "https://ru.wikipedia.org/wiki/Алма-Ата")!
