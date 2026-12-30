@@ -1411,9 +1411,9 @@ public final class ClientSession {
             backend.commandCurrent = { [weak self] in self?.generation == ticket }
             defer { backend.commandCurrent = { true } }
             let insertion = journalAllowed ? self.textEditUndo.capture(for: command, mode: backend.mode, allowedPID: journalPID) : nil
-            let out = validateClick?() == false || self.generation != ticket
+            let out = (backend.mode != .drive && validateClick?() == false) || self.generation != ticket
                 ? ExecOutcome(ok: false, error: "stale_target", via: "none")
-                : backend.execute(command, mapping: mapping, clickTarget: clickTarget)
+                : backend.execute(command, mapping: mapping, clickTarget: clickTarget, validateClick: validateClick)
             if out.ok {
                 self.textEditUndo.record(insertion) { self.generation == ticket }
             }

@@ -2379,7 +2379,12 @@ final class AppState: ObservableObject {
                                    problem: false, describe: false)
             return
         }
-        let ok = await runInstant("click \(found.x) \(found.y)", clickTarget: clickTarget, clickValidator: validateClick)
+        let visual = session?.validateFrame(mapping) { current in
+            current == jpeg || ScreenDescribe.sameRow(in: current, as: jpeg, target: found)
+        }
+        let ok = await runInstant("click \(found.x) \(found.y)", clickTarget: clickTarget, clickValidator: {
+            validateClick() && (accessibility != nil || visual?() == true)
+        })
         guard !Task.isCancelled else { return }
         if ok, contact, !Task.isCancelled {
             recentContact = ContactClarification(names: [found.text], target: clickTarget, window: resolution.1,
@@ -2890,39 +2895,41 @@ final class AppState: ObservableObject {
     }
 
     private func readDocumentParagraphs(_ count: Int) async {
-        guard let app = Self.activeScreenApplication(),
-              let window = Self.focusedActionWindow(pid: app.pid) else {
+        guard let app = Self.activeScreenApplication(), let session,
+              session.permitsScreenTarget(pid: app.pid), session.observationAllowed else {
             await speakTaskOutcome(lead: spoken("Не вижу открытый документ.", "I cannot see an open document."),
                                    problem: true, describe: false)
             return
         }
-        var texts: [String] = []
-        var stack = [window]
-        var seen = 0
-        while let node = stack.popLast(), seen < 400 {
-            seen += 1
-            if node.role == "AXTextArea" || node.role == "AXStaticText",
-               let value = node.value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
-                texts.append(value)
-            }
-            stack.append(contentsOf: node.children)
+        let pid = app.pid
+        let read = Task.detached(priority: .userInitiated) {
+            Self.focusedActionWindow(pid: pid).flatMap { DocumentReader.paragraphs(in: $0, count: count) }
         }
-        let body = texts.max(by: { $0.count < $1.count }) ?? ""
-        let paragraphs = body
-            .components(separatedBy: "\n")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        let chosen = Array(paragraphs.prefix(max(1, count)))
-        guard !chosen.isEmpty else {
-            await runScreenDescribe("Прочитай первые два абзаца")
+        let text = await withTaskCancellationHandler(operation: { await read.value }, onCancel: { read.cancel() })
+        guard !Task.isCancelled else { return }
+        guard self.session === session, session.observationAllowed, session.permitsScreenTarget(pid: pid),
+              Self.activeScreenApplication()?.pid == pid else {
+            await speakTaskOutcome(lead: spoken("Активное окно изменилось.", "The active window changed."), problem: true)
             return
         }
-        await speakTaskOutcome(lead: chosen.joined(separator: " "), problem: false, describe: false)
+        guard let text else {
+            await runScreenDescribe(spoken("Прочитай первые два абзаца", "Read the first two paragraphs"))
+            return
+        }
+        await speakTaskOutcome(lead: text, problem: false, describe: false)
     }
 
-    private func selectedFinderFile() -> URL? {
-        guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first,
-              let source = Self.finderSelection(finder.processIdentifier), source.isFileURL,
+    private func selectedFinderFile() async -> URL? {
+        guard let app = Self.activeScreenApplication(), app.app.bundleIdentifier == "com.apple.finder",
+              session?.permitsScreenTarget(pid: app.pid) == true else { return nil }
+        let pid = app.pid
+        let url = await Task.detached(priority: .userInitiated) { Self.regularFinderFile(pid) }.value
+        guard !Task.isCancelled, Self.activeScreenApplication()?.pid == pid else { return nil }
+        return url
+    }
+
+    nonisolated private static func regularFinderFile(_ pid: pid_t) -> URL? {
+        guard let source = Self.finderSelection(pid), source.isFileURL,
               let values = try? source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
               values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
         return source
@@ -2961,7 +2968,7 @@ final class AppState: ObservableObject {
     }
 
     private func renameSelectedFile(to name: String) async {
-        guard effectiveMode == .drive, let source = selectedFinderFile(), let identity = FileJobs.Identity(source) else {
+        guard effectiveMode == .drive, let source = await selectedFinderFile(), let identity = FileJobs.Identity(source) else {
             await speakTaskOutcome(lead: spoken("Выберите один обычный файл в Finder и проверьте режим управления.",
                                                 "Select one regular file in Finder and check the control mode."),
                                    problem: true, describe: false)
@@ -2984,7 +2991,7 @@ final class AppState: ObservableObject {
     }
 
     private func finishRename(_ source: URL, to name: String, identity: FileJobs.Identity) async {
-        guard !Task.isCancelled, effectiveMode == .drive, selectedFinderFile() == source,
+        guard !Task.isCancelled, effectiveMode == .drive, await selectedFinderFile() == source,
               FileJobs.Identity(source) == identity else {
             await changedFileTarget()
             return
@@ -3002,7 +3009,8 @@ final class AppState: ObservableObject {
     }
 
     private func makeFolder(named name: String) async {
-        let moving = selectedFinderFile()
+        let moving = await selectedFinderFile()
+        guard !Task.isCancelled else { return }
         let identity = moving.flatMap { FileJobs.Identity($0) }
         let parent = moving?.deletingLastPathComponent()
             ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
@@ -3037,8 +3045,8 @@ final class AppState: ObservableObject {
 
     private func finishMakeFolder(named name: String, in parent: URL, moving: URL?,
                                   directory: FileJobs.Identity, identity: FileJobs.Identity?) async {
-        guard !Task.isCancelled, effectiveMode == .drive, selectedFinderFile() == moving,
-              moving.flatMap({ FileJobs.Identity($0) }) == identity,
+        guard !Task.isCancelled, effectiveMode == .drive, await selectedFinderFile() == moving,
+              !Task.isCancelled, moving.flatMap({ FileJobs.Identity($0) }) == identity,
               FileJobs.Identity(parent, directory: true) == directory else { await changedFileTarget(); return }
         do {
             let folder = try FileJobs.createFolder(name, in: parent, moving: moving)
@@ -3077,6 +3085,10 @@ final class AppState: ObservableObject {
             let original = FileMoveUndo.Folder(move.source.deletingLastPathComponent())
             try FileManager.default.moveItem(at: move.source, to: move.destination)
             fileMoveUndo = original.flatMap { FileMoveUndo(source: move.source, destination: move.destination, sourceFolder: $0) }
+            guard fileMoveUndo != nil, !FileManager.default.fileExists(atPath: move.source.path) else {
+                await changedFileTarget()
+                return
+            }
             await speakTaskOutcome(lead: spoken("Переместил файл в Документы.", "Moved the file to Documents."), problem: false, describe: false)
         } catch {
             await speakTaskOutcome(lead: spoken("Не получилось переместить файл.", "Could not move the file."), problem: true)

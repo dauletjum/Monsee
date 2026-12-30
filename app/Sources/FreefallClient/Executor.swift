@@ -282,7 +282,8 @@ public final class Executor {
     /// the confirmation pill.
     var injected = InjectedInput.shared
 
-    public func execute(_ cmd: Command, mapping: Mapping?, clickTarget: ProcessIdentity? = nil) -> ExecOutcome {
+    public func execute(_ cmd: Command, mapping: Mapping?, clickTarget: ProcessIdentity? = nil,
+                        validateClick: (@Sendable () -> Bool)? = nil) -> ExecOutcome {
         guard commandCurrent() else { return ExecOutcome(ok: false, error: "cancelled", via: "none") }
         if clickTarget != nil, mode == .background {
             return ExecOutcome(ok: false, error: "mode_unavailable", via: "none")
@@ -389,6 +390,7 @@ public final class Executor {
                 keyPID = pid
             }
             let t = clock.now()
+            var native: ExecOutcome?
             do {
                 try withOwnWindowsClickThrough(at: cursor) {
                     if let clickTarget, let off = pinnedClickRefusal(planned, target: clickTarget) { throw off }
@@ -401,6 +403,30 @@ public final class Executor {
                             let msg = Self.offTarget(app: targetApp, blocker: off.blocker)
                             throw OffTargetWindow(error: msg.error, note: msg.localNote)
                         }
+                    }
+                    // Validate after activation and overlap checks, on the input queue.
+                    if let validateClick {
+                        guard validateClick(), commandCurrent() else { throw RefusedKeys(message: "stale_target") }
+                        if case .click(_, _, .left, 1) = cmd, let point = cursor, let target = clickTarget,
+                           preferAX, held.isEmpty, frontmostPID() == target.pid {
+                            let app = AXNode.application(pid: target.pid)
+                            AXUIElementSetMessagingTimeout(app.element, 0.12)
+                            if let button = app.element(at: point), button.pid == target.pid, button.role == "AXButton",
+                               button.enabled, !button.isSecure, button.actions.contains(kAXPressAction),
+                               let frame = button.frame, frame.contains(point),
+                               abs(point.x - frame.midX) <= 2, abs(point.y - frame.midY) <= 2 {
+                                guard commandCurrent(), targetAlive(target), frontmostPID() == target.pid,
+                                      pinnedClickRefusal(planned, target: target) == nil else {
+                                    throw RefusedKeys(message: "stale_target")
+                                }
+                                let pressed = button.perform(kAXPressAction)
+                                // An AX timeout is not proof of failure. Never send a second click.
+                                native = ExecOutcome(ok: pressed, error: pressed ? nil : "unverified",
+                                                     via: "ax-press", postedAt: t, planned: planned, cursor: point)
+                                return
+                            }
+                        }
+                        if let clickTarget, let off = pinnedClickRefusal(planned, target: clickTarget) { throw off }
                     }
                     try postAll(planned, to: .system, keysTo: keysTo, beforeKey: keyGuard)
                 }
@@ -415,6 +441,7 @@ public final class Executor {
             } catch {
                 return ExecOutcome(ok: false, error: "\(error)", via: "hid-events", planned: planned, cursor: cursor)
             }
+            if let native { return native }
             // Keys posted to the shared app's process are not HID events.
             let via = planned.isEmpty ? "noop"
                 : keysTo != nil && planned.allSatisfy({ Self.isKey($0) || $0.kind == .sleep }) ? "pid-events" : "hid-events"
