@@ -314,6 +314,7 @@ class Session:
         self.fresh_after = None
         self.capture = None
         self.transcription = None
+        self.utterance_id: str | None = None
         # Transcribes push to talk in the pause before the keys are released
         # (audio/early.py); one per recording, handed to listen() at the end.
         # It only transcribes: nothing is planned or run before the release.
@@ -651,8 +652,17 @@ class Session:
         await self.listen(b"", transcript=text, **routing)
 
     async def listen(
-        self, pcm, early=None, transcript: str | None = None, *, route_transcript=False, request_id=None, hybrid=False, cloud_context=False
+        self, pcm, early=None, transcript: str | None = None, *, route_transcript=False, request_id=None, hybrid=False, cloud_context=False, utterance_id=None
     ):
+        correlation = {"utterance_id": utterance_id} if utterance_id else {}
+
+        def current():
+            return utterance_id is None or self.utterance_id == utterance_id
+
+        async def report_audio(short, detail, fallback=False):
+            if current():
+                await self.audio_error(short, detail, fallback, **correlation)
+
         try:
             failure = None
             text = transcript
@@ -667,29 +677,32 @@ class Session:
                 text = await self.transcribe(pcm) if heard_speech(pcm, 24000) else ""
             # Speech-to-text writes noise as tags ("[BLANK_AUDIO]", "(coughing)"):
             # those are not a request, so nothing is planned for them.
+            if not current():
+                return
             text = clean_transcript(text)
             if not text:
-                await self.emit("error", code="audio", message="No speech heard")
+                await self.emit("error", code="audio", message="No speech heard", **correlation)
                 return
             failure = "Speech recognized. Task did not start."
             if is_stop(text):
                 # "stop", "arrête", "توقف" ...: stop like Esc twice, even while
                 # a task runs (a new task would only be refused as busy).
                 failure = "Heard stop. Could not stop the task."
-                await self.stop()
+                if utterance_id is None:
+                    await self.stop()
                 if route_transcript:
-                    await self.emit("speech.transcribed", text=text, stop=True)
+                    await self.emit("speech.transcribed", text=text, stop=True, **correlation)
                 return
             if not self.guard_tripped():
                 if route_transcript:
-                    await self.emit("speech.transcribed", text=text)
+                    await self.emit("speech.transcribed", text=text, **correlation)
                 else:
                     if request_id is None:
                         await self.start(text, user=True)
                     else:
                         await self.start(text, user=True, request_id=request_id, hybrid=hybrid, cloud_context=cloud_context)
         except MissingSTTKey as exc:
-            await self.audio_error(
+            await report_audio(
                 _fit(
                     f"No key for {exc.vendor_label} speech. See Settings.",
                     f"No {exc.vendor_label} speech key. See Settings.",
@@ -701,7 +714,7 @@ class Session:
             )
         except SpeechOff:
             # public #1220: a local planner sends no voice to a hosted service.
-            await self.audio_error(
+            await report_audio(
                 _fit("Pick a speech model in Settings > Voice.", "Voice is off. See Settings."),
                 "Your model runs on this computer, so push to talk does not send your voice to a hosted "
                 "speech service. Pick a speech model on this computer in Settings > Voice, or set stt to "
@@ -710,26 +723,27 @@ class Session:
             )
         except AudioTooLong as exc:
             # DeepSeek takes 120 s at most: say so instead of failing silently.
-            await self.audio_error(
+            await report_audio(
                 f"Too long ({math.ceil(exc.seconds)} s). Say it in parts.",
                 f"That was {math.ceil(exc.seconds)} s of speech; {exc.vendor_label} transcribes at most "
                 f"{exc.limit_s:.0f} s at a time. Nothing was sent. Say it in shorter parts, or type it.",
             )
         except LocalSpeechError as exc:
-            await self.audio_error(_fit(str(exc), "Speech model not ready. See Settings."), exc.detail, fallback=True)
+            await report_audio(_fit(str(exc), "Speech model not ready. See Settings."), exc.detail, fallback=True)
         except MissingKey as exc:
             # Speech was recognized; the model has no key. Same code and words
             # as a typed request, so the app can send the user to Settings.
-            self.last_error = str(exc)
-            await self.emit("error", code="missing_key", message=str(exc))
+            if current():
+                self.last_error = str(exc)
+                await self.emit("error", code="missing_key", message=str(exc), **correlation)
         except Exception as exc:
-            await self.audio_error(
+            await report_audio(
                 failure or _transcription_error(self.cfg.stt, exc),
                 f"{type(exc).__name__}: {exc}"[:300],
                 fallback=failure is None,  # only when transcription itself failed
             )
 
-    async def audio_error(self, short: str, detail: str, fallback: bool = False) -> None:
+    async def audio_error(self, short: str, detail: str, fallback: bool = False, *, utterance_id=None) -> None:
         """A push-to-talk failure: `short` is the whole line the app's overlay
         shows (at most OVERLAY_CHARS), `detail` the reason, kept for brain.log.
         `fallback`: this computer's speech-to-text could not transcribe the
@@ -737,7 +751,10 @@ class Session:
         (`speech_fallback`, Apple's on-device speech on macOS)."""
         self.last_error = detail
         log(f"push to talk: {short} {redact(detail)}" if detail != short else f"push to talk: {short}")
-        await self.emit("error", code="audio", message=short, **({"speech_fallback": True} if fallback else {}))
+        payload = {"speech_fallback": True} if fallback else {}
+        if utterance_id:
+            payload["utterance_id"] = utterance_id
+        await self.emit("error", code="audio", message=short, **payload)
 
     async def receive(self, msg):
         if isinstance(msg, bytes):
@@ -792,6 +809,20 @@ class Session:
                 # its capture time is known (_settle, ring.shows_after).
                 self.ring.notify()
             case "input.audio.end":
+                route = d.get("route_transcript") is True and "route_transcript" in self.capabilities
+                utterance_id = d.get("utterance_id")
+                if utterance_id is not None and (
+                    not route or not isinstance(utterance_id, str) or len(utterance_id) != 36
+                    or str(uuid.UUID(utterance_id)) != utterance_id
+                ):
+                    raise ValueError("invalid utterance id")
+                correlation = {"utterance_id": utterance_id} if utterance_id else {}
+                running = self.transcription is not None and not self.transcription.done()
+                if utterance_id and running and self.utterance_id:
+                    self.transcription.cancel()
+                    running = False
+                if not running:
+                    self.utterance_id = utterance_id
                 if self.audio_overflow:
                     self.audio_overflow = False
                     self.drop_audio()
@@ -799,28 +830,26 @@ class Session:
                         f"Over {MAX_TALK_S} s. Say it in parts.",
                         f"That push to talk ran past {MAX_TALK_S} s, the most Freefall transcribes at a "
                         "time. Nothing was sent. Say it in shorter parts, or type it.",
+                        **correlation,
                     )
                     return
                 # Both are ordinary at the talk keys, not protocol errors: a
                 # tap shorter than the mic's start-up sends no PCM, and a
                 # second utterance can end while the first is transcribing.
-                if self.transcription and not self.transcription.done():
+                if running:
                     self.drop_audio()  # never prepend it to the next utterance
-                    await self.emit("error", code="audio_busy", message="Still transcribing, try again")
+                    await self.emit("error", code="audio_busy", message="Still transcribing, try again", **correlation)
                     return
                 if not self.audio:
-                    await self.emit("error", code="audio_empty", message="No audio: hold the talk keys")
+                    await self.emit("error", code="audio_empty", message="No audio: hold the talk keys", **correlation)
                     return
                 # Where a spoken "click" lands: the pointer when the talk keys
                 # were released (instant commands).
                 self.request_pointer = _point(d.get("pointer"))
                 early, self.early = self.early, None
-                options = (
-                    {"route_transcript": True}
-                    if (d.get("route_transcript") is True and "route_transcript" in self.capabilities)
-                    else {}
+                self.transcription = asyncio.create_task(
+                    self.listen(bytes(self.audio), early, route_transcript=route, **correlation)
                 )
-                self.transcription = asyncio.create_task(self.listen(bytes(self.audio), early, **options))
                 self.audio.clear()
             case "input.text.append":
                 replay = d.get("replay", False)
@@ -1758,6 +1787,7 @@ class Session:
         try:
             cancelled = []
             tools = []
+            self.utterance_id = None
             self.drop_audio()
             self.audio_overflow = False
             if self.live is not None:

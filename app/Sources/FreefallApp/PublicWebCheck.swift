@@ -476,8 +476,31 @@ enum PublicWebCheck {
         }
         let recognizedCorrection = transcripts.first.flatMap(SpokenTask.correctedOpening)
             .flatMap(SpokenTask.appToOpen) == "Finder"
-        let passed = completed && recognizedCorrection && transcripts.count == 1
-        return (passed, transcripts.joined(separator: " | "))
+        guard completed, recognizedCorrection, transcripts.count == 1 else {
+            return (false, transcripts.joined(separator: " | "))
+        }
+
+        guard let repeatPCM = try? await VoiceCheck.synthesize("Открой Файндер", locale: locale),
+              !repeatPCM.isEmpty else { return (false, "repeat_fixture_unavailable") }
+
+        for expectedCount in 2...3 {
+            session.beginTalk()
+            send(repeatPCM)
+            session.endAudio()
+            guard await until(10, { transcripts.count == expectedCount }) else {
+                return (false, "missing_transcript_\(expectedCount)")
+            }
+        }
+        guard normalized(transcripts[1]) == normalized(transcripts[2]) else {
+            return (false, "repeat_transcripts_differ")
+        }
+        session.beginTalk()
+        send(repeatPCM)
+        session.endAudio()
+        state.stop()
+        try? await Task.sleep(for: .seconds(1))
+        guard transcripts.count == 3, session.stopped else { return (false, "late_transcript_after_stop") }
+        return (true, "correction_opened_finder; two_repeated_transcripts; stop_suppressed_transcript")
     }
 
     /// A separate test when sound is routed to headphones. Audio is injected

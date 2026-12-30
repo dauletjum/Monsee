@@ -375,9 +375,11 @@ public struct InputNack: Codable, Equatable, Sendable {
 public struct InputAudioEnd: Codable, Equatable, Sendable {
     public let pointer: ClientState.Point?
     public let route_transcript: Bool?
-    public init(pointer: ClientState.Point?, routeTranscript: Bool?) {
+    public let utterance_id: String?
+    public init(pointer: ClientState.Point?, routeTranscript: Bool?, utteranceID: String? = nil) {
         self.pointer = pointer
         route_transcript = routeTranscript
+        utterance_id = utteranceID
     }
 }
 
@@ -647,6 +649,7 @@ public struct SayEvent: Codable, Equatable, Sendable { public var text: String }
 public struct SpeechTranscribed: Codable, Equatable, Sendable {
     public var text: String
     public var stop: Bool?
+    public var utterance_id: String?
 }
 
 public struct RoutineStep: Codable, Equatable, Sendable {
@@ -732,11 +735,13 @@ public struct ErrorEvent: Codable, Equatable, Sendable {
     /// Push to talk only: the brain could not transcribe the recording, so the
     /// app may transcribe its own copy on device (docs/PROTOCOL.md).
     public var speech_fallback: Bool?
+    public var utterance_id: String?
 
-    public init(code: String, message: String, speech_fallback: Bool? = nil) {
+    public init(code: String, message: String, speech_fallback: Bool? = nil, utteranceID: String? = nil) {
         self.code = code
         self.message = message
         self.speech_fallback = speech_fallback
+        self.utterance_id = utteranceID
     }
 }
 

@@ -585,6 +585,7 @@ public final class ClientSession {
     /// The kept recording (tests).
     var talkPCM: Data { talk.copy }
     var saidOnDeviceNotice = false
+    private var pendingUtteranceID: String?
 
     /// The brain could not transcribe this recording (`speech_fallback`):
     /// Apple's on-device speech tries the copy kept on this Mac. The text goes
@@ -606,6 +607,8 @@ public final class ClientSession {
     }
 
     func finishOnDevice(_ text: String, after e: ErrorEvent) {
+        guard acceptsUtterance(e.utterance_id) else { return }
+        if e.utterance_id != nil { pendingUtteranceID = nil }
         guard !text.isEmpty else {
             overlay?.model.showError(CompanionNotice.error(code: e.code, message: e.message).short)
             events.error(e)
@@ -633,6 +636,7 @@ public final class ClientSession {
 
     /// Push to talk pressed (not Live, which streams continuously).
     public func beginTalk() {
+        pendingUtteranceID = nil
         fallbackTranscription?.cancel()
         talk.begin(keeping: config.onDeviceSpeech != nil)
     }
@@ -643,8 +647,15 @@ public final class ClientSession {
     public func endAudio() {
         talk.end()
         let p = Displays.pointer
+        let routed = events.transcribed != nil
+        pendingUtteranceID = routed ? UUID().uuidString.lowercased() : nil
         send(EventType.inputAudioEnd, InputAudioEnd(pointer: .init(x: Double(p.x).rounded(), y: Double(p.y).rounded()),
-                                                    routeTranscript: events.transcribed == nil ? nil : true))
+                                                    routeTranscript: routed ? true : nil, utteranceID: pendingUtteranceID))
+    }
+
+    private func acceptsUtterance(_ id: String?) -> Bool {
+        guard let id else { return true }
+        return !stopped && pendingUtteranceID == id
     }
 
     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
@@ -1021,7 +1032,9 @@ public final class ClientSession {
         case EventType.say:
             if let s = try? env.payload(SayEvent.self) { say(s.text) }
         case EventType.speechTranscribed:
-            if !stopped, let t = try? env.payload(SpeechTranscribed.self) {
+            if !stopped, let t = try? env.payload(SpeechTranscribed.self),
+               acceptsUtterance(t.utterance_id) {
+                if t.utterance_id != nil { pendingUtteranceID = nil }
                 events.transcribed?(t.text, t.stop == true)
             }
         case EventType.taskUpdated:
@@ -1053,7 +1066,7 @@ public final class ClientSession {
         case EventType.clockReport:
             if let c = try? env.payload(ClockReport.self) { events.clock(c) }
         case EventType.error:
-            if let e = try? env.payload(ErrorEvent.self) {
+            if let e = try? env.payload(ErrorEvent.self), acceptsUtterance(e.utterance_id) {
                 if !stopped, e.code == "audio", e.speech_fallback == true, config.onDeviceSpeech != nil {
                     let pcm = talk.take()
                     if !pcm.isEmpty {
@@ -1062,6 +1075,7 @@ public final class ClientSession {
                         return
                     }
                 }
+                if e.utterance_id != nil { pendingUtteranceID = nil }
                 if e.code == "insert" || e.code == "bad_event" { insertPending = false }  // that Insert will not come down
                 // A plain line that fits; the app puts the whole reason in the answer card.
                 overlay?.model.showError(CompanionNotice.error(code: e.code, message: e.message).short)
@@ -1492,6 +1506,7 @@ public final class ClientSession {
             escapePressed()
         }
         if scope == .escape || scope == nil {
+            pendingUtteranceID = nil
             fallbackTranscription?.cancel()
             fallbackTranscription = nil
             talk.end()

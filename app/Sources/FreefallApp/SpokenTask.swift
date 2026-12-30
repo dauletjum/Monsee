@@ -265,10 +265,7 @@ enum SpokenTask {
               let separator = text.range(of: #"(?i)[\s,.!?…]+(?:нет|no|actually)(?=[\s,.!?…])[,\s.!?…]+"#,
                                              options: .regularExpression) else { return nil }
         let first = String(text[..<separator.lowerBound])
-        let spokenReplacement = String(text[separator.upperBound...])
-        // Parakeet can omit the nasal consonant in «Файндер».
-        let replacement = ["файдер", "открой файдер"].contains(bare(spokenReplacement))
-            ? "открой Finder" : spokenReplacement
+        let replacement = String(text[separator.upperBound...])
         let russian = bare(first).hasPrefix("открой ")
         let open = russian ? "открой " : "open "
         func isOpening(_ phrase: String) -> Bool {
@@ -294,7 +291,7 @@ enum SpokenTask {
         if let app = parts(text, lead + #"(?:open app|открой приложение)\s+"# + quoted + #"[.!]?$"#)?.first,
            !app.contains("/") { return app }
         return ["открой дискорд": "Discord", "open discord": "Discord",
-                "открой файндер": "Finder", "открой finder": "Finder", "open finder": "Finder"][bare(text)]
+                "открой файндер": "Finder", "открой файдер": "Finder", "открой finder": "Finder", "open finder": "Finder"][bare(text)]
     }
 
     static func browser(_ text: String) -> Browser? {

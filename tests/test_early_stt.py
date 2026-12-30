@@ -349,3 +349,60 @@ def test_a_dropped_recording_never_uses_its_early_transcript(monkeypatch):
             assert not s.tasks.list()
 
     asyncio.run(run())
+
+
+def test_routed_utterances_ignore_superseded_transcripts_and_stop(monkeypatch):
+    import uuid
+
+    async def run():
+        started = asyncio.Queue()
+        gates = [asyncio.Event() for _ in range(4)]
+        late_finished = asyncio.Event()
+        call_count = 0
+
+        async def transcribe(self, pcm):
+            nonlocal call_count
+            current = call_count
+            call_count += 1
+            await started.put(current)
+            try:
+                await gates[current].wait()
+            except asyncio.CancelledError:
+                if current != 0:
+                    raise
+                # A recognizer may take time to acknowledge cancellation.
+                await gates[current].wait()
+                late_finished.set()
+                return "stop"
+            return "Open Finder"
+
+        monkeypatch.setattr("monsee.server.session.Session.transcribe", transcribe)
+        async with client(capabilities=["route_transcript"]) as (ws, s):
+            async def release(seq):
+                uid = str(uuid.uuid4())
+                await ws.send(HEADER.pack(2, 0, seq) + voiced(200))
+                await send(ws, "input.audio.end", route_transcript=True, utterance_id=uid)
+                assert await asyncio.wait_for(started.get(), 2) == seq - 1
+                return uid
+
+            await release(1)
+            latest = await release(2)
+            gates[0].set()
+            await asyncio.wait_for(late_finished.wait(), 2)
+            gates[1].set()
+            assert await until(ws, "speech.transcribed") == {"text": "Open Finder", "utterance_id": latest}
+
+            repeated = await release(3)
+            gates[2].set()
+            assert await until(ws, "speech.transcribed") == {"text": "Open Finder", "utterance_id": repeated}
+            assert latest != repeated
+
+            await release(4)
+            await send(ws, "computer.input.nack", scope="escape")
+            await until(ws, "computer.label.updated", label="Paused")
+            assert s.transcription.cancelled() and s.utterance_id is None
+            assert not s.tasks.list()
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(until(ws, "speech.transcribed"), 0.1)
+
+    asyncio.run(run())

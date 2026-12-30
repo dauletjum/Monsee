@@ -6,7 +6,7 @@ import Testing
 @Suite struct ScreenDescribeRequestTests {
     @Test func spokenOpeningCorrectionKeepsOnlyTheFinalTarget() {
         #expect(SpokenTask.correctedOpening("Открой Safari… нет, Finder!") == "открой Finder!")
-        #expect(SpokenTask.correctedOpening("Открой Сафари. Нет, открой файдер.") == "открой Finder")
+        #expect(SpokenTask.correctedOpening("Открой Сафари. Нет, открой файдер.").flatMap(SpokenTask.appToOpen) == "Finder")
         #expect(SpokenTask.correctedOpening("Open Safari, actually open Firefox") == "open Firefox")
         #expect(SpokenTask.correctedOpening("Открой Safari нет открой Загрузки") == "открой Загрузки")
         #expect(SpokenTask.correctedOpening("Открой Safari и прочитай страницу") == nil)

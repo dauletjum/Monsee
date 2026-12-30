@@ -134,7 +134,8 @@
       "properties": {
         "pointer": {"type": "object", "required": ["x", "y"], "additionalProperties": false,
                     "properties": {"x": {"type": "number"}, "y": {"type": "number"}}},
-        "route_transcript": {"type": "boolean"}
+        "route_transcript": {"type": "boolean"},
+        "utterance_id": {"type": "string", "format": "uuid"}
       },
       "examples": [{}, {"pointer": {"x": 400, "y": 120}, "route_transcript": true}]
     },
@@ -502,9 +503,9 @@
     },
     "SpeechTranscribed": {
       "x-events": ["speech.transcribed"], "x-direction": "brain-to-client", "x-swift": "SpeechTranscribed",
-      "description": "User speech only, never model or page content. Stop true means the brain already canceled its own active task.",
+      "description": "User speech only, never model or page content. Stop true asks the client to stop. Without an utterance ID the brain also stops immediately.",
       "type": "object", "required": ["text"], "additionalProperties": false,
-      "properties": {"text": {"type": "string"}, "stop": {"type": "boolean"}},
+      "properties": {"text": {"type": "string"}, "stop": {"type": "boolean"}, "utterance_id": {"type": "string", "format": "uuid"}},
       "examples": [{"text": "Describe this screen"}, {"text": "stop", "stop": true}]
     },
     "TaskUpdated": {
@@ -536,7 +537,7 @@
     "Error": {
       "x-events": ["error"], "x-direction": "brain-to-client", "x-swift": "ErrorEvent",
       "type": "object", "required": ["code", "message"], "additionalProperties": false,
-      "properties": {"code": {"type": "string"}, "message": {"type": "string"}, "speech_fallback": {"type": "boolean"}},
+      "properties": {"code": {"type": "string"}, "message": {"type": "string"}, "speech_fallback": {"type": "boolean"}, "utterance_id": {"type": "string", "format": "uuid"}},
       "examples": [{"code": "dry_run_only", "message": "a scripted model plans in dry-run only"}, {"code": "audio", "message": "No key for OpenAI speech. See Settings.", "speech_fallback": true}]
     },
     "LiveState": {
