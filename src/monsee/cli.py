@@ -129,6 +129,7 @@ def _key_vendor(spec: str) -> str | None:
         "whisper-local",
         "chatgpt",
         "codex",
+        "tinyasr",
         "parakeet",
         "canary",
         "whisper",
@@ -677,7 +678,7 @@ def voice_check(cfg: Config, probe=None) -> tuple[str, str | None]:
     if vendor == "off":
         # Not a problem to fix: typing works, and no audio goes anywhere.
         return (
-            "off (your model runs on this computer; pick a speech model here with --stt parakeet:v3 "
+            "off (your model runs on this computer; pick a speech model here with --stt tinyasr:en-ru-uk "
             "or Settings > Voice, or set stt to choose a hosted one)",
             None,
         )
@@ -1570,8 +1571,8 @@ def build_parser() -> argparse.ArgumentParser:
     speech.add_argument(
         "model",
         nargs="?",
-        default="parakeet:v3",
-        choices=["parakeet:v3", "canary:180m-flash", "whisper:small", "whisper:turbo"],
+        default=None,
+        choices=["tinyasr:en-ru-uk", "parakeet:v3", "canary:180m-flash", "whisper:small", "whisper:turbo"],
     )
     speech.set_defaults(func=cmd_speech_model)
     mcp = sub.add_parser("mcp", help="expose local brain tools over stdio or HTTP")
@@ -1830,7 +1831,12 @@ def cmd_serve(args):
     if local_speech.is_local(cfg.stt):
         if why := local_speech.problem(cfg.stt):
             print(f"note: push to talk will not work yet. {why}", flush=True)
-        local_speech.preload(cfg.stt)
+        from .audio.tinyasr import is_tinyasr, preload as preload_tinyasr
+
+        if is_tinyasr(cfg.stt):
+            preload_tinyasr()
+        else:
+            local_speech.preload(cfg.stt)
     if cfg.pointer and cfg.pointer.strip().lower() not in ("off", "none"):
         from .point import PointerError, pointer_url
 
@@ -1883,6 +1889,34 @@ def cmd_speech_model(args):
     import threading
 
     from .audio import local_speech
+    from .audio import tinyasr
+
+    if args.model is None and args.action != "status":
+        args.model = tinyasr.SPEC
+
+    if args.model and tinyasr.is_tinyasr(args.model):
+        if args.action == "remove":
+            tinyasr.remove()
+            print("missing", flush=True)
+            return 0
+        if args.action == "status":
+            print(args.model, "ready" if tinyasr.installed() else "missing", flush=True)
+            return 0
+        shown = -1
+
+        def progress(p):
+            nonlocal shown
+            if int(p * 100) > shown:
+                shown = int(p * 100)
+                print(f"progress {p:.2f}", flush=True)
+
+        try:
+            tinyasr.install(progress)
+        except tinyasr.TinyASRError as exc:
+            print(f"error {exc}", flush=True)
+            return 1
+        print("ready", flush=True)
+        return 0
 
     if args.action == "remove":
         try:
@@ -1900,6 +1934,7 @@ def cmd_speech_model(args):
             return 0
         if not runtime:
             print("needs-runtime", flush=True)
+        print(tinyasr.SPEC, "ready" if tinyasr.installed() else "missing", flush=True)
         for spec in local_speech.MODELS:
             print(spec, "ready" if runtime and local_speech.installed(spec) else "missing", flush=True)
         return 0

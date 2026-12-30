@@ -179,11 +179,13 @@ MODELS = {
         "quantized",
     ),
 }
-DEFAULT = "parakeet:v3"
+DEFAULT = "tinyasr:en-ru-uk"
 
 
 def is_local(spec: str) -> bool:
-    return spec in MODELS
+    from .tinyasr import is_tinyasr
+
+    return spec in MODELS or is_tinyasr(spec)
 
 
 def models_root() -> Path:
@@ -222,6 +224,10 @@ def runtime_available() -> bool:
 
 def problem(spec: str) -> str | None:
     """Why this model cannot run now and what to do about it, or None."""
+    from .tinyasr import is_tinyasr, problem as tinyasr_problem
+
+    if is_tinyasr(spec):
+        return tinyasr_problem(spec)
     fix = f"Download it in Settings > Voice, or run: freefall speech-model install {spec}"
     if not python_supported():
         return UNSUPPORTED
@@ -235,7 +241,9 @@ def problem(spec: str) -> str | None:
 def downloaded(exclude: str = "") -> str | None:
     """A speech model on this computer that can run now, other than `exclude`:
     push to talk's fallback when the configured speech-to-text cannot work."""
-    for spec in MODELS:
+    from .tinyasr import SPEC as TINYASR
+
+    for spec in (TINYASR, *MODELS):
         if spec != exclude and problem(spec) is None:
             return spec
     return None
@@ -243,6 +251,10 @@ def downloaded(exclude: str = "") -> str | None:
 
 def installed(spec: str) -> bool:
     """Sizes only: the hashes were checked when the files were written."""
+    from .tinyasr import installed as tinyasr_installed, is_tinyasr
+
+    if is_tinyasr(spec):
+        return tinyasr_installed()
     folder = model_dir(spec)
     return all(
         (folder / n).is_file() and (folder / n).stat().st_size == size for n, (_, size, _) in MODELS[spec].files.items()

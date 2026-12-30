@@ -647,7 +647,11 @@ final class AppState: ObservableObject {
         captureMode = CaptureMode(rawValue: d.string(forKey: "captureMode") ?? "") ?? .defaultMode
         privateApp = d.string(forKey: "privateApp") ?? ""
         consent = Disclosure.Consent()
-        speechModel = LocalSpeechModel.named(d.string(forKey: "speechModel"))?.id ?? ""
+        let savedSpeech = d.string(forKey: "speechModel")
+        // Parakeet was the previous default. Monsee now starts on TinyASR.
+        speechModel = savedSpeech == "parakeet:v3" || savedSpeech == nil
+            ? (localOnly ? LocalSpeechModel.defaultID : (LocalSpeechModel.named(savedSpeech)?.id ?? ""))
+            : (LocalSpeechModel.named(savedSpeech)?.id ?? "")
         liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider"))
         autoStartBrain = localOnly || (d.object(forKey: "autoStartBrain") as? Bool ?? true)
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
@@ -714,7 +718,7 @@ final class AppState: ObservableObject {
     var voiceKeptLocal: Bool { localOnly || voiceLocal || !speechModel.isEmpty }
     var brainArguments: [String] {
         // Monsee keeps voice on this Mac. Whisper-local needs a separate
-        // server; Freefall's default on-device model is Parakeet.
+        // server; the default on-device model is TinyASR.
         let localModel = speechModel.isEmpty && localOnly ? LocalSpeechModel.defaultID : speechModel
         let voice = BrainLaunch.Voice(local: localOnly || voiceLocal, language: voiceLanguage, model: localModel).serveArguments
         guard localOnly else { return voice }

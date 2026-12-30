@@ -8,6 +8,7 @@
   openai-compatible:<model> a local or self-hosted server; the key is optional
   deepseek:asr            DeepSeek /v1/tools/asr (one model, up to 120 s per request;
                           only when DeepSeek is the model, see cli.serve_notes)
+  tinyasr:en-ru-uk        Telegram TinyASR on this computer (audio/tinyasr.py)
   parakeet:v3, canary:180m-flash, whisper:small, whisper:turbo
                           a speech model on this computer, no key (audio/local_speech.py)
   fake:<text>             returns fixed text (tests)
@@ -429,6 +430,10 @@ def make_stt(spec: str, config: Config) -> STT:
         return OpenAITranscription(model, config.api_key(vendor), config.base_url(vendor), vendor, language)
     if vendor == "deepseek":
         return DeepSeekTranscription(config.api_key("deepseek"), config.base_url("deepseek"))
+    if spec == "tinyasr:en-ru-uk" or spec.startswith("tinyasr:"):
+        from .tinyasr import TinyASRTranscription
+
+        return TinyASRTranscription(spec, normalize_language(language))
     if is_local(spec):
         return LocalTranscription(spec, normalize_language(language))
     if vendor == "gemini":

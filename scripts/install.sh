@@ -90,6 +90,9 @@ mkdir -p "$SUPPORT"
 echo "    recorded in $SUPPORT/brain.json"
 step "Neural voices"
 sh "$ROOT/scripts/install-tts.sh"
+step "TinyASR"
+sh "$ROOT/scripts/install-tinyasr.sh"
+"$VENV/bin/python" -m monsee.cli speech-model install tinyasr:en-ru-uk
 
 # ---------------------------------------------------------------- Swift app
 if [ "$APP_BUILD" = 1 ]; then
