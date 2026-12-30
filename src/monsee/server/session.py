@@ -651,7 +651,7 @@ class Session:
         await self.listen(b"", transcript=text, **routing)
 
     async def listen(
-        self, pcm, early=None, transcript: str | None = None, *, route_transcript=False, request_id=None, hybrid=False
+        self, pcm, early=None, transcript: str | None = None, *, route_transcript=False, request_id=None, hybrid=False, cloud_context=False
     ):
         try:
             failure = None
@@ -687,7 +687,7 @@ class Session:
                     if request_id is None:
                         await self.start(text, user=True)
                     else:
-                        await self.start(text, user=True, request_id=request_id, hybrid=hybrid)
+                        await self.start(text, user=True, request_id=request_id, hybrid=hybrid, cloud_context=cloud_context)
         except MissingSTTKey as exc:
             await self.audio_error(
                 _fit(
@@ -842,7 +842,12 @@ class Session:
                 hybrid = d.get("hybrid", False)
                 if not isinstance(hybrid, bool) or (hybrid and (not request_id or replay or required)):
                     raise ValueError("invalid hybrid flag")
+                cloud_context = d.get("cloud_context", False)
+                if not isinstance(cloud_context, bool) or (cloud_context and not hybrid):
+                    raise ValueError("invalid cloud context flag")
                 routing = {"request_id": request_id, "hybrid": hybrid} if request_id else {}
+                if cloud_context:
+                    routing["cloud_context"] = True
                 if spoken:
                     # The app's on-device transcript of the push to talk this
                     # brain could not transcribe (`speech_fallback`): handled
@@ -1156,7 +1161,7 @@ class Session:
             raise MissingKey(vendor, envs[0], self.platform)
 
     async def start(
-        self, text, mode=None, provider=None, decider=None, key=None, user=False, *, request_id=None, hybrid=False
+        self, text, mode=None, provider=None, decider=None, key=None, user=False, *, request_id=None, hybrid=False, cloud_context=False
     ):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
@@ -1229,7 +1234,7 @@ class Session:
                     if self.current == t.id and not self.stopping:
                         await self.emit("computer.label.updated", label="Thinking", detail=detail)
 
-                b.hybrid = HybridPlanner(route_status)
+                b.hybrid = HybridPlanner(route_status, cloud_context=True) if cloud_context else HybridPlanner(route_status)
         self.job = asyncio.create_task(self.plan(b, t, routine))
         return self.describe(t)
 

@@ -361,11 +361,11 @@ struct SettingsView: View {
                             Button(state.spoken("Отмена", "Cancel"), role: .cancel) {}
                             Button(state.spoken("Разрешить", "Allow")) { state.setAutomaticPlanning(true) }
                         } message: {
-                            Text(state.spoken("Для сложных задач Monsee автоматически передаст через Codex только типы действий, объектов, условия и признак повторной попытки. Например, «найти, сравнить • сообщения • последние». Экран, речь, имена и текст команды остаются на Mac. Действуют лимиты ChatGPT. Разрешение можно отозвать здесь.",
-                                              "For complex tasks Codex will receive only action types, object types, constraints and a retry flag. Example: find, compare • messages • latest. Screens, speech, names and command text stay on your Mac. ChatGPT plan limits apply. Revoke here at any time."))
+                            Text(state.spoken("Для сложных задач Monsee может автоматически отправить через Codex снимок текущей области захвата, видимый текст, элементы интерфейса, текст команды и ход её выполнения. На снимке могут быть личные данные. Сырой звук, файлы и история других задач не отправляются. Действуют лимиты ChatGPT. Разрешение можно отозвать здесь.",
+                                              "For complex tasks Monsee can automatically send Codex a screenshot of the current capture area, visible text, interface elements, the command text and task progress. The screenshot may show personal data. Raw audio, files and other task history are not sent. ChatGPT plan limits apply. Revoke here at any time."))
                         }
                         Text(state.automaticPlanning
-                             ? state.spoken("GPT предлагает стратегию. Qwen проверяет экран и выполняет шаги на Mac.", "GPT suggests a strategy. Qwen checks the screen and handles steps locally.")
+                             ? state.spoken("GPT видит контекст сложной задачи и выбирает шаги. Monsee выполняет их на Mac.", "GPT sees the context of a complex task and chooses steps. Monsee carries them out on the Mac.")
                              : state.spoken("Только по запросу «Совет GPT» и после подтверждения.", "Only with Ask GPT and your confirmation."))
                             .font(T.callout).foregroundStyle(P.ink2)
                     } else {

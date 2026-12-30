@@ -260,3 +260,56 @@ def test_invalid_routing_flags(bad):
                 await session.receive(json.dumps({"type": "input.text.append", "data": dict(text="hello", **bad)}))
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_cloud_context_routes_a_screen_turn_on_the_wire(monkeypatch, fail):
+    transport = MemoryTransport()
+
+    async def classify(text):
+        return abstract()
+
+    async def answer(t):
+        if not fail:
+            await t.from_codex.put(note("item/agentMessage/delta", delta='done "from GPT"\n'))
+        await t.from_codex.put(note("turn/completed", turn={"status": "completed"}))
+
+    class Planner:
+        name = hybrid.MODEL
+        timing = None
+
+        async def stream(self, messages, **kw):
+            yield 'done "from Qwen"\n'
+
+        async def warm(self):
+            pass
+
+    monkeypatch.setenv("MONSEE_LOCAL_APP", "1")
+    monkeypatch.setattr(hybrid, "classify", classify)
+    monkeypatch.setattr(hybrid.chatgpt, "find_codex", lambda: None)
+    monkeypatch.setattr("monsee.server.session.get_provider", lambda *a: Planner())
+    monkeypatch.setattr("monsee.server.dispatch.SessionBrain.frontmost_app", lambda self: "Safari")
+    hybrid_advisor = hybrid.Advisor(argv=["codex", "app-server"], transport_factory=lambda argv, cwd: transport)
+    monkeypatch.setattr(hybrid, "Advisor", lambda **kw: hybrid_advisor)
+
+    async def run():
+        peer = asyncio.create_task(fake_codex(transport, answer))
+        try:
+            async with client("drive", provider=hybrid.MODEL, decider="fake") as (ws, s):
+                await send(ws, "input.text.append", text="Compare the two visible messages",
+                           request_id=str(uuid.uuid4()), hybrid=True, cloud_context=True)
+                await until(ws, "computer.label.updated", detail="monsee.gpt")
+                await until(ws, "computer.label.updated", detail="monsee.fallback" if fail else "monsee.applied")
+                command = (await until(ws, "computer.commands"))["cmds"][0]
+                assert command["line"] == ('done "from Qwen"' if fail else 'done "from GPT"')
+                await ack(ws, command)
+                await asyncio.wait_for(s.job, 3)
+                turns = [m for m in transport.sent if m["method"] == "turn/start"]
+                assert len(turns) == 1
+                image, task = turns[0]["params"]["input"]
+                assert image["url"].startswith("data:image/jpeg;base64,")
+                assert "Compare the two visible messages" in task["text"]
+        finally:
+            peer.cancel()
+
+    asyncio.run(run())

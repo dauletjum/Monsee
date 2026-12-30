@@ -49,7 +49,7 @@ enum PublicWebCheck {
         var sectionProbe: [String: Int]?
         let selected = Set((ProcessInfo.processInfo.environment["MONSEE_PUBLIC_WEB_CASES"] ?? "")
             .split(separator: ",").map(String.init))
-        guard selected.isSubset(of: ["01", "02", "03", "04", "25", "26"]) else {
+        guard selected.isSubset(of: ["01", "02", "03", "04", "25", "26", "wiki-overview"]) else {
             return ["passed": false, "blocked": "unknown_case_id"]
         }
         func shouldRun(_ id: String) -> Bool { selected.isEmpty || selected.contains(id) }
@@ -266,6 +266,22 @@ enum PublicWebCheck {
         }
 
         let wiki = URL(string: "https://ru.wikipedia.org/wiki/Алма-Ата")!
+        if shouldRun("wiki-overview") {
+            if await select(wiki) {
+                state.voiceLanguage = "ru"
+                let (complete, elapsed) = await ask("Опиши экран") { !state.describing && state.answer != nil }
+                let overview = state.answer ?? ""
+                let words = normalized(overview)
+                let passed = complete && !state.answerIsProblem
+                    && words.contains("википед") && words.contains("алма")
+                    && !words.contains("пожертвовать") && !words.contains("учётную запись")
+                    && overview.count <= 500
+                record("wiki-overview", site: "ru.wikipedia.org", status: passed ? "passed" : "failed",
+                       detail: overview, time: elapsed)
+            } else {
+                record("wiki-overview", site: "ru.wikipedia.org", status: "blocked", detail: "page_or_capture_unavailable")
+            }
+        }
         if shouldRun("04"), await select(wiki) {
             state.voiceLanguage = "ru"
             let (section, navMs) = await ask("Перейди к разделу «Транспорт»") {

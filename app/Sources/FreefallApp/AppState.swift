@@ -411,7 +411,7 @@ final class AppState: ObservableObject {
 
     func setAutomaticPlanning(_ allowed: Bool) {
         automaticPlanning = localOnly && premiumEnabled && allowed
-        defaults.set(automaticPlanning, forKey: "automaticPlanningV1")
+        defaults.set(automaticPlanning, forKey: "automaticPlanningV2")
         if !automaticPlanning {
             if hybridInFlight { stop() }
             planningStatus = nil
@@ -565,7 +565,7 @@ final class AppState: ObservableObject {
         self.defaults = store
         let premium = store.object(forKey: "premiumEnabled") as? Bool ?? true
         self.premiumEnabled = premium
-        self.automaticPlanning = localOnly && premium && store.bool(forKey: "automaticPlanningV1")
+        self.automaticPlanning = localOnly && premium && store.bool(forKey: "automaticPlanningV2")
         self.memory = memory
         self.proactiveSuggestions = localOnly && (store.object(forKey: "proactiveSuggestions") as? Bool ?? true)
         self.rememberInterfaceRoutes = localOnly && store.bool(forKey: "rememberInterfaceRoutes")
@@ -1281,7 +1281,7 @@ final class AppState: ObservableObject {
             if self.hybridInFlight {
                 switch l.detail {
                 case "monsee.gpt": self.planningStatus = self.spoken("GPT составляет план", "GPT is planning")
-                case "monsee.applied": self.planningStatus = self.spoken("Qwen выполняет задачу по плану GPT", "Qwen is executing the task with the GPT plan")
+                case "monsee.applied": self.planningStatus = self.spoken("Monsee выполняет шаги GPT", "Monsee is carrying out GPT’s steps")
                 case "monsee.fallback": self.planningStatus = self.spoken("Продолжаю локально", "Continuing locally")
                 default: self.planningStatus = nil
                 }
@@ -1826,8 +1826,8 @@ final class AppState: ObservableObject {
             && !quietSessions && effectiveMode == .drive
         activeRequest = MonseeRequest(id: requestID, session: brainSession, hybrid: hybrid)
         let wireID = localOnly ? requestID : nil
-        if spokenInput { session.sendTranscript(text, requestID: wireID, hybrid: hybrid) }
-        else { session.sendText(text, replay: replay, clickTarget: clickTarget, clickValidator: clickValidator, requestID: wireID, hybrid: hybrid) }
+        if spokenInput { session.sendTranscript(text, requestID: wireID, hybrid: hybrid, cloudContext: hybrid) }
+        else { session.sendText(text, replay: replay, clickTarget: clickTarget, clickValidator: clickValidator, requestID: wireID, hybrid: hybrid, cloudContext: hybrid) }
         return true
     }
 
@@ -3179,9 +3179,8 @@ final class AppState: ObservableObject {
                 await readRecentWikipediaEdits()
                 return
             }
-            if ScreenDescribe.isPageRead(request) || ScreenDescribe.wantsList(request) {
-                if ScreenDescribe.isPageRead(request),
-                   let (_, page) = await currentWikipediaPage(),
+            if ScreenDescribe.isPageRead(request) {
+                if let (_, page) = await currentWikipediaPage(),
                    let article = await ScreenDescribe.publicWikipediaLead(page) {
                     await speakTaskOutcome(lead: article, problem: false, describe: false)
                     return
@@ -3230,7 +3229,19 @@ final class AppState: ObservableObject {
                     return
                 }
             }
-            let full = try await ScreenDescribe.stream(jpeg: jpeg, request: request) { [weak self] sentence in
+            var activePage: String?
+            if ScreenDescribe.isOverview(request), let app = Self.activeScreenApplication(),
+               session?.permitsScreenTarget(pid: app.pid) == true {
+                let context = await Task.detached(priority: .userInitiated) {
+                    Self.focusedActionWindow(pid: app.pid).map { window in
+                        [window.title, ScreenDescribe.visiblePageText(window: window, limit: 1000)]
+                            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+                    }
+                }.value
+                if Self.activeScreenApplication()?.pid == app.pid { activePage = context }
+            }
+            try Task.checkCancellation()
+            let full = try await ScreenDescribe.stream(jpeg: jpeg, request: request, activePage: activePage) { [weak self] sentence in
                 guard !Task.isCancelled, let self else { return }
                 self.showSpokenAnswer(sentence)
                 self.answerIsProblem = problem

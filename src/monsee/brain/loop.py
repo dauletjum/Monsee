@@ -1894,6 +1894,22 @@ class Brain:
             elements=len(table) if table else 0,
         )
 
+        cloud_reply = None
+        hybrid = getattr(self, "hybrid", None)
+        if hybrid and hybrid.cloud_active:
+            cloud_context = build_context(
+                **{**parts, "tasks_summary": "", "notes": None, "transcript": None,
+                   "hints": None, "app_notes": None}
+            )
+            cloud_reply = await hybrid.plan_turn(
+                self, [Message("system", prompt), Message("user", cloud_context)], frame
+            )
+            if self._stopping() or self._frames_held_now():
+                return 0, True
+
+        async def completed_cloud_reply():
+            yield cloud_reply
+
         parser = LineParser(width=frame.width, height=frame.height, space=self.space, elements=table if table else None)
         queue: asyncio.Queue = asyncio.Queue()
         n_cmds = 0
@@ -1923,7 +1939,8 @@ class Brain:
         replan = self.cfg.replan_check if self.cfg.replan_check is not None else not self.cfg.dry_run
         if replan and not self.cfg.guide:
             replan_task = asyncio.create_task(self._replan_watch(request_t))
-        stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)
+        stream = (completed_cloud_reply() if cloud_reply is not None
+                  else self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens))
         line_start: float | None = None
         stopped = False
         text_parts: list[str] = []
@@ -2046,7 +2063,7 @@ class Brain:
                     # A stream of role or usage events can end normally. Sending
                     # the screen again with command feedback would waste a turn.
                     raise ProviderError("the planner returned no text")
-                elif getattr(getattr(self.provider, "timing", None), "truncated", False) and parser.buffer.strip():
+                elif cloud_reply is None and getattr(getattr(self.provider, "timing", None), "truncated", False) and parser.buffer.strip():
                     # The reply stopped at the token limit in the middle of a
                     # line: `click 640 300` cut to `click 640 3` is a valid
                     # command the model never meant. The finished lines ran.
