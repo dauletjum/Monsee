@@ -768,7 +768,7 @@ public final class Executor {
             return t
         }
         if !name.hasPrefix("/"), !name.hasPrefix("~"), let url = Apps.find(name)?.bundleURL { return .app(path: url.path) }
-        return ApplicationNames.installed(name)
+        return ApplicationNames.spoken(name)
     }
 
     /// Opens the app (NSWorkspace) or the folder (in Finder). `activate`:

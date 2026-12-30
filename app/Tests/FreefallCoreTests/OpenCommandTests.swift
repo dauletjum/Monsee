@@ -16,21 +16,8 @@ import Testing
         #expect(try EventPlanner.plan(c, mapping: nil, held: &held).isEmpty)  // no input events
     }
 
-    @Test func acceptsLongPercentEncodedWebQueriesWithoutChangingTheLocalNameLimit() throws {
-        var parts = URLComponents(string: "https://www.google.com/search")!
-        parts.queryItems = [URLQueryItem(name: "q", value: "официальный сайт Национального музея Республики Казахстан")]
-        let url = try #require(parts.string)
-        #expect(url.count > 200)
-        #expect(CommandParser.parse("open \"\(url)\"")?.command == .open(target: url))
-        #expect(try OpenTarget.linkURL(url)?.absoluteString == url)
-        let tooLong = url + String(repeating: "a", count: 2_000)
-        #expect(CommandParser.parse("open \"\(tooLong)\"")?.command == nil)
-        #expect(throws: OpenTarget.LinkError.invalid) { try OpenTarget.linkURL(tooLong) }
-        #expect(CommandParser.parse("open \"\(String(repeating: "a", count: 201))\"")?.command == nil)
-    }
-
     let home = "/Homes/me"
-    let folders: Set<String> = ["/Homes/me", "/Homes/me/Downloads", "/Homes/me/Desktop", "/Homes/me/Projects", "/Applications"]
+    let folders: Set<String> = ["/Homes/me", "/Homes/me/Downloads", "/Homes/me/Desktop", "/Homes/me/Documents", "/Homes/me/Projects", "/Applications"]
     let apps: [String: [String]] = [
         "/Applications": ["Safari.app", "Visual Studio Code.app", "Notes.txt"],
         "/System/Applications": ["System Settings.app", "Notes.app"],
@@ -43,6 +30,8 @@ import Testing
 
     @Test func resolvesFoldersAndApps() {
         #expect(resolve("downloads") == .folder(path: "/Homes/me/Downloads"))
+        #expect(resolve("документы") == .folder(path: "/Homes/me/Documents"))
+        #expect(resolve("рабочий стол") == .folder(path: "/Homes/me/Desktop"))
         #expect(resolve("Desktop") == .folder(path: "/Homes/me/Desktop"))
         #expect(resolve("home") == .folder(path: "/Homes/me"))
         #expect(resolve("applications") == .folder(path: "/Applications"))

@@ -85,6 +85,17 @@ import Testing
         #expect(ApplicationNames.installed("Gamma", directories: [one.path, two.path]) == nil)
     }
 
+    @Test func spokenNameFindsOneSimilarInstalledApp() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let discord = try writeApp(in: dir, file: "Discord", name: "Discord")
+        let notes = try writeApp(in: dir, file: "Notes", name: "Notes")
+        #expect(path(ApplicationNames.spoken("дискорд", directories: [dir.path])) == real(discord))
+        #expect(path(ApplicationNames.spoken("Discord", directories: [dir.path])) == real(discord))
+        #expect(path(ApplicationNames.spoken("notes", directories: [dir.path])) == real(notes))
+        #expect(ApplicationNames.spoken("xyzzy", directories: [dir.path]) == nil)
+    }
+
     // MARK: - Private mode: only the shared app opens, whatever name is used
 
     private func executor(target: String, dir: URL, mode: InputMode = .dryRun) -> (Executor, () -> [OpenTarget]) {

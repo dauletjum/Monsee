@@ -1,7 +1,6 @@
 """Link commands use the normal gate. No browser, mail app or provider is run."""
 
 import asyncio
-from urllib.parse import urlencode
 
 import pytest
 
@@ -44,19 +43,6 @@ def test_instant_link_is_one_gated_command(request_text, address):
     command = parse_line(lines[0])
     assert isinstance(command, Command) and command.args["text"] == address
     assert SafetyGate(platform="macos").needs_risk_check(command)
-
-
-def test_long_cyrillic_query_stays_one_gated_link():
-    query = "официальный сайт Национального музея Республики Казахстан"
-    url = "https://www.google.com/search?" + urlencode({"q": query})
-    assert 200 < len(url) < 2_000
-    line = "open " + quote(url)
-    assert instant.plan(instant.match(line), 640, 400) == [line]
-    result = parse_line(line)
-    assert isinstance(result, Command)
-    assert SafetyGate(platform="macos").needs_risk_check(result)
-    assert isinstance(parse_line("open " + quote(url + "a" * 2_000)), Rejected)
-    assert isinstance(parse_line("open " + quote("a" * 201)), Rejected)
 
 
 @pytest.mark.parametrize("address", ["file:///tmp/test", "ftp://example.org", "custom:abc", "data:text/plain,hello"])

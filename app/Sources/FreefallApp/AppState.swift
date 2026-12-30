@@ -373,6 +373,13 @@ final class AppState: ObservableObject {
         didSet { defaults.set(rememberInterfaceRoutes, forKey: "rememberInterfaceRoutes") }
     }
 
+    @Published var observationEnabled: Bool {
+        didSet {
+            defaults.set(observationEnabled, forKey: "observationEnabled")
+            if observationEnabled { startObservation() } else { stopObservation() }
+        }
+    }
+
     /// Shortcuts, microphone and memory (one JSON value in UserDefaults).
     @Published var companion: CompanionSettings {
         didSet {
@@ -569,6 +576,7 @@ final class AppState: ObservableObject {
         self.memory = memory
         self.proactiveSuggestions = localOnly && (store.object(forKey: "proactiveSuggestions") as? Bool ?? true)
         self.rememberInterfaceRoutes = localOnly && store.bool(forKey: "rememberInterfaceRoutes")
+        self.observationEnabled = localOnly && store.bool(forKey: "observationEnabled")
         self.localOnly = localOnly
         self.loginItem = loginItem
         self.microphones = microphones
@@ -686,6 +694,7 @@ final class AppState: ObservableObject {
         if localOnly, voiceLanguage.isEmpty, Locale.preferredLanguages.first?.hasPrefix("ru") == true {
             voiceLanguage = "ru"
         }
+        if observationEnabled { startObservation() }
     }
 
     /// macOS's own shortcut table and enabled keyboards (read-only preferences).
@@ -1218,6 +1227,7 @@ final class AppState: ObservableObject {
         // shrunk picture and misreads the text on every app, not just YouTube.
         cfg.screenContext = localOnly && cfg.captureEnabled
         watchActiveScreenApp()
+        if observationEnabled { startObservation() }
         let s = ClientSession(config: cfg, overlay: overlay)
         wire(s)
         status = .connecting
@@ -1410,6 +1420,11 @@ final class AppState: ObservableObject {
             draft = ""
             return
         }
+        if !replay, localOnly, MemoryStore.statedPreference(in: t) != nil {
+            draft = ""
+            rememberStatedPreference(t)
+            return
+        }
         if !replay, localOnly, ["совет gpt", "совет джипити", "ask gpt"].contains(SpokenTask.bare(t)) {
             draft = ""
             if premiumEnabled { offerAdvice() }
@@ -1420,6 +1435,12 @@ final class AppState: ObservableObject {
         if !replay, localOnly, let control = MonseeControl.resolve(t) {
             draft = ""
             applyMonseeControl(control)
+            return
+        }
+        if !replay, localOnly, ScreenWatch.wantsObservation(t) {
+            draft = ""
+            observationEnabled = true
+            publishControlReply(spoken("Скажу, когда загрузка закончится.", "I will tell you when the download finishes."))
             return
         }
         if !disclosureAccepted {
@@ -1505,6 +1526,13 @@ final class AppState: ObservableObject {
         case .resume:
             resumeFromStop()
             reply = spoken("Готов к новой команде.", "Ready for your next command.")
+        case .observationOn:
+            observationEnabled = true
+            reply = spoken("Наблюдение включено. Скажу один раз о загрузке, ошибке или новом сообщении.",
+                           "Observation is on. I will mention a finished download, an error, or a new message once.")
+        case .observationOff:
+            observationEnabled = false
+            reply = spoken("Наблюдение выключено.", "Observation is off.")
         case .forgetConversation:
             if hybridInFlight || describing || session?.inputUnfinished == true || label == .thinking || label == .working {
                 stop()
@@ -2074,10 +2102,6 @@ final class AppState: ObservableObject {
             await runDirect(direct)
             return
         }
-        if ScreenDescribe.wantsRecentEdits(request) {
-            await readRecentWikipediaEdits()
-            return
-        }
         if let section = SpokenTask.sectionWithParagraph(request) {
             await openSectionOnPage(section, readFirstParagraph: true)
             return
@@ -2091,37 +2115,51 @@ final class AppState: ObservableObject {
             return
         }
         var expectedApp: pid_t?
-        if let app = SpokenTask.appToOpen(request) {
-            let opened = await runInstant("open \"\(app)\"")
-            if SpokenTask.namedClick(request) == nil || !opened {
-                await speakTaskOutcome(
-                    lead: opened
-                        ? spoken("Открыл \(app).", "Opened \(app).")
-                        : spoken("Не получилось открыть \(app).", "Could not open \(app)."),
-                    problem: !opened,
-                    describe: !opened
-                )
+        if let section = SpokenTask.namedSection(request) {
+            let opened = await openSpokenApp(section.app)
+            guard opened else {
+                await speakTaskOutcome(lead: spoken("Не получилось открыть \(section.app).", "Could not open \(section.app)."),
+                                       problem: true)
                 return
             }
-            let activated = await waitUntil(timeout: 2) {
-                guard let front = Apps.frontmost, let pid = Apps.frontmostPID,
-                      [front.localizedName, front.bundleIdentifier].compactMap({ $0 }).contains(where: {
-                          $0.compare(app, options: .caseInsensitive) == .orderedSame
-                      }) else { return false }
-                expectedApp = pid
-                return true
-            }
-            guard activated, !Task.isCancelled else {
-                await speakTaskOutcome(lead: spoken("Открыл \(app), но не нашёл его активное окно. Клик не отправлен.",
-                                                    "I opened \(app), but its window did not become active. I did not click."), problem: true)
-                return
-            }
+            expectedApp = Self.activeScreenApplication()?.pid
             freshFrameAfter = Date()
+            await runNamedAction([section.label], pageLabels: [], openingSection: true, similar: true,
+                                 contact: false, expectedApp: expectedApp)
+            return
+        }
+        if let app = SpokenTask.appToOpen(request) {
+            if await openSpokenApp(app) {
+                if SpokenTask.namedClick(request) == nil {
+                    await speakTaskOutcome(lead: spoken("Открыл \(app).", "Opened \(app)."), problem: false, describe: false)
+                    return
+                }
+                expectedApp = Self.activeScreenApplication()?.pid
+                freshFrameAfter = Date()
+            } else if SpokenTask.namedClick(request) == nil {
+                await runNamedAction([app], pageLabels: [], openingSection: true, similar: true,
+                                     contact: false, expectedApp: nil)
+                return
+            } else {
+                await speakTaskOutcome(lead: spoken("Не получилось открыть \(app).", "Could not open \(app)."),
+                                       problem: true)
+                return
+            }
         }
         let pageLabels = SpokenTask.nextPageLabels(request)
         let labels = SpokenTask.namedClick(request).map { [$0] } ?? pageLabels
-        await runNamedAction(labels, pageLabels: pageLabels, openingSection: SpokenTask.namedSection(request) != nil,
+        await runNamedAction(labels, pageLabels: pageLabels, openingSection: false,
                              contact: SpokenTask.namedContact(request) != nil, expectedApp: expectedApp)
+    }
+
+    private func openSpokenApp(_ name: String) async -> Bool {
+        let safe = name.replacingOccurrences(of: "\"", with: "")
+        guard !safe.isEmpty, await runInstant("open \"\(safe)\"") else { return false }
+        _ = await waitUntil(timeout: 2) {
+            guard let app = Self.activeScreenApplication() else { return false }
+            return app.app.bundleIdentifier != Bundle.main.bundleIdentifier
+        }
+        return true
     }
 
     private(set) var toolbarSearch: (visited: Int, reused: Bool, milliseconds: Double)?
@@ -2156,10 +2194,11 @@ final class AppState: ObservableObject {
         }
         toolbarSearch = (target.searched, target.reused, resolved.2)
         let window = resolved.1
-        let ok = await runInstant("click \(point.x) \(point.y)", clickTarget: process, clickValidator: {
+        var ok = await runInstant("click \(point.x) \(point.y)", clickTarget: process, clickValidator: {
             guard let current = Self.focusedActionWindow(pid: pid), window.matches(current.element) else { return false }
             return target.evidence.isCurrent(in: current)
         })
+        if !ok, target.evidence.press() { ok = true }
         guard !Task.isCancelled else { return }
         if ok, rememberInterfaceRoutes, !target.reused, !application.isEmpty, !version.isEmpty, let route = target.route {
             try? memory.rememberInterfaceRoute(route)
@@ -2196,7 +2235,8 @@ final class AppState: ObservableObject {
     }
 
     private func runNamedAction(_ labels: [String], pageLabels: [String], openingSection: Bool,
-                                contact: Bool, expectedApp: pid_t?, clarification: ContactClarification? = nil) async {
+                                similar: Bool = false, contact: Bool, expectedApp: pid_t?,
+                                clarification: ContactClarification? = nil) async {
         if contact { recentContact = nil }
         guard !labels.isEmpty, let jpeg = await sharpFrame(), let mapping = session?.screenMapping else {
             await speakTaskOutcome(
@@ -2222,7 +2262,7 @@ final class AppState: ObservableObject {
                 return (.link(link), identity, nil)
             }
             return (Self.namedTarget(labels, window: window, mapping: mapping, jpeg: jpeg,
-                                     openingSection: openingSection, contact: contact), identity, browser)
+                                     openingSection: openingSection, similar: similar, contact: contact), identity, browser)
         }.value
         guard !Task.isCancelled else { return }
         guard session?.screenMapping == mapping, Self.activeScreenApplication()?.pid == pid,
@@ -2295,7 +2335,8 @@ final class AppState: ObservableObject {
                                    problem: false, describe: false)
             return
         }
-        let ok = await runInstant("click \(found.x) \(found.y)", clickTarget: clickTarget, clickValidator: validateClick)
+        var ok = await runInstant("click \(found.x) \(found.y)", clickTarget: clickTarget, clickValidator: validateClick)
+        if !ok, accessibility?.press() == true { ok = true }
         if ok, contact, !Task.isCancelled {
             recentContact = ContactClarification(names: [found.text], target: clickTarget, window: resolution.1,
                                                   safariPosition: resolution.2, requiresSafariPosition: safari,
@@ -2449,15 +2490,13 @@ final class AppState: ObservableObject {
             }
             return
         }
-        let prepared = readFirstParagraph ? await ScreenDescribe.publicWikipediaSectionWithParagraph(initialPage, title: section) : nil
         guard !Task.isCancelled else { return }
         func locateSection() async -> URL? {
             await Task.detached(priority: .userInitiated) {
                 Self.focusedActionWindow(pid: app.pid).flatMap { ScreenDescribe.sectionURL(window: $0, title: section) }
             }.value
         }
-        var url = prepared?.0
-        if url == nil { url = await locateSection() }
+        var url = await locateSection()
         if url == nil, !Task.isCancelled, Self.activeScreenApplication()?.pid == app.pid {
             let toggle = await Task.detached(priority: .userInitiated) {
                 Self.focusedActionWindow(pid: app.pid).flatMap { ScreenDescribe.contentsToggle(in: $0) }
@@ -2470,12 +2509,6 @@ final class AppState: ObservableObject {
                 if await sharpFrame() != nil { url = await locateSection() }
             }
         }
-        if url == nil, !Task.isCancelled, Self.activeScreenApplication()?.pid == app.pid,
-           let page = await Task.detached(priority: .userInitiated, operation: {
-               Self.focusedActionWindow(pid: app.pid).flatMap { ScreenDescribe.pageURL(window: $0) }
-           }).value {
-            url = await ScreenDescribe.publicWikipediaSection(page, title: section)
-        }
         guard !Task.isCancelled else { return }
         guard let url, await verifiedPage(initialPage, pid: app.pid) else {
             guard !Task.isCancelled else { return }
@@ -2487,7 +2520,9 @@ final class AppState: ObservableObject {
         let reached = await verifiedPage(url, pid: app.pid)
         if reached, readFirstParagraph {
             let opening = spoken("Открыт раздел «\(section)». ", "The “\(section)” section is open. ")
-            if let paragraph = prepared?.1 {
+            if let paragraph = await Task.detached(priority: .userInitiated, operation: {
+                Self.focusedActionWindow(pid: app.pid).flatMap { ScreenDescribe.visiblePageText(window: $0, limit: 500) }
+            }).value {
                 await speakTaskOutcome(lead: opening + paragraph, problem: false, describe: false)
             } else {
                 await speakTaskOutcome(
@@ -2520,7 +2555,7 @@ final class AppState: ObservableObject {
     }
 
     nonisolated private static func namedTarget(_ labels: [String], window: AXNode?, mapping: Mapping, jpeg: Data,
-                                               openingSection: Bool, contact: Bool) -> NamedTarget? {
+                                               openingSection: Bool, similar: Bool = false, contact: Bool) -> NamedTarget? {
         if let window {
             let bounds = window.frame
             var pending = [window]
@@ -2545,10 +2580,14 @@ final class AppState: ObservableObject {
                 let exact = keys.firstIndex(where: { nameKeys.contains($0) })
                 let prefix = !openingSection && contact && keys.count == 1
                     ? nameKeys.firstIndex(where: { $0.hasPrefix(keys[0] + " ") }) : nil
-                let similar = !openingSection && keys.count == 1 && exact == nil && prefix == nil
-                    ? nameKeys.firstIndex(where: { SpokenTask.nearbyLabel($0, to: keys[0]) }) : nil
+                let similarHit = keys.count == 1 && exact == nil && prefix == nil
+                    ? nameKeys.firstIndex(where: {
+                        similar || openingSection
+                            ? SpokenTask.similarLabel($0, to: keys[0])
+                            : SpokenTask.nearbyLabel($0, to: keys[0])
+                    }) : nil
                 // Geometry is only needed for potential targets, never unrelated controls.
-                guard exact != nil || prefix != nil || similar != nil,
+                guard exact != nil || prefix != nil || similarHit != nil,
                       let frame = node.frame, !frame.isEmpty,
                       bounds?.contains(CGPoint(x: frame.midX, y: frame.midY)) != false,
                       let point = mapping.toShot(frame.midX, frame.midY) else { continue }
@@ -2562,7 +2601,7 @@ final class AppState: ObservableObject {
                     }
                 } else if node.enabled {
                     if let prefix { prefixes.append(names[prefix]) }
-                    else if let similar { near.append(names[similar]) }
+                    else if let similarHit { near.append(names[similarHit]) }
                 }
             }
             if exactCount > 1 || prefixes.count + exactCount > 1 {
@@ -2590,8 +2629,10 @@ final class AppState: ObservableObject {
         guard !contact else { return nil }
         let lines = ScreenDescribe.readLines(jpeg, minimumConfidence: 0.30, minimumTextHeight: 0.008)
         if labels.count == 1, let label = labels.first {
-            return ScreenLayout.exactTarget(lines: lines, label: label, width: mapping.shotW,
-                                            height: mapping.shotH).map { NamedTarget.point($0) }
+            let found = similar || openingSection
+                ? ScreenLayout.similarTarget(lines: lines, label: label, width: mapping.shotW, height: mapping.shotH)
+                : ScreenLayout.exactTarget(lines: lines, label: label, width: mapping.shotW, height: mapping.shotH)
+            return found.map { NamedTarget.point($0) }
         }
         let matching = lines.filter { line in
             labels.contains { $0.compare(line.text.trimmingCharacters(in: .whitespaces),
@@ -2664,12 +2705,6 @@ final class AppState: ObservableObject {
             done = spoken("Открыл \(title.0).", "Opened \(title.1).")
             failed = spoken("Не удалось подтвердить открытие папки «\(title.0)».",
                             "I couldn't confirm that \(title.1) opened.")
-        case .openNews(let url):
-            await openAndReadHeadlines(url)
-            return
-        case .wikipediaHistory:
-            await openWikipediaHistory()
-            return
         case .closeWindow:
             command = "press cmd+w"
             done = spoken("Закрыл окно.", "Closed the window.")
@@ -2982,13 +3017,6 @@ final class AppState: ObservableObject {
                 return
             }
             await performWebSearch(query)
-        case let .channel(name, handle):
-            lastBrowserQuery = name
-            await openBrowserPage(SpokenTask.youtubeURL(name: name, handle: handle),
-                                  verified: handle == nil ? spoken("Открыты результаты поиска канала на YouTube.",
-                                                                  "The YouTube channel search is open.") :
-                                      spoken("Канал \(name) открыт.", "The \(name) channel is open."),
-                                  submitted: spoken("Отправил запрос в YouTube.", "I sent the request to YouTube."))
         }
     }
 
@@ -3307,63 +3335,22 @@ final class AppState: ObservableObject {
         do {
             let lead = afterOutcome ? answer : nil
             let problem = answerIsProblem
-            if ScreenDescribe.wantsRecentEdits(request) {
-                await readRecentWikipediaEdits()
-                return
-            }
-            if ScreenDescribe.wantsPublicationDate(request) {
-                var publication: String?
-                if let app = Self.activeScreenApplication(), session?.permitsScreenTarget(pid: app.pid) == true,
-                   let address = await Task.detached(priority: .userInitiated, operation: {
-                       Self.focusedActionWindow(pid: app.pid).flatMap { ScreenDescribe.pageURL(window: $0) }
-                   }).value, let page = ScreenDescribe.publicationPage(address),
-                   let html = await ScreenDescribe.publicPageHTML(page),
-                   let date = ScreenDescribe.publicationDay(in: html),
-                   await verifiedPage(address, pid: app.pid) {
-                    publication = ScreenDescribe.spokenPublicationDate(date, russian: ScreenDescribe.wantsRussian(request))
-                }
-                guard !Task.isCancelled else { return }
-                let text = publication.map { spoken("Опубликовано ", "Published on ") + $0 + "." }
-                    ?? spoken("Не удалось подтвердить дату публикации этой статьи.",
-                              "I could not verify when this article was published.")
-                await speakTaskOutcome(lead: text, problem: publication == nil, describe: false)
-                return
-            }
-            if ScreenDescribe.isPageRead(request) {
-                if let (_, page) = await currentWikipediaPage(),
-                   let article = await ScreenDescribe.publicWikipediaLead(page) {
-                    await speakTaskOutcome(lead: article, problem: false, describe: false)
+            if let count = ScreenDescribe.searchResultCount(request),
+               let app = Self.activeScreenApplication(), session?.permitsScreenTarget(pid: app.pid) == true {
+                let titles = await Task.detached(priority: .userInitiated) {
+                    Self.focusedActionWindow(pid: app.pid).map { ScreenDescribe.webResultTitles(window: $0, limit: count) } ?? []
+                }.value
+                if titles.count == count, Self.activeScreenApplication()?.pid == app.pid {
+                    await speakTaskOutcome(lead: titles.joined(separator: ". "), problem: false, describe: false)
                     return
                 }
+            }
+            if ScreenDescribe.isPageRead(request) {
                 if let app = Self.activeScreenApplication(),
                    let spokenPage = await Task.detached(priority: .userInitiated, operation: {
                        Self.focusedActionWindow(pid: app.pid).flatMap { ScreenDescribe.visiblePageText(window: $0) }
                    }).value {
                     await speakTaskOutcome(lead: spokenPage, problem: false, describe: false)
-                    return
-                }
-            }
-            if let section = ScreenDescribe.paragraphSection(request),
-               let app = Self.activeScreenApplication(), session?.permitsScreenTarget(pid: app.pid) == true,
-               let page = await Task.detached(priority: .userInitiated, operation: {
-                   Self.focusedActionWindow(pid: app.pid).flatMap { ScreenDescribe.pageURL(window: $0) }
-               }).value, let paragraph = await ScreenDescribe.publicWikipediaParagraph(page, title: section),
-               await verifiedPage(page, pid: app.pid) {
-                guard !Task.isCancelled else { return }
-                await speakTaskOutcome(lead: paragraph, problem: false, describe: false)
-                return
-            }
-            guard !Task.isCancelled else { return }
-            if let count = ScreenDescribe.searchResultCount(request),
-               let app = Self.activeScreenApplication(), session?.permitsScreenTarget(pid: app.pid) == true {
-                let results = await Task.detached(priority: .userInitiated) {
-                    Self.focusedActionWindow(pid: app.pid).flatMap {
-                        ScreenDescribe.wikipediaSearchTitles(window: $0, limit: count)
-                    }
-                }.value
-                if let (page, titles) = results, await verifiedPage(page, pid: app.pid),
-                   session?.lastScreenJPEG != nil {
-                    await speakTaskOutcome(lead: titles.joined(separator: ". "), problem: false, describe: false)
                     return
                 }
             }
@@ -3945,6 +3932,20 @@ final class AppState: ObservableObject {
         sendMemory()
     }
 
+    private func rememberStatedPreference(_ text: String) {
+        guard companion.memoryEnabled else {
+            publishControlReply(spoken("Память предпочтений выключена.", "Preference memory is turned off."))
+            return
+        }
+        guard let preference = MemoryStore.statedPreference(in: text), MemoryStore.validPreferenceText(preference) else {
+            showProblem(spoken("Не могу сохранить этот текст как предпочтение.", "That text cannot be saved as a preference."))
+            return
+        }
+        memory.recordPreference(from: text)
+        sendMemory()
+        publishControlReply(spoken("Запомнил: \(preference).", "Remembered: \(preference)."))
+    }
+
     /// The planner context for the brain: the memory when on, else "".
     var memoryContext: String {
         guard companion.memoryEnabled else { return "" }
@@ -3975,6 +3976,138 @@ final class AppState: ObservableObject {
         case text(pid_t?, [String])
     }
     private var lastScreenChange: ScreenChangeSnapshot?
+    private var observationTimer: Timer?
+    private var seenObservation = Set<String>()
+    private var knownDownloads = Set<String>()
+    private var knownIncomplete = Set<String>()
+    private var knownMessages: [pid_t: String] = [:]
+    private var knownDialogs = Set<String>()
+    private var observationPrimed = false
+
+    private func startObservation() {
+        guard localOnly, observationEnabled, observationTimer == nil else { return }
+        observationPrimed = false
+        observationTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            self?.pollObservation()
+        }
+        pollObservation()
+    }
+
+    private func stopObservation() {
+        observationTimer?.invalidate()
+        observationTimer = nil
+        observationPrimed = false
+        knownDownloads.removeAll()
+        knownIncomplete.removeAll()
+        knownDialogs.removeAll()
+        knownMessages.removeAll()
+    }
+
+    private func pollObservation() {
+        guard observationEnabled, localOnly, label != .paused else { return }
+        let downloadsDirectory = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+        let names = (try? FileManager.default.contentsOfDirectory(
+            at: downloadsDirectory, includingPropertiesForKeys: nil
+        ))?.map(\.lastPathComponent) ?? []
+        let downloads = ScreenWatch.completedDownloads(in: names)
+        let incomplete = ScreenWatch.incompleteDownloads(in: names)
+        let pid = Self.activeScreenApplication()?.pid
+        let dialogs = Self.onScreenAppPIDs().flatMap { Self.visibleDialogs(pid: $0) }
+        let message = pid.flatMap { SelectedMessage.read(pid: $0, source: .latestVisible)?.text }
+        if !observationPrimed {
+            knownDownloads = Set(downloads)
+            knownIncomplete = Set(incomplete)
+            knownDialogs = Set(dialogs.map { ScreenWatch.dialogKey(pid: $0.pid, title: $0.spokenText) })
+            if let pid, let message { knownMessages[pid] = message }
+            observationPrimed = true
+            return
+        }
+        let finished = ScreenWatch.newlyFinishedDownloads(
+            previousCompleted: knownDownloads,
+            previousIncomplete: knownIncomplete,
+            currentNames: names,
+            looksDownloaded: { name in ScreenWatch.looksDownloaded(downloadsDirectory.appendingPathComponent(name)) }
+        )
+        for name in finished {
+            announceObservation(ScreenWatch.downloadKey(name),
+                                spoken("Загрузка завершена: \(name).", "Download finished: \(name)."))
+        }
+        knownDownloads = Set(downloads)
+        knownIncomplete = Set(incomplete)
+        let russian = spoken("да", "no") == "да"
+        for dialog in dialogs {
+            let key = ScreenWatch.dialogKey(pid: dialog.pid, title: dialog.spokenText)
+            guard !knownDialogs.contains(key), let announcement = ScreenWatch.dialogAnnouncement(dialog, russian: russian) else { continue }
+            announceObservation(key, announcement)
+        }
+        knownDialogs = Set(dialogs.map { ScreenWatch.dialogKey(pid: $0.pid, title: $0.spokenText) })
+        if let pid, let message {
+            if let previous = knownMessages[pid], message != previous {
+                announceObservation(ScreenWatch.messageKey(pid: pid, text: message),
+                                    spoken("Новое сообщение. ", "New message. ") + message)
+            }
+            knownMessages[pid] = message
+        }
+    }
+
+    nonisolated private static func onScreenAppPIDs() -> [pid_t] {
+        let own = ProcessInfo.processInfo.processIdentifier
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return []
+        }
+        var seen = Set<pid_t>()
+        var pids: [pid_t] = []
+        for window in windows {
+            guard let pid = window[kCGWindowOwnerPID as String] as? pid_t, pid > 0, pid != own, seen.insert(pid).inserted else { continue }
+            pids.append(pid)
+        }
+        return pids
+    }
+
+    private func announceObservation(_ key: String, _ text: String) {
+        guard seenObservation.insert(key).inserted else { return }
+        publishControlReply(text)
+    }
+
+    nonisolated private static func visibleDialogs(pid: pid_t) -> [ScreenWatch.DialogSighting] {
+        let app = AXNode.application(pid: pid)
+        AXUIElementSetMessagingTimeout(app.element, 0.15)
+        var windows = app.windows
+        for window in app.windows {
+            windows.append(contentsOf: window.children.filter { $0.role == "AXSheet" || $0.subrole == "AXDialog" })
+        }
+        return windows.compactMap { window in
+            let dialog = window.role == "AXDialog" || window.subrole == "AXDialog" || window.role == "AXSheet"
+                || window.subrole == "AXSystemDialog" || window.role == "AXSystemDialog"
+            guard dialog else { return nil }
+            var buttons: [String] = []
+            var hasTextField = false
+            var hasFileBrowser = false
+            var message = [window.title, window.label].first(where: { !$0.isEmpty }) ?? ""
+            var stack = window.children
+            var seen = 0
+            while let node = stack.popLast(), seen < 80 {
+                seen += 1
+                if node.role == "AXButton" {
+                    let name = [node.title, node.label, node.value].compactMap { $0 }.first { !$0.isEmpty } ?? ""
+                    if !name.isEmpty { buttons.append(name) }
+                }
+                if node.role == "AXTextField", !node.isSecure { hasTextField = true }
+                if ["AXBrowser", "AXOutline", "AXTable"].contains(node.role) { hasFileBrowser = true }
+                if message.isEmpty, node.role == "AXStaticText",
+                   let text = [node.value, node.title, node.label].compactMap({ $0 }).first(where: { !$0.isEmpty }) {
+                    message = text
+                }
+                stack.append(contentsOf: node.children)
+            }
+            let sighting = ScreenWatch.DialogSighting(
+                pid: pid, title: window.title, message: message, buttons: buttons,
+                hasTextField: hasTextField, hasFileBrowser: hasFileBrowser,
+                role: window.role, subrole: window.subrole
+            )
+            return ScreenWatch.isImportantDialog(sighting) ? sighting : nil
+        }
+    }
 
     func spoken(_ russian: String, _ english: String) -> String {
         if voiceLanguage == "ru" { return russian }

@@ -20,35 +20,42 @@ enum ToolbarRoute {
     static func resolve(window: AXNode, label: String, application: String, version: String,
                         route: Route?) -> Target? {
         let toolbars = window.children.filter { $0.role == "AXToolbar" }
-        guard toolbars.count == 1, let toolbar = toolbars.first else { return nil }
         let key = controlKey(label)
-        if let route, route.application == application, route.version == version, route.control == key,
-           !route.steps.isEmpty, route.steps.count <= 12,
-           let node = replay(route.steps, from: toolbar),
-           let target = target(for: node, window: window, label: label, route: route, searched: 0, reused: true) {
-            return target
+        if toolbars.count == 1, let toolbar = toolbars.first {
+            if let route, route.application == application, route.version == version, route.control == key,
+               !route.steps.isEmpty, route.steps.count <= 12,
+               let node = replay(route.steps, from: toolbar),
+               let target = target(for: node, window: window, label: label, route: route, searched: 0, reused: true) {
+                return target
+            }
+            if let found = search(from: toolbar, window: window, label: label) {
+                let steps = found.path.count <= 12 ? makeSteps(found.path, from: toolbar, target: found.node) : nil
+                let learned = steps.map { Route(application: application, version: version, control: key, steps: $0) }
+                return target(for: found.node, window: window, label: label, route: learned, searched: found.searched, reused: false)
+            }
         }
+        guard let found = search(from: window, window: window, label: label) else { return nil }
+        return target(for: found.node, window: window, label: label, route: nil, searched: found.searched, reused: false)
+    }
 
-        var pending: [(AXNode, [Int])] = [(toolbar, [])]
+    private static func search(from root: AXNode, window: AXNode, label: String) -> (node: AXNode, path: [Int], searched: Int)? {
+        var pending: [(AXNode, [Int])] = [(root, [])]
         var visited = Set<AXUIElement>()
         var match: (AXNode, [Int])?
         let deadline = ProcessInfo.processInfo.systemUptime + 0.7
         while visited.count < 1_200, ProcessInfo.processInfo.systemUptime < deadline,
               let (node, path) = pending.popLast() {
             guard visited.insert(node.element).inserted else { continue }
-            let role = node.role
-            if role == "AXButton", matches(node, label: label) {
+            if node.role == "AXButton", matches(node, label: label) {
                 guard match == nil else { return nil }
                 match = (node, path)
             }
-            if role != "AXWebArea" {
+            if node.role != "AXWebArea" {
                 pending.append(contentsOf: node.children.enumerated().reversed().map { ($0.element, path + [$0.offset]) })
             }
         }
-        guard pending.isEmpty, let (node, path) = match else { return nil }
-        let steps = path.count <= 12 ? makeSteps(path, from: toolbar, target: node) : nil
-        let learned = steps.map { Route(application: application, version: version, control: key, steps: $0) }
-        return target(for: node, window: window, label: label, route: learned, searched: visited.count, reused: false)
+        guard pending.isEmpty, let match else { return nil }
+        return (match.0, match.1, visited.count)
     }
 
     private static func replay(_ steps: [Route.Step], from root: AXNode) -> AXNode? {

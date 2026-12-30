@@ -321,6 +321,37 @@ enum ScreenDescribe {
         return headlines
     }
 
+    /// Visible result titles from the current page, without site-specific markup.
+    nonisolated static func webResultTitles(window: AXNode, limit: Int) -> [String] {
+        guard let page = window.first(maxNodes: 500, where: {
+            $0.role == "AXWebArea" && $0.frame?.isEmpty == false
+        }) else { return [] }
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.8
+        var stack = [page]
+        var visited = Set<AXUIElement>()
+        var seen = Set<String>()
+        var titles: [String] = []
+        let skip = ["search", "search results", "help", "donate", "log in", "create account",
+                    "jump to content", "wikipedia the free encyclopedia"]
+        while visited.count < 1600, ProcessInfo.processInfo.systemUptime < deadline,
+              titles.count < limit, let node = stack.popLast() {
+            guard visited.insert(node.element).inserted else { continue }
+            if node.role == "AXLink" || node.role == "AXHeading" {
+                let title = [node.title, node.value, node.label].compactMap { $0 }
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .first { !$0.isEmpty }
+                let key = title?.lowercased() ?? ""
+                if let title, (8...120).contains(title.count), !skip.contains(key),
+                   !key.hasPrefix("thumbnail for "), !key.hasPrefix("jump to "),
+                   seen.insert(key).inserted {
+                    titles.append(title)
+                }
+            }
+            stack.append(contentsOf: node.children.reversed())
+        }
+        return titles
+    }
+
     nonisolated static func sectionURL(window: AXNode, title: String) -> URL? {
         guard let page = window.first(maxNodes: 500, where: { $0.role == "AXWebArea" }),
               let current = url(from: page.attr(kAXURLAttribute)) ?? url(from: window.attr(kAXDocumentAttribute)),

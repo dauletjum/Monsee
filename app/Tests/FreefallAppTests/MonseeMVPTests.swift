@@ -74,6 +74,7 @@ import FreefallCore
         #expect(ScenarioRequest.step("Close window of Calculator") == .closeWindow(bundleID: "com.apple.calculator"))
         #expect(ScenarioRequest.step("Закрой окно") == nil)
         #expect(ScenarioRequest.step("Открой Калькулятор и отправь сообщение") == nil)
+        #expect(ScenarioRequest.step("Открой калькулятор") == .openApp(bundleID: "com.apple.calculator"))
         #expect(ScenarioRequest.step("Open https://example.com") == nil)
         #expect(ScenarioRequest.step("Type a private draft") == nil)
     }
@@ -149,14 +150,13 @@ import FreefallCore
     }
 
     @Test func russianChannelAndSearchRequestsHaveDirectRoutes() {
-        #expect(SpokenTask.browser("Открой канал мистера биста") == .channel(name: "MrBeast", handle: "MrBeast"))
-        #expect(SpokenTask.browser("Открой канал @NASA") == .channel(name: "NASA", handle: "NASA"))
-        #expect(SpokenTask.browser("Открой канал Про космос") == .channel(name: "Про космос", handle: nil))
+        #expect(SpokenTask.browser("Открой канал мистера биста") == .search("мистера биста"))
+        #expect(SpokenTask.browser("Открой канал @NASA") == .search("@NASA"))
+        #expect(SpokenTask.browser("Открой канал Про космос") == .search("Про космос"))
         #expect(SpokenTask.browser("Введи его в поисковик") == .searchPrevious)
         #expect(SpokenTask.browser("Введи в поисковик мистер бист") == .search("мистер бист"))
         #expect(SpokenTask.browser("Введи мистер бист в поисковик") == .search("мистер бист"))
         #expect(SpokenTask.browser("Открой канал мистера биста и подпишись") == nil)
-        #expect(SpokenTask.youtubeURL(name: "MrBeast", handle: "MrBeast")?.path == "/@MrBeast/videos")
     }
 
     @Test func openingAnArticleSectionRequiresALinkInTheSameDocument() {

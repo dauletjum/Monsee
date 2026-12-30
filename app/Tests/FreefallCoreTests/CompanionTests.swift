@@ -275,6 +275,8 @@ import Testing
         #expect(MemoryStore.statedPreference(in: "remember that my team is Platform") == "my team is Platform")
         #expect(MemoryStore.statedPreference(in: "I prefer dark mode") == "I prefer dark mode")
         #expect(MemoryStore.statedPreference(in: "Always reply in French") == "Always reply in French")
+        #expect(MemoryStore.statedPreference(in: "Я предпочитаю короткие ответы") == "Я предпочитаю короткие ответы")
+        #expect(MemoryStore.statedPreference(in: "Запомни, что отвечать кратко") == "отвечать кратко")
         #expect(MemoryStore.statedPreference(in: "open Safari") == nil)
     }
 }

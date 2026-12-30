@@ -18,6 +18,10 @@ struct NamedClickEvidence: @unchecked Sendable {
         address = Self.link(of: node, role: role)
     }
 
+    func press() -> Bool {
+        AXNode(element).perform(kAXPressAction)
+    }
+
     func isCurrent(in window: AXNode?) -> Bool {
         guard let window else { return false }
         let node = AXNode(element)

@@ -752,6 +752,14 @@ struct SettingsView: View {
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
+                Toggle(isOn: $state.observationEnabled) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(state.spoken("Наблюдать за экраном", "Watch the screen"))
+                        Text(state.spoken("Один раз сообщить о завершённой загрузке, ошибке или новом сообщении.",
+                                          "Mention a finished download, an error, or a new message once."))
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
             }
             if memoryContents.isEmpty {
                 Text("Nothing remembered yet.").font(T.callout).foregroundStyle(P.ink3)

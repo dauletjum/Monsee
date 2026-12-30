@@ -6,7 +6,7 @@ import Testing
 @Suite struct ScreenDescribeRequestTests {
     @Test func spokenOpeningCorrectionKeepsOnlyTheFinalTarget() {
         #expect(SpokenTask.correctedOpening("Открой Safari… нет, Finder!") == "открой Finder!")
-        #expect(SpokenTask.correctedOpening("Открой Сафари. Нет, открой файдер.").flatMap(SpokenTask.appToOpen) == "Finder")
+        #expect(SpokenTask.correctedOpening("Открой Сафари. Нет, открой файдер.").flatMap(SpokenTask.appToOpen) == "файдер")
         #expect(SpokenTask.correctedOpening("Open Safari, actually open Firefox") == "open Firefox")
         #expect(SpokenTask.correctedOpening("Открой Safari нет открой Загрузки") == "открой Загрузки")
         #expect(SpokenTask.correctedOpening("Открой Safari и прочитай страницу") == nil)
@@ -304,7 +304,7 @@ import Testing
         #expect(SpokenTask.direct("вернись назад") == .back)
         #expect(SpokenTask.direct("открой загрузки") == .downloads)
         #expect(SpokenTask.direct("открой документы") == .folder("Documents"))
-        #expect(SpokenTask.direct("открой историю этой статьи") == .wikipediaHistory)
+        #expect(SpokenTask.appToOpen("открой историю этой статьи") == "историю этой статьи")
         #expect(ScreenDescribe.isPageRead("прочитай эту страницу"))
         #expect(ScreenDescribe.wantsRecentEdits("Открой историю этой статьи, найди два последних изменения и скажи, что изменилось"))
         #expect(SpokenTask.direct("закрой окно") == .closeWindow)
@@ -347,8 +347,12 @@ import Testing
             height: 800
         )
         #expect(target?.text == "Личные сообщения")
-        #expect(SpokenTask.appToOpen("Слушай, открой дискорд.") == "Discord")
-        #expect(SpokenTask.appToOpen("Слушай, открой личные сообщения в дискорде.") == "Discord")
+        #expect(SpokenTask.appToOpen("Слушай, открой дискорд.") == "дискорд")
+        #expect(SpokenTask.appToOpen("Слушай, открой телеграм.") == "телеграм")
+        #expect(SpokenTask.appToOpen("Слушай, открой личные сообщения в дискорде.") == "дискорде")
+        #expect(SpokenTask.namedSection("Открой личные сообщения в дискорде")?.label == "личные сообщения")
+        #expect(SpokenTask.similarLabel("Direct Messages", to: "direct"))
+        #expect(SpokenTask.similarLabel("Личные сообщения", to: "личные"))
         #expect(SpokenTask.namedSection("Открой личные сообщения в Discord и напиши привет") == nil)
     }
 

@@ -120,7 +120,6 @@ make_app() {
     cp ../src/monsee/model_picks.json "$app/Contents/Resources/model_picks.json"
     cp Resources/monsee.toml "$app/Contents/Resources/monsee.toml"
     cp ../assets/monsee-logo.png "$app/Contents/Resources/MonseeLogo.png"
-    cp ../LICENSE "$app/Contents/Resources/LICENSE"
   fi
   printf 'APPL????' > "$app/Contents/PkgInfo"
   if [ -n "$SIGN_ID" ]; then
@@ -133,6 +132,9 @@ make_app() {
 }
 
 mkdir -p "$OUT"
+# Keep the upstream notice alongside the app for distribution.
+grep -Fq "Copyright (c) 2026 Freefall contributors" ../LICENSE || { echo "error: missing Freefall copyright notice" >&2; exit 1; }
+cp ../LICENSE "$OUT/LICENSE"
 make_app "Monsee" FreefallApp Resources/Monsee-Info.plist Resources/Freefall.entitlements Resources/AppIcon.icns
 make_app "FixtureApp" FixtureApp Resources/FixtureApp-Info.plist Resources/FixtureApp.entitlements
 # Headless client next to the apps, same signature.

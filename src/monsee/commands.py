@@ -113,14 +113,9 @@ MIN_COPY_PX = 8  # copy X Y W H: smaller than this is a slip, not a picture
 MAX_TYPE_CHARS = 2_000
 MAX_POINT_CHARS = 200
 MAX_OPEN_CHARS = 200
-MAX_WEB_URL_CHARS = 2_000
 MAX_LABEL_CHARS = 120
 MAX_ELEMENT_ID = 100_000
 _ELEMENT = re.compile(r"#(\d{1,6})\b(.*)$", re.S)
-
-
-def open_char_limit(text: str) -> int:
-    return MAX_WEB_URL_CHARS if text.lower().startswith(("https://", "http://")) else MAX_OPEN_CHARS
 
 
 def quote(text: str) -> str:
@@ -435,9 +430,8 @@ def parse_line(
         if verb == "point" and not (text.strip() and len(text) <= MAX_POINT_CHARS and text.isprintable()):
             return bad(f"point needs one short instruction (1-{MAX_POINT_CHARS} printable chars)")
         if verb == "open":
-            limit = open_char_limit(text)
-            if not (text.strip() and len(text) <= limit and text.isprintable()):
-                return bad(f"open needs an app, folder or link (1-{limit} printable chars)")
+            if not (text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable()):
+                return bad(f"open needs an app, folder or link (1-{MAX_OPEN_CHARS} printable chars)")
             if error := link_error(text):
                 return bad(error)
         return Command(verb, {"text": text}, raw, index)

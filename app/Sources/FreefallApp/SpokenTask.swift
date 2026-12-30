@@ -44,7 +44,6 @@ enum SpokenTask {
         case openURL(String)
         case search(String)
         case searchPrevious
-        case channel(name: String, handle: String?)
     }
 
     enum Direct: Equatable {
@@ -53,8 +52,6 @@ enum SpokenTask {
         case back
         case downloads
         case folder(String)
-        case wikipediaHistory
-        case openNews(URL)
         case closeWindow
         case repeatAnswer
         case translate
@@ -104,11 +101,6 @@ enum SpokenTask {
             ("open movies", .folder("Movies")),
             ("открой программы", .folder("Applications")), ("открой приложения", .folder("Applications")),
             ("open applications", .folder("Applications")),
-            ("открой историю", .wikipediaHistory), ("открой историю статьи", .wikipediaHistory),
-            ("открой историю этой статьи", .wikipediaHistory), ("открой историю страницы", .wikipediaHistory),
-            ("открой историю этой страницы", .wikipediaHistory),
-            ("open history", .wikipediaHistory), ("open page history", .wikipediaHistory),
-            ("open article history", .wikipediaHistory),
             ("закрой окно", .closeWindow), ("close window", .closeWindow), ("close the window", .closeWindow),
             ("переведи", .translate), ("переведи выделенный текст", .translate),
             ("переведи текст", .translate), ("translate", .translate), ("translate the selected text", .translate),
@@ -132,19 +124,7 @@ enum SpokenTask {
             ("какие приложения открыты", .runningApps), ("перечисли открытые приложения", .runningApps),
             ("what apps are open", .runningApps), ("list open apps", .runningApps),
         ]
-        return exact.first { $0.0 == t }?.1 ?? newsPage(text).map(Direct.openNews)
-    }
-
-    private static func newsPage(_ request: String) -> URL? {
-        let pattern = lead + #"(?i:(?:открой(?: сайт)?|open(?: the site)?)\s+)(https://[^\s"«»]+|(?i:bbc|би[- ]би[- ]си))\s+(?i:(?:и прочитай (?:главные новости|первые три заголовка)|and read (?:the )?(?:top headlines|first three headlines)))[.!?]?$"#
-        guard let target = parts(request, pattern)?.first else { return nil }
-        if ["bbc", "би-би-си"].contains(target.lowercased().replacingOccurrences(of: " ", with: "-")) {
-            return URL(string: "https://www.bbc.com/news")
-        }
-        guard let parts = URLComponents(string: target), parts.scheme?.lowercased() == "https",
-              let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil,
-              parts.port == nil, parts.url?.absoluteString.contains("\"") == false else { return nil }
-        return parts.url
+        return exact.first { $0.0 == t }?.1
     }
 
     static func confirms(_ text: String) -> Bool {
@@ -238,6 +218,17 @@ enum SpokenTask {
         return short[mismatch...].elementsEqual(long[(mismatch + 1)...])
     }
 
+    /// A short spoken name may match a longer visible tab or section.
+    static func similarLabel(_ label: String, to requested: String) -> Bool {
+        let name = labelKey(label)
+        let asked = labelKey(requested)
+        guard !name.isEmpty, !asked.isEmpty else { return false }
+        if name == asked || nearbyLabel(name, to: asked) { return true }
+        guard asked.count >= 4 else { return false }
+        if name.hasPrefix(asked) { return true }
+        return name.split(separator: " ").contains { $0 == asked || $0.hasPrefix(asked) }
+    }
+
     static func toolbarButton(_ text: String) -> (label: String, repeatRoute: Bool)? {
         let action = #"(click|repeat|нажми|повтори)\s+(?:toolbar button|кнопку панели)\s+"#
         let literal = parts(text, lead + action + quoted + #"[.!]?$"#)
@@ -274,13 +265,41 @@ enum SpokenTask {
     }
 
     static func namedSection(_ text: String) -> (app: String, label: String)? {
-        if ["открой личные сообщения в discord", "открой личные сообщения в дискорде", "open direct messages in discord"].contains(bare(text)) {
-            return ("Discord", bare(text).hasPrefix("open ") ? "Direct Messages" : "Личные сообщения")
-        }
-        guard let match = parts(text, lead + #"(?:open section|открой раздел)\s+"# + quoted
+        if let match = parts(text, lead + #"(?:open section|открой раздел)\s+"# + quoted
                                 + #"\s+(?:in|в)\s+"# + quoted + #"[.!]?$"#),
-              !match[1].contains("/") else { return nil }
-        return (match[1], match[0])
+           !match[1].contains("/") {
+            return (match[1], match[0])
+        }
+        guard single(text),
+              let match = parts(text, lead + #"(?:open|открой)\s+(.+?)\s+(?:in|в)\s+([\p{L}\p{M}\d][\p{L}\p{M}\d .'+-]{0,59})[.!]?$"#),
+              !match[0].contains("/"), !match[1].contains("/"),
+              !["браузер", "browser", "the browser"].contains(bare(match[1])) else { return nil }
+        let label = spokenName(match[0])
+        let app = spokenName(match[1])
+        guard !label.isEmpty, !app.isEmpty, label.count <= 80 else { return nil }
+        return (app, label)
+    }
+
+    static func openSpokenName(_ text: String) -> String? {
+        guard single(text) else { return nil }
+        if let quoted = parts(text, lead + #"(?:open(?: app)?|открой(?: приложение)?)\s+"# + quoted + #"[.!]?$"#)?.first,
+           !quoted.contains("/") {
+            return quoted
+        }
+        guard let name = parts(text, lead + #"(?:open(?: app)?|открой(?: приложение)?)\s+([\p{L}\p{M}\d][\p{L}\p{M}\d .'+-]{0,59})[.!]?$"#)?.first
+        else { return nil }
+        let trimmed = spokenName(name)
+        let blocked = ["браузер", "browser", "the browser", "ссылку", "link", "url"]
+        let verbs = ["отправь", "напиши", "нажми", "прочитай", "найди", "send", "type", "click", "read", "find"]
+        guard !trimmed.isEmpty, !blocked.contains(bare(trimmed)),
+              !verbs.contains(where: { bare(trimmed).split(separator: " ").contains(Substring($0)) }),
+              trimmed.range(of: #"^https?://"#, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
+        return trimmed
+    }
+
+    private static func spokenName(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))
     }
 
     /// Resolve an explicit correction of a recognized app-opening request.
@@ -314,8 +333,7 @@ enum SpokenTask {
         if let section = namedSection(text) { return section.app }
         if let app = parts(text, lead + #"(?:open app|открой приложение)\s+"# + quoted + #"[.!]?$"#)?.first,
            !app.contains("/") { return app }
-        return ["открой дискорд": "Discord", "open discord": "Discord",
-                "открой файндер": "Finder", "открой файдер": "Finder", "открой finder": "Finder", "open finder": "Finder"][bare(text)]
+        return openSpokenName(text)
     }
 
     static func browser(_ text: String) -> Browser? {
@@ -329,11 +347,7 @@ enum SpokenTask {
             return .searchPrevious
         }
         if single(text), let name = parts(text, lead + #"(?:открой|open)(?: the)?\s+(?:(?:ютуб|youtube)\s+)?(?:канал|channel)\s+([^"«»“”\r\n]+?)[.!?]?$"#)?.first {
-            let normalized = bare(name).replacingOccurrences(of: " ", with: "")
-            let known: [String: String] = ["мистербист": "MrBeast", "мистерабиста": "MrBeast", "mrbeast": "MrBeast"]
-            let handle = name.range(of: #"^@[A-Za-z0-9_.-]{3,30}$"#, options: .regularExpression) != nil
-                ? String(name.dropFirst()) : known[normalized]
-            return .channel(name: handle ?? name, handle: handle)
+            return .search(name.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         if let query = searchQuery(in: text) { return .search(query) }
         if let explicit = BrowserApp.explicitlyOpened(text) { return .openNamedBrowser(explicit) }
@@ -363,19 +377,6 @@ enum SpokenTask {
         url.path = "/search"
         url.queryItems = [URLQueryItem(name: "q", value: query)]
         return url.string?.replacingOccurrences(of: "+", with: "%2B")
-    }
-
-    static func youtubeURL(name: String, handle: String?) -> URL? {
-        var url = URLComponents()
-        url.scheme = "https"
-        url.host = "www.youtube.com"
-        if let handle, handle.range(of: #"^[A-Za-z0-9_.-]{3,30}$"#, options: .regularExpression) != nil {
-            url.path = "/@\(handle)/videos"
-        } else {
-            url.path = "/results"
-            url.queryItems = [URLQueryItem(name: "search_query", value: name)]
-        }
-        return url.url
     }
 
     /// What to say when a task stops. The English brain note is not enough for a blind user.

@@ -30,7 +30,7 @@ enum ScenarioRequest: Equatable {
         guard let match = request.wholeMatch(of: #/(?i)(открой(?: приложение)?|open(?: app)?|закрой окно приложения|close window of)\s+(?:«([^»\r\n]+)»|"([^"\r\n]+)"|([\p{L}\p{N} .-]+?))[.!]?/#),
               let name = (match.2 ?? match.3 ?? match.4)?.trimmingCharacters(in: .whitespaces),
               SpokenTask.single(name),
-              case .app(let path)? = ApplicationNames.installed(name),
+              case .app(let path)? = ApplicationNames.spoken(name),
               let identifier = Bundle(url: URL(fileURLWithPath: path))?.bundleIdentifier,
               identifier != Bundle.main.bundleIdentifier else { return nil }
         return ["закрой окно приложения", "close window of"].contains(match.1.lowercased())

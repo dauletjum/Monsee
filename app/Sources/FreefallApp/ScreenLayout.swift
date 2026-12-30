@@ -174,6 +174,17 @@ enum ScreenLayout {
         return Target(text: line.text, x: x, y: y)
     }
 
+    static func similarTarget(lines: [ScreenText], label: String, width: Int, height: Int) -> Target? {
+        if let exact = exactTarget(lines: lines, label: label, width: width, height: height) { return exact }
+        let found = lines.filter { SpokenTask.similarLabel($0.text, to: label) }
+        guard found.count == 1, let line = found.first, line.rect.count == 4,
+              line.rect[2] > 0, line.rect[3] > 0 else { return nil }
+        let x = line.rect[0] + line.rect[2] / 2
+        let y = line.rect[1] + line.rect[3] / 2
+        guard (0..<width).contains(x), (0..<height).contains(y) else { return nil }
+        return Target(text: line.text, x: x, y: y)
+    }
+
     /// Map a point from the OCR picture onto the frame the click command uses.
     static func scale(_ target: Target, fromWidth: Int, fromHeight: Int, toWidth: Int, toHeight: Int) -> Target {
         guard fromWidth > 0, fromHeight > 0, toWidth > 0, toHeight > 0 else { return target }

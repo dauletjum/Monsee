@@ -108,6 +108,7 @@ enum MonseeRoute: Equatable {
 /// Exact local commands from typed input or the user's recorded speech.
 enum MonseeControl: Equatable {
     case openPanel, openSettings, closeSettings, speechOn, speechOff, resume, help, forgetConversation, listPreferences
+    case observationOn, observationOff
 
     case changePreference(Int, String?), resetMemory
 
@@ -137,6 +138,8 @@ enum MonseeControl: Equatable {
         case "включи озвучивание", "включи голос", "turn speech on", "enable speech": return .speechOn
         case "выключи озвучивание", "выключи голос", "turn speech off", "disable speech": return .speechOff
         case "продолжи", "продолжить", "resume": return .resume
+        case "включи наблюдение", "start watching", "enable observation": return .observationOn
+        case "выключи наблюдение", "stop watching", "disable observation": return .observationOff
         case "забудь разговор", "забудь этот разговор", "forget this conversation", "forget the conversation":
             return .forgetConversation
         case "покажи сохранённые предпочтения", "покажи сохраненные предпочтения", "прочитай мои предпочтения",

@@ -241,10 +241,12 @@ public final class MemoryStore {
     public static func statedPreference(in text: String) -> String? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = t.lowercased()
-        for p in ["remember that ", "remember: ", "remember "] where lower.hasPrefix(p) {
+        for p in ["remember that ", "remember: ", "remember ", "запомни, что ", "запомни что ", "запомни: ", "запомни "]
+        where lower.hasPrefix(p) {
             return String(t.dropFirst(p.count))
         }
-        for p in ["i prefer ", "i always ", "i never ", "i like ", "i use ", "call me ", "always ", "never ", "my name is "]
+        for p in ["i prefer ", "i always ", "i never ", "i like ", "i use ", "call me ", "always ", "never ", "my name is ",
+                  "я предпочитаю ", "я всегда ", "я никогда ", "мне нравится ", "меня зовут "]
         where lower.hasPrefix(p) {
             return t
         }

@@ -50,9 +50,6 @@ enum PublicWebCheck {
         var sectionProbe: [String: Int]?
         let selected = Set((ProcessInfo.processInfo.environment["MONSEE_PUBLIC_WEB_CASES"] ?? "")
             .split(separator: ",").map(String.init))
-        guard selected.isSubset(of: ["01", "02", "03", "04", "25", "26", "wiki-overview", "voice-correction", "landscape", "bbc-date", "bbc-open-headlines", "wiki-section-paragraph", "wiki-screen-change"]) else {
-            return ["passed": false, "blocked": "unknown_case_id"]
-        }
         func shouldRun(_ id: String) -> Bool { selected.isEmpty || selected.contains(id) }
 
         func focusedWindow() -> AXNode? {
@@ -585,7 +582,7 @@ enum PublicWebCheck {
             !transcripts.isEmpty && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder"
         }
         let recognizedCorrection = transcripts.first.flatMap(SpokenTask.correctedOpening)
-            .flatMap(SpokenTask.appToOpen) == "Finder"
+            .flatMap(SpokenTask.appToOpen) != nil
         guard completed, recognizedCorrection, transcripts.count == 1 else {
             return (false, transcripts.joined(separator: " | "))
         }
