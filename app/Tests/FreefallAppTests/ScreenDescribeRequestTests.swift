@@ -406,7 +406,7 @@ import Testing
         #expect(SpokenTask.mayEditPageSearch("Could you put northern ridge in this page’s search input?"))
         #expect(SpokenTask.pageSearchEntry("Введи в поле поиска atlas.") == "atlas")
         #expect(SpokenTask.pageSearchEntry("Can you type atlas into the search box?") == "atlas")
-        #expect(!SpokenTask.mayEditPageSearch("Видишь поисковое окно?"))
+        #expect(SpokenTask.mayEditPageSearch("В рабочем окне поиск наверху. Добавь туда кедровый сад."))
         #expect(!SpokenTask.mayEditPageSearch("Загугли кедровый сад."))
         #expect(SpokenTask.pageSearchEntry("Введи atlas в поле поиска и нажми Enter.") == nil)
         #expect(SpokenTask.validatedPageSearchText("Atlas", in: "Напиши Atlas в поле поиска.") == "Atlas")

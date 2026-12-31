@@ -14,6 +14,8 @@ struct ActionEvidence: @unchecked Sendable {
     enum PageEntry { case entered, unavailable, unverified }
 
     struct SearchPage: @unchecked Sendable {
+        enum Problem: Error { case targetChanged, windowUnavailable, documentUnavailable, addressUnavailable }
+
         let process: ProcessIdentity
         let frontmost: pid_t
         let window: AXNode
@@ -21,28 +23,44 @@ struct ActionEvidence: @unchecked Sendable {
         let address: URL
         let bounds: CGRect
 
-        static func capture(_ process: ProcessIdentity, frontmost: pid_t) -> Self? {
+        static func capture(_ process: ProcessIdentity, frontmost: pid_t) -> Result<Self, Problem> {
             let pid = process.pid
             guard !Task.isCancelled, (frontmost == pid || frontmost == getpid()),
-                  Apps.frontmostPID == frontmost, ProcessIdentity.of(pid) == process,
-                  let window = ActionEvidence.focused(pid), let bounds = window.frame,
-                  let page = visibleDocument(window: window, bounds: bounds),
-                  let address = ScreenDescribe.pageURL(window: window) else { return nil }
-            return Self(process: process, frontmost: frontmost, window: window, page: page, address: address, bounds: bounds)
+                  [frontmost, pid].contains(Apps.frontmostPID ?? 0), ProcessIdentity.of(pid) == process else {
+                return .failure(.targetChanged)
+            }
+            guard let window = browserWindow(pid), let bounds = window.frame else { return .failure(.windowUnavailable) }
+            guard let page = visibleDocument(window: window, bounds: bounds) else { return .failure(.documentUnavailable) }
+            guard let address = documentAddress(page: page, window: window) else { return .failure(.addressUnavailable) }
+            return .success(Self(process: process, frontmost: frontmost, window: window, page: page,
+                                 address: address, bounds: bounds))
         }
 
         private static func visibleDocument(window: AXNode, bounds: CGRect) -> AXNode? {
-            window.first(maxNodes: 350) { $0.role == "AXWebArea" && $0.frame?.intersects(bounds) == true }
+            window.first(maxNodes: 350) {
+                $0.role == "AXWebArea" && ($0.frame.map { $0.intersects(bounds) } ?? true)
+            }
+        }
+
+        private static func browserWindow(_ pid: pid_t) -> AXNode? {
+            if let window = ActionEvidence.focused(pid), window.role == "AXWindow" { return window }
+            let windows = AXNode.application(pid: pid).allWindows.filter { $0.role == "AXWindow" && $0.frame?.isEmpty == false }
+            return windows.count == 1 ? windows.first : nil
+        }
+
+        private static func documentAddress(page: AXNode, window: AXNode) -> URL? {
+            if let url = page.attr(kAXURLAttribute) as? URL, url.scheme != nil { return url }
+            return ScreenDescribe.pageURL(window: window)
         }
 
         func isCurrent() -> Bool {
             let pid = process.pid
             guard !Task.isCancelled, [frontmost, pid].contains(Apps.frontmostPID ?? 0),
                   ProcessIdentity.of(pid) == process,
-                  let current = ActionEvidence.focused(pid), CFEqual(window.element, current.element),
+                  let current = Self.browserWindow(pid), CFEqual(window.element, current.element),
                   let currentPage = Self.visibleDocument(window: current, bounds: bounds),
                   CFEqual(page.element, currentPage.element) else { return false }
-            return ScreenDescribe.pageURL(window: current) == address
+            return Self.documentAddress(page: currentPage, window: current) == address
         }
     }
 
@@ -50,7 +68,8 @@ struct ActionEvidence: @unchecked Sendable {
     /// No clicks, pasted keys, address bar, or form submission.
     static func enterPageSearch(_ text: String, in target: SearchPage) -> PageEntry {
         let page = target.page
-        guard target.isCurrent(), let pageFrame = page.frame else { return .unavailable }
+        guard target.isCurrent() else { return .unavailable }
+        let pageFrame = page.frame ?? target.bounds
         let visible = pageFrame.intersection(target.bounds)
         var fields: [AXNode] = []
         AXUIElementSetMessagingTimeout(page.element, 0.12)

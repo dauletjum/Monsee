@@ -450,10 +450,12 @@ enum SpokenTask {
     static func mayEditPageSearch(_ text: String) -> Bool {
         guard text.count <= 600 else { return false }
         let words = bare(text)
-        return words.range(of: #"\b(?:поисков\w* (?:окн\w*|строк\w*|пол\w*)|(?:пол\w*|строк\w*) поиска|search (?:field|box|bar|input))\b"#,
-                           options: .regularExpression) != nil
-            && words.range(of: #"\b(?:введ\w*|ввести|вести|впиш\w*|впис\w*|напечат\w*|набери|набрать|напиши|написать|укажи|встав\w*|заполн\w*|type|enter|put|write|paste|fill|replace)\b"#,
-                           options: .regularExpression) != nil
+        let hasSearch = words.range(of: #"\b(?:поиск\w*|search)\b"#, options: .regularExpression) != nil
+        let hasField = words.range(of: #"\b(?:окн\w*|строк\w*|пол[еяю]|полем|field|box|bar|input)\b"#,
+                                   options: .regularExpression) != nil
+        // The field reference and the edit can be in separate clauses.
+        // Leave verb recognition to the model, including errors in speech.
+        return hasSearch && hasField
     }
 
     static func validatedPageSearchText(_ value: String?, in request: String) -> String? {

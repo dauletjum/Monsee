@@ -876,7 +876,10 @@ final class AppState: ObservableObject {
         }
         activeAppObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-        ) { [weak self] _ in
+        ) { [weak self] notification in
+            if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication {
+                Self.rememberExternalApp(app, pid: app.processIdentifier)
+            }
             self?.activeScreenAppChanged()
         }
     }
@@ -3341,9 +3344,20 @@ final class AppState: ObservableObject {
         let capture = Task.detached(priority: .userInitiated) { ActionEvidence.SearchPage.capture(target, frontmost: frontmost) }
         let page = await withTaskCancellationHandler { await capture.value } onCancel: { capture.cancel() }
         guard !Task.isCancelled else { return }
-        guard let page else {
-            await speakTaskOutcome(lead: spoken("Не удалось определить активную страницу.",
-                                                "I could not identify the active page."), problem: true)
+        guard case .success(let page) = page else {
+            let message: (String, String)
+            switch page {
+            case .failure(.targetChanged):
+                message = ("Активное приложение изменилось.", "The active application changed.")
+            case .failure(.windowUnavailable):
+                message = ("Не удалось определить активное окно.", "I could not identify the active window.")
+            case .failure(.documentUnavailable):
+                message = ("В активном окне не вижу веб-страницу.", "I cannot see a web page in the active window.")
+            case .failure(.addressUnavailable):
+                message = ("Не удалось подтвердить адрес открытой страницы.", "I could not verify the address of the open page.")
+            case .success: return
+            }
+            await speakTaskOutcome(lead: spoken(message.0, message.1), problem: true)
             return
         }
         let text: String?

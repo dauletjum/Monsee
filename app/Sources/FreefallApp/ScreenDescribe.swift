@@ -1450,7 +1450,7 @@ enum ScreenDescribe {
     /// and cannot pick a page, operate it, or request any action.
     static func interpretPageSearchEntry(_ request: String) async throws -> String? {
         let instruction = """
-        Interpret one user request in any language. If it clearly asks only to enter or replace text in the search field of the current web page, return a JSON object with the key "text" and the exact substring to enter, preserving spelling and case. Exclude surrounding quotation marks and sentence punctuation. The transcript can have recognition errors in the instructions. If the request is unclear, asks a question without specifying text, asks to submit, navigate, use the browser address bar, or do any additional action, return {"text":null}. Return only that JSON object.
+        Interpret the entire user utterance in any language, including instructions that refer back to a field mentioned in another sentence. If it asks only to enter or replace text in the search field of the already open web page, return a JSON object with the key "text" and the exact substring to enter, preserving spelling and case. Exclude surrounding quotation marks and sentence punctuation. Speech recognition may change a verb or insert a comma near the text to enter. Use the meaning of the whole request. If the request is unclear, is only asking a question, asks to submit, navigate, use the browser address bar, or perform any additional action, return {"text":null}. Return only that JSON object.
         """
         let body: [String: Any] = [
             "model": MonseeApp.model, "stream": false, "think": false, "format": "json",
