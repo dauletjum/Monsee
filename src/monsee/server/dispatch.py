@@ -356,6 +356,10 @@ class WireSink(Executor):
         )
         result = ExecResult(cmd, posted_t=s.clock.now(), posted_client_t=client_t)
         observed = reply.get("observed")
+        if cmd.verb in ("type", "el_type") and isinstance(observed, dict):
+            result.text_matches = (
+                observed.get("via") in ("ax-insert", "ax-value") and observed.get("value") == cmd.args["text"]
+            )
         if cmd.verb == "open" and isinstance(observed, dict) and observed.get("open") in OPEN_KINDS:
             result.opened_kind = observed["open"]
         if cmd.verb == "open" and s.mode == "drive" and isinstance(observed, dict):
@@ -388,6 +392,7 @@ RECOVERY_HINTS = {
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
 MONSEE_STEP_LIMIT = 8
 MONSEE_DRIVE_RECOVERY = {
+    "ax_focus_failed": "The intended field could not be focused, so no text was typed. Check the fresh layout and use a different route to the field.",
     "stale_target": "The old target is no longer valid. Find the intended control in the fresh observation.",
     "element_disabled": "The control is disabled. Check its prerequisites or use a different visible route.",
     "off_target_window": "The click was blocked before dispatch. Prefer a fresh accessibility element reference for a different visible control, or ask the user to uncover the target.",

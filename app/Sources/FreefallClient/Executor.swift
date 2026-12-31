@@ -1063,7 +1063,8 @@ public final class Executor {
                 return out
             }
             var out = typeIntoElement(text, pid: pid, mapping: mapping, focus: focus, axOnly: axOnly,
-                                      axInsert: { self.axType(text, app: app, planned: []) },
+                                      axInsert: { node.isText ? self.axType(text, field: AXTextField(node), planned: []) : nil },
+                                      verifyFocus: { app.focused.map { CFEqual($0.element, node.element) } == true },
                                       clickCenter: { atCenter(.click(x: 0, y: 0, button: .left, count: 1)) })
             if out.ok { out.cursor = center }
             return out
@@ -1086,13 +1087,19 @@ public final class Executor {
                                            observed: ["detail": "the field refused AX focus; nothing was clicked or typed"])
 
     func typeIntoElement(_ text: String, pid: pid_t, mapping: Mapping?, focus: () -> Bool, axOnly: Bool = false,
-                         axInsert: () -> ExecOutcome?, clickCenter: () -> ExecOutcome) -> ExecOutcome {
+                         axInsert: () -> ExecOutcome?, verifyFocus: () -> Bool = { true },
+                         clickCenter: () -> ExecOutcome) -> ExecOutcome {
         var clicked = false
-        if !focus() {
+        func focusFailure() -> ExecOutcome {
+            if clicked { return ExecOutcome(ok: false, error: "focus_unverified_after_click", via: "none") }
+            return Self.axFocusFailed
+        }
+        if !focus() || !verifyFocus() {
             if axOnly { return Self.axFocusFailed }
             let c = clickCenter()
             guard c.ok else { return c }
             clicked = true
+            guard verifyFocus() else { return focusFailure() }
         }
         if let out = axInsert() { return out }
         if mode == .drive && frontmostPID() != pid {
@@ -1100,12 +1107,14 @@ public final class Executor {
                 if axOnly { return Self.axFocusFailed }
                 let c = clickCenter()
                 guard c.ok else { return c }
+                clicked = true
             }
             guard waitFrontmost(pid) else {
                 return ExecOutcome(ok: false, error: "off_target_element", via: "none",
                                    observed: ["detail": "target app is not frontmost; keys would reach another app"])
             }
         }
+        guard verifyFocus() else { return focusFailure() }
         let prevPreferAX = preferAX
         preferAX = false
         defer { preferAX = prevPreferAX }

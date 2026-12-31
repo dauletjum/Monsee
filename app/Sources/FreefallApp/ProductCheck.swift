@@ -10,6 +10,9 @@ import SwiftUI
 @MainActor
 enum ProductCheck {
     static func run() async -> [String: Any] {
+        if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_COMMAND_ONLY"] == "1" {
+            return await checkPlannedCommand()
+        }
         if ProcessInfo.processInfo.environment["MONSEE_PRODUCT_STOP_LATENCY_ONLY"] == "1" {
             return await checkStopLatency()
         }
@@ -2195,6 +2198,88 @@ enum ProductCheck {
                            "description_stopped_without_late_text": descriptionStopped],
                 "input_outcomes": inputLines, "error_codes": errors, "pending_confirmation": pendingConfirmation,
                 "shortcut_opened": shows("Opened using shortcut"), "menu_opened": shows("Opened using menu")]
+    }
+
+    private static func checkPlannedCommand() async -> [String: Any] {
+        guard ScreenCapturer.hasPermission, AXPermission.trusted else {
+            return ["passed": false, "blocked": "permissions"]
+        }
+        let name = "Monsee command check \(UUID().uuidString)"
+        let fieldName = "Catalog query \(UUID().uuidString.prefix(4))"
+        let page = FileManager.default.temporaryDirectory.appendingPathComponent(name + ".html")
+        let html = """
+        <!doctype html><meta charset="utf-8"><title>\(name)</title>
+        <main style="font: 26px system-ui; padding: 3rem">
+        <h1>Local catalog</h1>
+        <form onsubmit="document.getElementById('status').textContent='Searched for: '+document.getElementById('query').value; return false">
+        <label for="query">\(fieldName)</label>
+        <input id="query" type="search" style="font: inherit">
+        <button style="font: inherit">Search</button>
+        </form><p id="status">No search submitted</p>
+        </main>
+        """
+        guard let defaults = UserDefaults(suiteName: name),
+              (try? html.write(to: page, atomically: true, encoding: .utf8)) != nil else {
+            return ["passed": false, "blocked": "fixture"]
+        }
+        defer { defaults.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: page) }
+        guard let safari = await open(page, in: "com.apple.Safari") else {
+            return ["passed": false, "blocked": "safari"]
+        }
+        let ax = AXNode.application(pid: safari.processIdentifier)
+        func window() -> AXNode? { ax.windows.first { $0.title == name } }
+        func has(_ text: String) -> Bool {
+            window()?.first(maxNodes: 200) { [$0.title, $0.label, $0.value].contains(text) } != nil
+        }
+        guard await until(8, { safari.isActive && has("No search submitted") }) else {
+            return ["passed": false, "blocked": "fixture_window"]
+        }
+        HistoryStore.enabled = false
+        let state = AppState(store: defaults)
+        state.captureMode = .app
+        state.privateApp = "Safari"
+        state.voiceOn = false
+        state.premiumEnabled = false
+        state.voiceLanguage = "en"
+        state.brain.logURL = page.deletingPathExtension().appendingPathExtension("log")
+        state.acceptDisclosure()
+        defer { state.session?.close(); state.brain.stop() }
+        state.connect()
+        guard await until(25, { state.status == .connected }),
+              await waitForFixtureFrame(state, after: Date()), safari.isActive,
+              let session = state.session else { return ["passed": false, "blocked": "session"] }
+        var errors: [String] = []
+        var fieldReadbacks: [[String: Any]] = []
+        let originalCommandDone = session.events.commandDone
+        session.events.commandDone = { command, outcome in
+            if command.line.hasPrefix("type ") {
+                fieldReadbacks.append(["via": outcome.via, "matches": outcome.observed["value"] == "cedar atlas",
+                                       "error": outcome.error ?? ""])
+            }
+            originalCommandDone(command, outcome)
+        }
+        let originalError = session.events.error
+        session.events.error = { event in
+            errors.append(event.code)
+            originalError(event)
+        }
+        let request = "Type cedar atlas into the field labeled \(fieldName)."
+        session.events.transcribed?(request, false)
+        func typed() -> Bool {
+            window()?.first(maxNodes: 200) { $0.isText && $0.value == "cedar atlas" } != nil
+        }
+        let finished = await until(60) {
+            state.tasks.contains { $0.title == request && ($0.state == "done" || $0.state == "stopped") }
+        }
+        let task = state.tasks.first { $0.title == request }
+        let changed = typed()
+        return [
+            "passed": finished && changed && task?.state == "done" && fieldReadbacks.count == 1,
+            "changed": changed, "state": task?.state ?? "missing",
+            "activity": state.label.word,
+            "steps": task?.steps.map { ["line": $0.line, "ok": $0.ok] } ?? [],
+            "notes": task?.notes ?? [], "errors": errors, "readbacks": fieldReadbacks,
+        ]
     }
 
     private static func waitForFixtureFrame(_ state: AppState, after opened: Date) async -> Bool {

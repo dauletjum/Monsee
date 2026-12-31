@@ -462,6 +462,7 @@ final class AppState: ObservableObject {
     @Published private(set) var recognizedSpeech: String?
     @Published private(set) var speechPreview: String?
     @Published var listening = false
+    private var talkReleaseModifiers: Set<Shortcut.Modifier> = []
     @Published var live = false
     @Published var liveDetail: String?
     /// The model that transcribes on this Mac (LocalSpeechModel id); "" = in the cloud.
@@ -1321,7 +1322,7 @@ final class AppState: ObservableObject {
                 self.speechPreview = nil
                 self.recognizedSpeech = text
                 if stop || SpokenTask.isStop(text) { self.stop() }
-                else { self.ask(SpokenTask.finalUtterance(text), fromSpeech: true) }
+                else { self.runRecognizedCommand(text) }
             }
         }
         s.events.speechInterrupted = { [weak self, weak s] in
@@ -3906,6 +3907,7 @@ final class AppState: ObservableObject {
 
     private func stop(clientAlreadyStopped: Bool) {
         speechPreview = nil
+        talkReleaseModifiers.removeAll()
         invalidateObservation()
         overlay.model.answerConfirm(false)
         replyDraft = nil
@@ -4105,6 +4107,7 @@ final class AppState: ObservableObject {
     /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
     func startListening() {
         guard !listening, !live else { return }
+        talkReleaseModifiers.removeAll()
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
         // A denied microphone records silence: say so instead of showing Listening.
         if let problem = checkReadiness(for: .spoken) {
@@ -4143,13 +4146,39 @@ final class AppState: ObservableObject {
         }
     }
 
-    func stopListening() {
+    func stopListening(shortcut: Shortcut? = nil) {
         guard listening, !live else { return }
+        talkReleaseModifiers = shortcut?.modifiers ?? []
         mic.stop()
         endAudioCapture()
         listening = false
         session?.endAudio()
         if overlay.model.confirm == nil { overlay.model.set(state: .thinking) }
+    }
+
+    private func runRecognizedCommand(_ transcript: String) {
+        let command = SpokenTask.finalUtterance(transcript)
+        let modifiers = talkReleaseModifiers
+        talkReleaseModifiers.removeAll()
+        func shortcutReleased() -> Bool {
+            let held = Shortcut.modifiers(fromFlags: CGEventSource.flagsState(.combinedSessionState).rawValue)
+            return held.isDisjoint(with: modifiers)
+        }
+        guard !shortcutReleased() else { ask(command, fromSpeech: true); return }
+        // The shortcut's main key can come up before its modifiers. During a
+        // fast transcript that later release would look like user takeover,
+        // and a still-held modifier could alter the requested input.
+        foreground.start { [weak self] in
+            guard let self else { return }
+            let released = await self.waitUntil(timeout: 2, shortcutReleased)
+            guard !Task.isCancelled else { return }
+            if released {
+                self.ask(command, fromSpeech: true)
+            } else {
+                self.showProblem(self.spoken("Отпустите клавиши записи и повторите команду.",
+                                             "Release the talk keys and repeat the command."))
+            }
+        }
     }
 
     // MARK: - Companion: microphone, answer, memory

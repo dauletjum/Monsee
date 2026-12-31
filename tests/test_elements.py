@@ -271,6 +271,30 @@ def test_element_command_reaches_the_client_with_its_table():
     asyncio.run(run())
 
 
+def test_verified_named_field_entry_skips_queued_submit(monkeypatch):
+    from test_background_recovery import planner
+
+    planner(monkeypatch, [['type #1 "cedar atlas"', "press #2"]], [])
+
+    async def run():
+        async with client() as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            await send(ws, "ax.elements", **payload(FIELD, SEARCH))
+            await send(ws, "input.text.append", text="Type cedar atlas into the field labeled Search.")
+            command = (await until(ws, "computer.commands"))["cmds"][0]
+            assert command["line"] == 'type #1 "cedar atlas"'
+            await send(ws, "computer.command.results", results=[dict(
+                cmd_id=command["cmd_id"], at=1, ok=True, observed={"via": "ax-value", "value": "cedar atlas"},
+            )])
+            while True:
+                event = json.loads(await asyncio.wait_for(ws.recv(), timeout=3))
+                assert event["type"] != "computer.commands"
+                if event["type"] == "task.updated" and event["data"]["state"] == "done":
+                    break
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("approved", [False, True])
 def test_element_command_cannot_bypass_confirmation(approved):
     async def run():

@@ -159,6 +159,21 @@ BACKGROUND_OPENED = (
 # submits the field's form or does nothing; it presses no button).
 # "field" and "combobox": the roles the Rust clients (Windows, Linux) report.
 TEXT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "field", "combobox"}
+_NAMED_FIELD_ENTRY = re.compile(
+    r'(?:type|enter) (?P<en_text>[^\r\n]+?) into (?:the )?field (?:labeled|named) (?P<en_field>[^\r\n]+?)'
+    r'|(?:введи|напечатай) (?P<ru_text>[^\r\n]+?) в поле (?:с названием|с подписью) (?P<ru_field>[^\r\n]+?)',
+    re.IGNORECASE,
+)
+
+
+def named_field_entry(task: str) -> tuple[str, str] | None:
+    """Recognize a single text entry with an explicitly named field."""
+    match = _NAMED_FIELD_ENTRY.fullmatch(task.strip().removesuffix("."))
+    if match is None:
+        return None
+    text = (match["en_text"] or match["ru_text"]).strip(' "«»“”')
+    label = (match["en_field"] or match["ru_field"]).strip(' "«»“”').casefold()
+    return (text, label) if text and label else None
 
 
 def moves_focus(cmd: Command) -> bool:
@@ -513,6 +528,8 @@ class Brain:
         self.user_idle = user_idle
         self.confirmed: list[str] = []
         self.feedback: list[str] = []
+        self._named_field_entry: tuple[str, str] | None = None
+        self._field_entry_verified = False
         self.transcript: list[str] = []
         self.hints: list[str] = []
         # Hints that go to the model but stay out of run logs (the user's memory).
@@ -1555,6 +1572,21 @@ class Brain:
         if verdict.action == "confirm":
             status += ", would ask user" if self.cfg.dry_run else ""
         self.confirmed.append(f"{cmd.as_written} ({status})")
+        if res.text_matches:
+            self.feedback.append(
+                "The app read back the field and confirmed that its full value is the requested text. "
+                "Do not type it again. Continue any remaining steps or finish if the request was only to enter text."
+            )
+            if cmd.verb == "el_type" and self._named_field_entry and self.table is not None:
+                text, label = self._named_field_entry
+                element = cmd.args.get("element")
+                matches = [
+                    el for el in self.table.elements.values()
+                    if el.get("role") in TEXT_ROLES and element_name(el).casefold() == label
+                ]
+                if text == cmd.args["text"] and len(matches) == 1 and matches[0] is element:
+                    self._field_entry_verified = True
+                    self.interrupt("requested field value verified")
         self._report(cmd, res.events, verdict, timing)
         if cmd.verb == "note" and res.error is None:
             self.tasks.note_for(note_task_id, cmd.args["text"])
@@ -2476,6 +2508,8 @@ class Brain:
 
     async def _run(self, task: str) -> RunResult:
         self.task = task
+        self._named_field_entry = named_field_entry(task) if self.cfg.app_client and not self.cfg.dry_run else None
+        self._field_entry_verified = False
         start = self.clock.now()
         if self.tasks.active() is None:
             if self.note_task_id is None:
@@ -2617,6 +2651,9 @@ class Brain:
             result.commands += n
             if self.killswitch.stopped:  # also when a line stopped it after the stream ended
                 result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
+                break
+            if self._field_entry_verified:
+                result.status, result.summary = "done", "done"
                 break
             if self.cfg.guide and self._showed and (self._done_summary is not None or not self._inspected):
                 # Answered (or nothing more to look at): the user acts next.

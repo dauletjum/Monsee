@@ -18,6 +18,10 @@ from test_server import client
             "off_target_window", ["click 10 10", "click 32 32", 'done "opened"'], None,
         ),
         (
+            [['type "sample"'], ["click 32 32", 'done "opened"']],
+            "ax_focus_failed", ['type "sample"', "click 32 32", 'done "opened"'], None,
+        ),
+        (
             [["click 10 10"], ["click  10  10"], ["click 32 32"]],
             "off_target_window", ["click 10 10"], "same action proposed again",
         ),
@@ -77,4 +81,4 @@ def test_bounded_drive_recovery(monkeypatch, turns, error, expected, reason):
         assert reason in result.summary
     else:
         assert result.status == "done"
-        assert "Action refused before input (off_target_window)" in seen[1][1]
+        assert f"Action refused before input ({error})" in seen[1][1]
