@@ -1503,6 +1503,12 @@ final class AppState: ObservableObject {
             }
         }
         adviceTopic = .classify(t)
+        if !replay, localOnly, let entry = SpokenTask.pageSearchEntry(t) {
+            let target = Self.activeScreenApplication().flatMap { ProcessIdentity.of($0.pid) }
+            let frontmost = Apps.frontmostPID
+            beginLocalRequest { await $0.enterCurrentPageSearch(entry, target: target, frontmost: frontmost) }
+            return
+        }
         switch MonseeRoute.resolve(t, replay: replay) {
         case .action: startSpokenAction(t, fromSpeech: fromSpeech); return
         case .describe: startScreenDescribe(t); return
@@ -2129,7 +2135,7 @@ final class AppState: ObservableObject {
         guard !Task.isCancelled else { return }
         describing = false
         label = .thinking
-        if !(await sendWhenScreenReady(request, replay: false, spokenInput: fromSpeech, planOpen: true)),
+        if !(await sendWhenScreenReady(request, replay: false, spokenInput: fromSpeech, planner: true, planOpen: true)),
            !Task.isCancelled {
             label = .error
         }
@@ -3322,6 +3328,28 @@ final class AppState: ObservableObject {
                 return
             }
             await performWebSearch(query)
+        }
+    }
+
+    private func enterCurrentPageSearch(_ text: String, target: ProcessIdentity?, frontmost: pid_t?) async {
+        guard effectiveMode == .drive, driveConsent, let target, let frontmost,
+              session?.permitsScreenTarget(pid: target.pid) == true else {
+            await speakTaskOutcome(lead: spoken("Для ввода нужна активная страница в режиме управления.",
+                                                "Text entry requires an active page in Drive mode."), problem: true)
+            return
+        }
+        let edit = Task.detached(priority: .userInitiated) { ActionEvidence.enterPageSearch(text, in: target, frontmost: frontmost) }
+        let result = await withTaskCancellationHandler { await edit.value } onCancel: { edit.cancel() }
+        guard !Task.isCancelled else { return }
+        switch result {
+        case .entered:
+            await speakTaskOutcome(lead: spoken("Текст в поле поиска.", "The text is in the search field."), problem: false)
+        case .unavailable:
+            await speakTaskOutcome(lead: spoken("Не нашёл одно доступное поле поиска на активной странице.",
+                                                "I could not identify one accessible search field on the active page."), problem: true)
+        case .unverified:
+            await speakTaskOutcome(lead: spoken("Не удалось проверить текст в поле поиска.",
+                                                "I could not verify the text in the search field."), problem: true)
         }
     }
 

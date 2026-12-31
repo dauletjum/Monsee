@@ -886,7 +886,7 @@ class Session:
                     raise ValueError("invalid cloud context flag")
                 routing = {"request_id": request_id, "hybrid": hybrid} if request_id else {}
                 plan_open = d.get("plan_open", False)
-                if not isinstance(plan_open, bool) or (plan_open and (not request_id or replay or required or hybrid)):
+                if not isinstance(plan_open, bool) or (plan_open and (not request_id or replay or required)):
                     raise ValueError("invalid plan_open flag")
                 if plan_open:
                     routing["plan_open"] = True

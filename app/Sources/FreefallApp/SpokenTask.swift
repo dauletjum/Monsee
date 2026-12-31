@@ -425,6 +425,22 @@ enum SpokenTask {
         return nil
     }
 
+    /// Entering text in a search field is distinct from searching the web.
+    static func pageSearchEntry(_ text: String) -> String? {
+        guard single(text) else { return nil }
+        let field = #"(?:поисков(?:ое окно|ую строку|ое поле)|поле поиска)"#
+        let enter = #"(?:введи|напечатай|впиши)"#
+        let value = #"(?:[«“"]([^«»“”"\r\n]+)[»”"]|([^«»“”"\r\n,;]+?))"#
+        let patterns = [
+            lead + #"в\s+"# + field + #"\s+"# + enter + #"\s+"# + value + #"[.!]?$"#,
+            lead + enter + #"\s+"# + value + #"\s+в\s+"# + field + #"[.!]?$"#,
+            lead + #"(?:type|enter)\s+"# + value + #"\s+into (?:the )?(?:search field|search box)[.!]?$"#,
+        ]
+        return patterns.lazy.compactMap { parts(text, $0)?.first { !$0.isEmpty } }
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty && $0.count <= 300 && $0.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) } }
+    }
+
     static func searchQuery(in text: String) -> String? {
         if single(text), let subject = parts(text, lead + #"(?:найди|найти)\s+официальный сайт\s+([^"«»“”\r\n]+)$"#)?.first {
             return "официальный сайт " + subject.trimmingCharacters(in: .whitespacesAndNewlines)

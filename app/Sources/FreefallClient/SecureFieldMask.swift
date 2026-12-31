@@ -641,10 +641,10 @@ public final class SecureFieldMask: @unchecked Sendable {
 
     /// AXUIElementsForSearchPredicate with the text-field search key, from
     /// the start of the page. Absent when the browser does not support it.
-    static func searchTextFields(_ page: AXUIElement) -> AXRead<[AXUIElement]> {
+    public static func searchTextFields(_ page: AXUIElement, visibleOnly: Bool = false) -> AXRead<[AXUIElement]> {
         let predicate: [String: Any] = [
             "AXSearchKey": "AXTextFieldSearchKey", "AXResultsLimit": searchLimit, "AXDirection": "AXDirectionNext",
-            "AXVisibleOnly": false, "AXImmediateDescendantsOnly": false,
+            "AXVisibleOnly": visibleOnly, "AXImmediateDescendantsOnly": false,
         ]
         var v: CFTypeRef?
         let err = AXUIElementCopyParameterizedAttributeValue(page, "AXUIElementsForSearchPredicate" as CFString,
@@ -652,6 +652,7 @@ public final class SecureFieldMask: @unchecked Sendable {
         switch err {
         case .success:
             guard let arr = v as? [AXUIElement] else { return .absent }  // an answer it cannot give: walk
+            if visibleOnly && arr.count >= searchLimit { return .failed(.cannotComplete) }
             return .value(arr)
         case .parameterizedAttributeUnsupported, .attributeUnsupported, .illegalArgument, .noValue:
             return .absent

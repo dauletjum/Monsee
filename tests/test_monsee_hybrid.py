@@ -296,8 +296,8 @@ def test_cloud_context_routes_a_screen_turn_on_the_wire(monkeypatch, fail):
         peer = asyncio.create_task(fake_codex(transport, answer))
         try:
             async with client("drive", provider=hybrid.MODEL, decider="fake") as (ws, s):
-                await send(ws, "input.text.append", text="Compare the two visible messages",
-                           request_id=str(uuid.uuid4()), hybrid=True, cloud_context=True)
+                await send(ws, "input.text.append", text="Open the visible catalog",
+                           request_id=str(uuid.uuid4()), hybrid=True, cloud_context=True, plan_open=True)
                 await until(ws, "computer.label.updated", detail="monsee.gpt")
                 await until(ws, "computer.label.updated", detail="monsee.fallback" if fail else "monsee.applied")
                 command = (await until(ws, "computer.commands"))["cmds"][0]
@@ -308,7 +308,7 @@ def test_cloud_context_routes_a_screen_turn_on_the_wire(monkeypatch, fail):
                 assert len(turns) == 1
                 image, task = turns[0]["params"]["input"]
                 assert image["url"].startswith("data:image/jpeg;base64,")
-                assert "Compare the two visible messages" in task["text"]
+                assert "Open the visible catalog" in task["text"]
         finally:
             peer.cancel()
 

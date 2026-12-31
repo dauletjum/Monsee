@@ -2205,7 +2205,8 @@ enum ProductCheck {
             return ["passed": false, "blocked": "permissions"]
         }
         let name = "Monsee command check \(UUID().uuidString)"
-        let fieldName = "Catalog query \(UUID().uuidString.prefix(4))"
+        let currentPageOnly = ProcessInfo.processInfo.environment["MONSEE_PRODUCT_PAGE_SEARCH_ONLY"] == "1"
+        let fieldName = "Search catalog \(UUID().uuidString.prefix(4))"
         let page = FileManager.default.temporaryDirectory.appendingPathComponent(name + ".html")
         let html = """
         <!doctype html><meta charset="utf-8"><title>\(name)</title>
@@ -2248,6 +2249,23 @@ enum ProductCheck {
         guard await until(25, { state.status == .connected }),
               await waitForFixtureFrame(state, after: Date()), safari.isActive,
               let session = state.session else { return ["passed": false, "blocked": "session"] }
+        if currentPageOnly {
+            guard let initial = window(), let address = ScreenDescribe.pageURL(window: initial) else {
+                return ["passed": false, "blocked": "page_identity"]
+            }
+            session.events.transcribed?("В поисковое окно введи cedar atlas.", false)
+            let finished = await until(8) { state.answer != nil && !state.describing }
+            let samePage = window().map {
+                CFEqual($0.element, initial.element) && ScreenDescribe.pageURL(window: $0) == address
+            } == true
+            let changed = has("cedar atlas")
+            let unsubmitted = has("No search submitted")
+            return [
+                "passed": finished && !state.answerIsProblem && samePage && changed && unsubmitted && state.tasks.isEmpty,
+                "same_page": samePage, "field_changed": changed, "form_untouched": unsubmitted,
+                "no_planner_task": state.tasks.isEmpty, "answer": state.answer ?? "",
+            ]
+        }
         var errors: [String] = []
         var fieldReadbacks: [[String: Any]] = []
         let originalCommandDone = session.events.commandDone
