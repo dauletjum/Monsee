@@ -4,6 +4,27 @@ import Testing
 @testable import FreefallCore
 
 @Suite struct PlanningTakeoverTests {
+    @MainActor @Test func planningIgnoresJitterAndStillStopsForDeliberateInput() {
+        var config = SessionConfig()
+        config.mode = .drive
+        let session = ClientSession(config: config)
+        let tap = UserInputTap(clock: session.clock)
+        tap.agentBusy = { session.acceptsTakeover }
+        tap.pointerTravelFloor = { session.planningPointerTravelFloor }
+        tap.onDecision = { decision, _ in session.userInput(decision) }
+        session.handle(Envelope(type: EventType.labelUpdated, ts: 0, data: ["label": "Thinking"]))
+        for i in 0..<4 {
+            #expect(tap.handle(ObservedInput(kind: .mouseMove, time: 0.01 * Double(i), x: Double(i), y: 0)) == .ignore)
+        }
+        #expect(session.connection.sentEvents == 0)
+        #expect(tap.handle(ObservedInput(kind: .mouseMove, time: 0.05, x: 18, y: 0)) == .interrupt)
+        #expect(session.connection.sentEvents == 1)
+        session.handle(Envelope(type: EventType.labelUpdated, ts: 1, data: ["label": "Paused"]))
+        session.handle(Envelope(type: EventType.labelUpdated, ts: 1, data: ["label": "Thinking"]))
+        #expect(tap.handle(ObservedInput(kind: .mouseDown, time: 1)) == .interrupt)
+        #expect(session.connection.sentEvents == 2)
+    }
+
     @MainActor @Test func stopPendingPlanningBeforeTheFirstCommand() {
         var cfg = SessionConfig()
         cfg.mode = .drive

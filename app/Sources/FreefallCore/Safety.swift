@@ -123,7 +123,7 @@ public struct InputArbiter: Sendable {
         moves.removeAll()
     }
 
-    public mutating func observe(_ e: ObservedInput, agentBusy: Bool) -> Decision {
+    public mutating func observe(_ e: ObservedInput, agentBusy: Bool, pointerTravelFloor: Double = 0) -> Decision {
         if e.isOurs { return .ignore }
         if e.kind == .flagsChanged, let f = e.flags {
             let unchanged = f == lastFlags
@@ -141,12 +141,13 @@ public struct InputArbiter: Sendable {
         case .keyDown, .mouseDown, .scroll, .mouseDrag, .flagsChanged:
             return .interrupt
         case .mouseMove:
+            let requiredTravel = max(minTravel, pointerTravelFloor)
             moves = moves.filter { e.time - $0.time <= moveWindow } + [(e.time, e.x, e.y)]
             guard moves.count >= moveThreshold else { return .ignore }
-            guard minTravel > 0, let a = moves.first, let ax = a.x, let ay = a.y, let bx = e.x, let by = e.y else {
+            guard requiredTravel > 0, let a = moves.first, let ax = a.x, let ay = a.y, let bx = e.x, let by = e.y else {
                 return .interrupt
             }
-            return hypot(bx - ax, by - ay) >= minTravel ? .interrupt : .ignore
+            return hypot(bx - ax, by - ay) >= requiredTravel ? .interrupt : .ignore
         case .keyUp, .mouseUp:
             return .ignore
         }

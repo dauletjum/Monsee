@@ -143,6 +143,9 @@ public final class ClientSession {
         config.interruptsOnInput && !takeoverPending && !stopped &&
             (planning || busy || !executor.held.isEmpty)
     }
+    // Filter pointer jitter while waiting for a plan. Once input is queued
+    // or held, use the user's normal takeover tolerance.
+    var planningPointerTravelFloor: Double { planning && !inputUnfinished ? 6 : 0 }
     var capturer: ScreenCapturer?
     var tap: UserInputTap?
     var history: FrameHistory
@@ -325,8 +328,12 @@ public final class ClientSession {
             let t = UserInputTap(clock: clock)
             t.tolerance = config.takeoverTolerance
             t.agentBusy = { [weak self] in self?.acceptsTakeover ?? false }
-            t.onDecision = { [weak self] d, _ in
-                DispatchQueue.main.async { self?.userInput(d) }
+            t.pointerTravelFloor = { [weak self] in self?.planningPointerTravelFloor ?? 0 }
+            t.onDecision = { [weak self] d, input in
+                DispatchQueue.main.async {
+                    if d == .interrupt { self?.events.log("input takeover: \(input.kind)") }
+                    self?.userInput(d)
+                }
             }
             t.onEscape = { [weak self] in
                 DispatchQueue.main.async { self?.escapePressed() }

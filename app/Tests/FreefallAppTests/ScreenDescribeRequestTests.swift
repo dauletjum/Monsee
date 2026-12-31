@@ -400,6 +400,15 @@ import Testing
         #expect(target == nil)
     }
 
+    @Test func conversationalSearchEntryKeepsTheUserOnThePage() {
+        #expect(SpokenTask.pageSearchEntry("Видишь поисковое окно, ты можешь в нём вести кедровый сад.", fromSpeech: true)
+            == "кедровый сад")
+        #expect(SpokenTask.pageSearchEntry("Введи в поле поиска atlas.") == "atlas")
+        #expect(SpokenTask.pageSearchEntry("Can you type atlas into the search box?") == "atlas")
+        #expect(SpokenTask.pageSearchEntry("Видишь поисковое окно?", fromSpeech: true) == nil)
+        #expect(SpokenTask.pageSearchEntry("Введи atlas в поле поиска и нажми Enter.", fromSpeech: true) == nil)
+    }
+
     @Test func browserSearchAndLinkAreRecognized() {
         #expect(SpokenTask.browser("Слушай, открой браузер.") == .openBrowser)
         #expect(SpokenTask.browser("загугли «Еноты и лес»") == .search("Еноты и лес"))

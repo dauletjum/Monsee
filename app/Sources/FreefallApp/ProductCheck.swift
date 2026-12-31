@@ -2253,7 +2253,7 @@ enum ProductCheck {
             guard let initial = window(), let address = ScreenDescribe.pageURL(window: initial) else {
                 return ["passed": false, "blocked": "page_identity"]
             }
-            session.events.transcribed?("В поисковое окно введи cedar atlas.", false)
+            session.events.transcribed?("Видишь поисковое окно, ты можешь в нём вести cedar atlas.", false)
             let finished = await until(8) { state.answer != nil && !state.describing }
             let samePage = window().map {
                 CFEqual($0.element, initial.element) && ScreenDescribe.pageURL(window: $0) == address

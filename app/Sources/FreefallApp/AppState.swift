@@ -1503,7 +1503,7 @@ final class AppState: ObservableObject {
             }
         }
         adviceTopic = .classify(t)
-        if !replay, localOnly, let entry = SpokenTask.pageSearchEntry(t) {
+        if !replay, localOnly, let entry = SpokenTask.pageSearchEntry(t, fromSpeech: fromSpeech) {
             let target = Self.activeScreenApplication().flatMap { ProcessIdentity.of($0.pid) }
             let frontmost = Apps.frontmostPID
             beginLocalRequest { await $0.enterCurrentPageSearch(entry, target: target, frontmost: frontmost) }

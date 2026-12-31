@@ -426,15 +426,22 @@ enum SpokenTask {
     }
 
     /// Entering text in a search field is distinct from searching the web.
-    static func pageSearchEntry(_ text: String) -> String? {
+    static func pageSearchEntry(_ text: String, fromSpeech: Bool = false) -> String? {
         guard single(text) else { return nil }
         let field = #"(?:поисков(?:ое окно|ую строку|ое поле)|поле поиска)"#
         let enter = #"(?:введи|напечатай|впиши)"#
         let value = #"(?:[«“"]([^«»“”"\r\n]+)[»”"]|([^«»“”"\r\n,;]+?))"#
+        let polite = #"(?:(?:ты\s+)?(?:можешь|мог бы|можете)\s+)?"#
+        let infinitive = fromSpeech ? #"(?:ввести|вписать|напечатать|вести)"# : #"(?:ввести|вписать|напечатать)"#
+        let end = #"[.!?]?$"#
         let patterns = [
-            lead + #"в\s+"# + field + #"\s+"# + enter + #"\s+"# + value + #"[.!]?$"#,
-            lead + enter + #"\s+"# + value + #"\s+в\s+"# + field + #"[.!]?$"#,
-            lead + #"(?:type|enter)\s+"# + value + #"\s+into (?:the )?(?:search field|search box)[.!]?$"#,
+            lead + polite + #"в\s+"# + field + #"\s+"# + enter + #"\s+"# + value + end,
+            lead + enter + #"\s+"# + value + #"\s+в\s+"# + field + end,
+            lead + enter + #"\s+в\s+"# + field + #"\s+"# + value + end,
+            lead + #"(?:видишь|видите)\s+"# + field + #"[,?]\s*"# + polite
+                + #"в\s+(?:нём|нем|ней)\s+"# + infinitive + #"\s+"# + value + end,
+            lead + #"(?:(?:could|can|would) you\s+)?(?:type|enter)\s+"# + value
+                + #"\s+into (?:the )?(?:search field|search box)"# + end,
         ]
         return patterns.lazy.compactMap { parts(text, $0)?.first { !$0.isEmpty } }
             .map { $0.trimmingCharacters(in: .whitespaces) }
