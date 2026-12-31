@@ -401,12 +401,16 @@ import Testing
     }
 
     @Test func conversationalSearchEntryKeepsTheUserOnThePage() {
-        #expect(SpokenTask.pageSearchEntry("Видишь поисковое окно, ты можешь в нём вести кедровый сад.", fromSpeech: true)
-            == "кедровый сад")
+        #expect(SpokenTask.mayEditPageSearch("Видишь поисковое окно, ты можешь в нём вести кедровый сад."))
+        #expect(SpokenTask.mayEditPageSearch("Можешь написать кедровый сад там, где поисковая строка?"))
+        #expect(SpokenTask.mayEditPageSearch("Could you put northern ridge in this page’s search input?"))
         #expect(SpokenTask.pageSearchEntry("Введи в поле поиска atlas.") == "atlas")
         #expect(SpokenTask.pageSearchEntry("Can you type atlas into the search box?") == "atlas")
-        #expect(SpokenTask.pageSearchEntry("Видишь поисковое окно?", fromSpeech: true) == nil)
-        #expect(SpokenTask.pageSearchEntry("Введи atlas в поле поиска и нажми Enter.", fromSpeech: true) == nil)
+        #expect(!SpokenTask.mayEditPageSearch("Видишь поисковое окно?"))
+        #expect(!SpokenTask.mayEditPageSearch("Загугли кедровый сад."))
+        #expect(SpokenTask.pageSearchEntry("Введи atlas в поле поиска и нажми Enter.") == nil)
+        #expect(SpokenTask.validatedPageSearchText("Atlas", in: "Напиши Atlas в поле поиска.") == "Atlas")
+        #expect(SpokenTask.validatedPageSearchText("atlas", in: "Напиши Atlas в поле поиска.") == nil)
     }
 
     @Test func browserSearchAndLinkAreRecognized() {

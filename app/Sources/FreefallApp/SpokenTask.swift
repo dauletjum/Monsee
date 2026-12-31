@@ -426,26 +426,40 @@ enum SpokenTask {
     }
 
     /// Entering text in a search field is distinct from searching the web.
-    static func pageSearchEntry(_ text: String, fromSpeech: Bool = false) -> String? {
+    static func pageSearchEntry(_ text: String) -> String? {
         guard single(text) else { return nil }
         let field = #"(?:поисков(?:ое окно|ую строку|ое поле)|поле поиска)"#
         let enter = #"(?:введи|напечатай|впиши)"#
         let value = #"(?:[«“"]([^«»“”"\r\n]+)[»”"]|([^«»“”"\r\n,;]+?))"#
         let polite = #"(?:(?:ты\s+)?(?:можешь|мог бы|можете)\s+)?"#
-        let infinitive = fromSpeech ? #"(?:ввести|вписать|напечатать|вести)"# : #"(?:ввести|вписать|напечатать)"#
         let end = #"[.!?]?$"#
         let patterns = [
             lead + polite + #"в\s+"# + field + #"\s+"# + enter + #"\s+"# + value + end,
             lead + enter + #"\s+"# + value + #"\s+в\s+"# + field + end,
             lead + enter + #"\s+в\s+"# + field + #"\s+"# + value + end,
-            lead + #"(?:видишь|видите)\s+"# + field + #"[,?]\s*"# + polite
-                + #"в\s+(?:нём|нем|ней)\s+"# + infinitive + #"\s+"# + value + end,
             lead + #"(?:(?:could|can|would) you\s+)?(?:type|enter)\s+"# + value
                 + #"\s+into (?:the )?(?:search field|search box)"# + end,
         ]
         return patterns.lazy.compactMap { parts(text, $0)?.first { !$0.isEmpty } }
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .first { !$0.isEmpty && $0.count <= 300 && $0.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) } }
+    }
+
+    /// Route likely field-edit requests for local interpretation without a
+    /// list of complete conversational phrases. Web searches go elsewhere.
+    static func mayEditPageSearch(_ text: String) -> Bool {
+        guard text.count <= 600 else { return false }
+        let words = bare(text)
+        return words.range(of: #"\b(?:поисков\w* (?:окн\w*|строк\w*|пол\w*)|(?:пол\w*|строк\w*) поиска|search (?:field|box|bar|input))\b"#,
+                           options: .regularExpression) != nil
+            && words.range(of: #"\b(?:введ\w*|ввести|вести|впиш\w*|впис\w*|напечат\w*|набери|набрать|напиши|написать|укажи|встав\w*|заполн\w*|type|enter|put|write|paste|fill|replace)\b"#,
+                           options: .regularExpression) != nil
+    }
+
+    static func validatedPageSearchText(_ value: String?, in request: String) -> String? {
+        guard let value, !value.isEmpty, value.count <= 300, request.range(of: value, options: .literal) != nil,
+              value.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { return nil }
+        return value
     }
 
     static func searchQuery(in text: String) -> String? {

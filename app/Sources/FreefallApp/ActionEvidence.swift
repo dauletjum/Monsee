@@ -13,19 +13,45 @@ struct ActionEvidence: @unchecked Sendable {
 
     enum PageEntry { case entered, unavailable, unverified }
 
+    struct SearchPage: @unchecked Sendable {
+        let process: ProcessIdentity
+        let frontmost: pid_t
+        let window: AXNode
+        let page: AXNode
+        let address: URL
+        let bounds: CGRect
+
+        static func capture(_ process: ProcessIdentity, frontmost: pid_t) -> Self? {
+            let pid = process.pid
+            guard !Task.isCancelled, (frontmost == pid || frontmost == getpid()),
+                  Apps.frontmostPID == frontmost, ProcessIdentity.of(pid) == process,
+                  let window = ActionEvidence.focused(pid), let bounds = window.frame,
+                  let page = visibleDocument(window: window, bounds: bounds),
+                  let address = ScreenDescribe.pageURL(window: window) else { return nil }
+            return Self(process: process, frontmost: frontmost, window: window, page: page, address: address, bounds: bounds)
+        }
+
+        private static func visibleDocument(window: AXNode, bounds: CGRect) -> AXNode? {
+            window.first(maxNodes: 350) { $0.role == "AXWebArea" && $0.frame?.intersects(bounds) == true }
+        }
+
+        func isCurrent() -> Bool {
+            let pid = process.pid
+            guard !Task.isCancelled, [frontmost, pid].contains(Apps.frontmostPID ?? 0),
+                  ProcessIdentity.of(pid) == process,
+                  let current = ActionEvidence.focused(pid), CFEqual(window.element, current.element),
+                  let currentPage = Self.visibleDocument(window: current, bounds: bounds),
+                  CFEqual(page.element, currentPage.element) else { return false }
+            return ScreenDescribe.pageURL(window: current) == address
+        }
+    }
+
     /// Only a unique visible search field inside the active web document.
     /// No clicks, pasted keys, address bar, or form submission.
-    static func enterPageSearch(_ text: String, in process: ProcessIdentity, frontmost: pid_t) -> PageEntry {
-        let pid = process.pid
-        func targetInScope() -> Bool {
-            (frontmost == pid || frontmost == getpid()) && ProcessIdentity.of(pid) == process
-                && [frontmost, pid].contains(Apps.frontmostPID ?? 0)
-        }
-        guard targetInScope(),
-              let window = focused(pid), let bounds = window.frame,
-              let page = window.first(maxNodes: 350, where: { $0.role == "AXWebArea" && $0.frame?.intersects(bounds) == true }),
-              let address = ScreenDescribe.pageURL(window: window), let pageFrame = page.frame else { return .unavailable }
-        let visible = pageFrame.intersection(bounds)
+    static func enterPageSearch(_ text: String, in target: SearchPage) -> PageEntry {
+        let page = target.page
+        guard target.isCurrent(), let pageFrame = page.frame else { return .unavailable }
+        let visible = pageFrame.intersection(target.bounds)
         var fields: [AXNode] = []
         AXUIElementSetMessagingTimeout(page.element, 0.12)
         var pending: [AXNode]
@@ -60,20 +86,13 @@ struct ActionEvidence: @unchecked Sendable {
             }
             if walk { pending.append(contentsOf: node.children.reversed()) }
         }
-        func samePage() -> Bool {
-            guard !Task.isCancelled, targetInScope(),
-                  let current = focused(pid), CFEqual(window.element, current.element),
-                  let currentPage = current.first(maxNodes: 350, where: { $0.role == "AXWebArea" && $0.frame?.intersects(bounds) == true }),
-                  CFEqual(page.element, currentPage.element) else { return false }
-            return ScreenDescribe.pageURL(window: current) == address
-        }
         guard let field = fields.first, !field.isSecure, field.enabled,
-              field.isSettable(kAXValueAttribute), samePage() else { return .unavailable }
+              field.isSettable(kAXValueAttribute), target.isCurrent() else { return .unavailable }
         if field.value == text { return .entered }
-        guard field.set(kAXFocusedAttribute, kCFBooleanTrue), samePage(), !field.isSecure else { return .unavailable }
+        guard field.set(kAXFocusedAttribute, kCFBooleanTrue), target.isCurrent(), !field.isSecure else { return .unavailable }
         guard field.set(kAXValueAttribute, text as CFString) else { return .unverified }
         for _ in 0..<8 {
-            guard samePage() else { return .unverified }
+            guard target.isCurrent() else { return .unverified }
             if field.value == text { return .entered }
             Thread.sleep(forTimeInterval: 0.025)
         }

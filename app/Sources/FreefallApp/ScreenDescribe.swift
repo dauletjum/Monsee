@@ -1446,6 +1446,31 @@ enum ScreenDescribe {
         return sentence
     }
 
+    /// Interpret wording on device. The model can extract literal text only
+    /// and cannot pick a page, operate it, or request any action.
+    static func interpretPageSearchEntry(_ request: String) async throws -> String? {
+        let instruction = """
+        Interpret one user request in any language. If it clearly asks only to enter or replace text in the search field of the current web page, return a JSON object with the key "text" and the exact substring to enter, preserving spelling and case. Exclude surrounding quotation marks and sentence punctuation. The transcript can have recognition errors in the instructions. If the request is unclear, asks a question without specifying text, asks to submit, navigate, use the browser address bar, or do any additional action, return {"text":null}. Return only that JSON object.
+        """
+        let body: [String: Any] = [
+            "model": MonseeApp.model, "stream": false, "think": false, "format": "json",
+            "options": ["num_ctx": MonseeApp.modelContext, "num_predict": 100, "temperature": 0],
+            "messages": [["role": "system", "content": instruction], ["role": "user", "content": request]],
+        ]
+        var url = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/chat")!)
+        url.httpMethod = "POST"
+        url.timeoutInterval = 15
+        url.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        url.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await modelSession.data(for: url)
+        struct Reply: Decodable { let message: Message; struct Message: Decodable { let content: String } }
+        struct Entry: Decodable { let text: String? }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let reply = try JSONDecoder().decode(Reply.self, from: data)
+        let entry = try JSONDecoder().decode(Entry.self, from: Data(reply.message.content.utf8))
+        return SpokenTask.validatedPageSearchText(entry.text, in: request)
+    }
+
     /// Translate selected text with the local model. The text stays on this Mac.
     static func translate(_ text: String, russian: Bool) async throws -> String {
         let clipped = String(text.prefix(1200))

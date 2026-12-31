@@ -1503,10 +1503,10 @@ final class AppState: ObservableObject {
             }
         }
         adviceTopic = .classify(t)
-        if !replay, localOnly, let entry = SpokenTask.pageSearchEntry(t, fromSpeech: fromSpeech) {
+        if !replay, localOnly, SpokenTask.mayEditPageSearch(t) || SpokenTask.pageSearchEntry(t) != nil {
             let target = Self.activeScreenApplication().flatMap { ProcessIdentity.of($0.pid) }
             let frontmost = Apps.frontmostPID
-            beginLocalRequest { await $0.enterCurrentPageSearch(entry, target: target, frontmost: frontmost) }
+            beginLocalRequest { await $0.enterCurrentPageSearch(t, target: target, frontmost: frontmost) }
             return
         }
         switch MonseeRoute.resolve(t, replay: replay) {
@@ -3331,14 +3331,34 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func enterCurrentPageSearch(_ text: String, target: ProcessIdentity?, frontmost: pid_t?) async {
+    private func enterCurrentPageSearch(_ request: String, target: ProcessIdentity?, frontmost: pid_t?) async {
         guard effectiveMode == .drive, driveConsent, let target, let frontmost,
               session?.permitsScreenTarget(pid: target.pid) == true else {
             await speakTaskOutcome(lead: spoken("Для ввода нужна активная страница в режиме управления.",
                                                 "Text entry requires an active page in Drive mode."), problem: true)
             return
         }
-        let edit = Task.detached(priority: .userInitiated) { ActionEvidence.enterPageSearch(text, in: target, frontmost: frontmost) }
+        let capture = Task.detached(priority: .userInitiated) { ActionEvidence.SearchPage.capture(target, frontmost: frontmost) }
+        let page = await withTaskCancellationHandler { await capture.value } onCancel: { capture.cancel() }
+        guard !Task.isCancelled else { return }
+        guard let page else {
+            await speakTaskOutcome(lead: spoken("Не удалось определить активную страницу.",
+                                                "I could not identify the active page."), problem: true)
+            return
+        }
+        let text: String?
+        if let direct = SpokenTask.pageSearchEntry(request) {
+            text = direct
+        } else {
+            text = SpokenTask.single(request) ? try? await ScreenDescribe.interpretPageSearchEntry(request) : nil
+        }
+        guard !Task.isCancelled else { return }
+        guard let text else {
+            await speakTaskOutcome(lead: spoken("Что именно ввести в поле поиска на этой странице?",
+                                                "What should I enter in this page’s search field?"), problem: true)
+            return
+        }
+        let edit = Task.detached(priority: .userInitiated) { ActionEvidence.enterPageSearch(text, in: page) }
         let result = await withTaskCancellationHandler { await edit.value } onCancel: { edit.cancel() }
         guard !Task.isCancelled else { return }
         switch result {
