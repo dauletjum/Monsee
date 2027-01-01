@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/monsee-logo-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="assets/monsee-logo.png">
-    <img alt="Monsee" src="assets/monsee-logo-dark.png">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/github-banner-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/github-banner.png">
+    <img alt="Monsee" src="assets/github-banner-dark.png">
   </picture>
 </p>
 
